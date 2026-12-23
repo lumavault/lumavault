@@ -1,9 +1,11 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { ListMediaFilesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  ListMediaFilesResponseSchema,
+  QualityTier,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   GetMediaFileStorageResponseSchema,
-  QualityTier,
   VideoCodec,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'

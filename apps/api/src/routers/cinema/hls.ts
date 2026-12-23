@@ -10,7 +10,8 @@ import { createObjectLayout } from '#/data/cinema/object-layout/create-object-la
 import { listObjectLayouts } from '#/data/cinema/object-layout/get-object-layout.js'
 import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
 import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
-import { getFirstVideoVariant } from '#/data/cinema/video-variant/get-video-variant.js'
+import { listVideoVariantsByMediaFileId } from '#/data/cinema/video-variant/get-video-variant.js'
+import type { DbOrTx } from '#/db/index.js'
 import { log } from '#/lib/logger.js'
 import { CINEMA_HLS_PATH } from '#/routes.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
@@ -24,6 +25,7 @@ import {
   HLS_FALLBACK_SEGMENT_DURATION_SEC,
   HLS_MAX_FALLBACK_CHANNELS,
   HLS_MIME_TYPE,
+  HLS_PLAYER_PARAM,
   HLS_SDH_CHARACTERISTICS,
   HLS_SIGNATURE_CONTEXT,
   HLS_SIGNATURE_PARAM,
@@ -38,10 +40,28 @@ import {
   formatHlsAudioTrackNames,
   formatHlsSubtitleTracks,
 } from './hls-labels.js'
+import {
+  planLadder,
+  type LadderVideo,
+  type PlayerProfile,
+  type QualityCap,
+} from './hls-ladder.js'
+
+/** The player a master is built for, signed into its link. */
+export interface MasterPlayer {
+  profile: PlayerProfile
+  cap: QualityCap
+}
+
+export interface MasterLinkOptions {
+  // Without a player, the master lists only the original.
+  player?: MasterPlayer
+  ttlSeconds?: number
+}
 
 export type HlsUrlSigner = (
   mediaFileId: string,
-  ttlSeconds?: number,
+  options?: MasterLinkOptions,
 ) => SignedMediaUrl
 
 export interface CinemaHlsOptions {
@@ -102,9 +122,18 @@ function audioGroups(tracks: readonly StoredAudioTrack[]): AudioGroup[] {
   ]
 }
 
-function signature(secret: string, relPath: string, exp: string): string {
+function signature(
+  secret: string,
+  relPath: string,
+  exp: string,
+  player?: string,
+): string {
+  const signed = [HLS_SIGNATURE_CONTEXT, relPath, exp]
+  if (player !== undefined) {
+    signed.push(player)
+  }
   return createHmac('sha256', secret)
-    .update(`${HLS_SIGNATURE_CONTEXT}\n${relPath}\n${exp}`)
+    .update(signed.join('\n'))
     .digest('base64url')
 }
 
@@ -113,10 +142,24 @@ function signHlsPath(
   secret: string,
   relPath: string,
   expSeconds: number,
+  player?: string,
 ): string {
   const exp = String(expSeconds)
-  const sig = signature(secret, relPath, exp)
-  return `${apiUrl}${CINEMA_HLS_PATH}${relPath}?${HLS_EXPIRES_PARAM}=${exp}&${HLS_SIGNATURE_PARAM}=${sig}`
+  const query = new URLSearchParams({
+    ...(player !== undefined && { [HLS_PLAYER_PARAM]: player }),
+    [HLS_EXPIRES_PARAM]: exp,
+    [HLS_SIGNATURE_PARAM]: signature(secret, relPath, exp, player),
+  })
+  return `${apiUrl}${CINEMA_HLS_PATH}${relPath}?${query}`
+}
+
+function encodePlayer(player: MasterPlayer): string {
+  return Buffer.from(JSON.stringify(player)).toString('base64url')
+}
+
+// Only read once the link's signature proves this API wrote it.
+function decodePlayer(param: string): MasterPlayer {
+  return JSON.parse(Buffer.from(param, 'base64url').toString()) as MasterPlayer
 }
 
 // The link's expiry in epoch seconds when it is authentic and current, else the status to return.
@@ -126,6 +169,7 @@ function verifyHlsQuery(
   expParam: string | undefined,
   sigParam: string | undefined,
   nowSeconds: number,
+  playerParam?: string,
 ): { exp: number } | { status: 401 | 403 } {
   if (!expParam || !sigParam) {
     return { status: 401 }
@@ -133,7 +177,9 @@ function verifyHlsQuery(
   if (!/^\d+$/.test(expParam)) {
     return { status: 403 }
   }
-  const expected = Buffer.from(signature(secret, relPath, expParam))
+  const expected = Buffer.from(
+    signature(secret, relPath, expParam, playerParam),
+  )
   const actual = Buffer.from(sigParam)
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     return { status: 403 }
@@ -181,6 +227,17 @@ function peakBitrate(
     }
   }
   return Math.ceil(peak)
+}
+
+// Bits per second over the whole object, zero when its fragments are unknown.
+function averageBitrate(layout: ObjectLayout | undefined): number {
+  let length = 0
+  let seconds = 0
+  for (const fragment of layout?.fragments ?? []) {
+    length += fragment.length
+    seconds += fragment.durationSeconds
+  }
+  return seconds > 0 ? Math.ceil((length * 8) / seconds) : 0
 }
 
 function videoAttributes(video: ObjectLayout | undefined): HlsAttributes {
@@ -298,42 +355,12 @@ export async function readObjectLayout(
   return parseFmp4Layout(objectId, Number(stored.sizeBytes), readRange)
 }
 
-/** Signs a Cinema media file ID into an HLS master playlist URL, by default for 6 hours. */
-export function createHlsUrlSigner(
-  ctx: Pick<ModuleContext, 'config'>,
-  now: () => number = Date.now,
-): HlsUrlSigner {
-  const { apiUrl, ticketSecret } = ctx.config
-  return (mediaFileId, ttlSeconds = READ_TICKET_TTL_SECONDS) => {
-    const expSeconds = Math.floor(now() / 1000) + ttlSeconds
-    return {
-      url: signHlsPath(
-        apiUrl,
-        ticketSecret,
-        `/${mediaFileId}/master.m3u8`,
-        expSeconds,
-      ),
-      expiresAt: new Date(expSeconds * 1000),
-    }
-  }
-}
-
-/** Mounts the HMAC-signed Cinema HLS master, media, I-frame and subtitle playlist routes on app. */
-export function mountCinemaHlsRoutes(
-  app: Hono,
-  ctx: Pick<ModuleContext, 'config' | 'db' | 'gateway'>,
-  options: CinemaHlsOptions = {},
-): void {
-  const now = options.now ?? Date.now
-  const readRange = options.readRange ?? createGatewayRangeReader(ctx)
-  const { apiUrl, ticketSecret } = ctx.config
-  const playlistHeaders = {
-    'content-type': HLS_MIME_TYPE,
-    'cache-control': 'no-store',
-  }
-
-  // Saved layouts first; an object the sweep has not reached yet is parsed now.
-  const loadLayouts: LoadLayouts = async (objectIds, onError) => {
+/** Loads saved layouts, and parses and saves those of objects the sweep has not reached yet. */
+export function createLayoutLoader(
+  ctx: Pick<ModuleContext, 'db' | 'gateway'>,
+  readRange: ReadObjectRange,
+): LoadLayouts {
+  return async (objectIds, onError) => {
     const layouts = await listObjectLayouts(ctx.db, objectIds)
     for (const objectId of objectIds) {
       if (layouts.has(objectId)) {
@@ -361,6 +388,71 @@ export function mountCinemaHlsRoutes(
     }
     return layouts
   }
+}
+
+function logUnreadLayout(err: unknown, objectId: string): void {
+  log().error({ err, object_id: objectId }, 'failed to read an object layout')
+}
+
+/**
+ * A file's videos with their layouts, in the given order, the original first. A copy with no
+ * saved layout stays unread, since reading a whole film would hold up playback. The sweep saves
+ * it within a minute.
+ */
+export async function loadLadderVideos(
+  db: DbOrTx,
+  loadLayouts: LoadLayouts,
+  objectIds: readonly string[],
+): Promise<LadderVideo[]> {
+  const [original, copies] = await Promise.all([
+    loadLayouts(objectIds.slice(0, 1), logUnreadLayout),
+    listObjectLayouts(db, objectIds.slice(1)),
+  ])
+  return objectIds.map((objectId) => ({
+    objectId,
+    layout: original.get(objectId) ?? copies.get(objectId),
+  }))
+}
+
+/** Signs a Cinema media file ID and its player into an HLS master playlist URL, by default for 6 hours. */
+export function createHlsUrlSigner(
+  ctx: Pick<ModuleContext, 'config'>,
+  now: () => number = Date.now,
+): HlsUrlSigner {
+  const { apiUrl, ticketSecret } = ctx.config
+  return (
+    mediaFileId,
+    { player, ttlSeconds = READ_TICKET_TTL_SECONDS } = {},
+  ) => {
+    const expSeconds = Math.floor(now() / 1000) + ttlSeconds
+    return {
+      url: signHlsPath(
+        apiUrl,
+        ticketSecret,
+        `/${mediaFileId}/master.m3u8`,
+        expSeconds,
+        player && encodePlayer(player),
+      ),
+      expiresAt: new Date(expSeconds * 1000),
+    }
+  }
+}
+
+/** Mounts the HMAC-signed Cinema HLS master, media, I-frame and subtitle playlist routes on app. */
+export function mountCinemaHlsRoutes(
+  app: Hono,
+  ctx: Pick<ModuleContext, 'config' | 'db' | 'gateway'>,
+  options: CinemaHlsOptions = {},
+): void {
+  const now = options.now ?? Date.now
+  const readRange = options.readRange ?? createGatewayRangeReader(ctx)
+  const { apiUrl, ticketSecret } = ctx.config
+  const playlistHeaders = {
+    'content-type': HLS_MIME_TYPE,
+    'cache-control': 'no-store',
+  }
+
+  const loadLayouts = createLayoutLoader(ctx, readRange)
 
   // Read tickets always last READ_TICKET_TTL_SECONDS from their signing time, so signing as of
   // that long before the link's expiry makes segment tickets expire with it.
@@ -393,20 +485,28 @@ export function mountCinemaHlsRoutes(
 
   app.get(`${CINEMA_HLS_PATH}/:mediaFileId/master.m3u8`, async (c) => {
     const mediaFileId = c.req.param('mediaFileId')
+    const playerParam = c.req.query(HLS_PLAYER_PARAM)
     const verified = verifyHlsQuery(
       ticketSecret,
       `/${mediaFileId}/master.m3u8`,
       c.req.query(HLS_EXPIRES_PARAM),
       c.req.query(HLS_SIGNATURE_PARAM),
       Math.floor(now() / 1000),
+      playerParam,
     )
     if ('status' in verified) {
       return c.body(null, verified.status)
     }
-    const variant = await getFirstVideoVariant(ctx.db, mediaFileId)
-    if (!variant) {
+    const variants = await listVideoVariantsByMediaFileId(ctx.db, mediaFileId)
+    if (variants.length === 0) {
       return c.body(null, 404)
     }
+    const player =
+      playerParam === undefined ? undefined : decodePlayer(playerParam)
+    // Without a player only the original is listed, so no copy needs reading.
+    const videoObjectIds = (player ? variants : variants.slice(0, 1)).map(
+      (variant) => variant.objectId,
+    )
     const [allTracks, subtitleTracks] = await Promise.all([
       listAudioTracksByMediaFileId(ctx.db, mediaFileId),
       listActiveSubtitleTracksByMediaFileId(ctx.db, mediaFileId),
@@ -424,15 +524,13 @@ export function mountCinemaHlsRoutes(
       ),
     ]
     // A master without codecs still plays, so an unreadable layout only drops its attributes.
-    const layouts = await loadLayouts(
-      [variant.objectId, ...audioObjectIds],
-      (err, objectId) =>
-        log().error(
-          { err, object_id: objectId },
-          'failed to read an object layout',
-        ),
-    )
-    const video = layouts.get(variant.objectId)
+    const [stored, layouts] = await Promise.all([
+      loadLadderVideos(ctx.db, loadLayouts, videoObjectIds),
+      loadLayouts(audioObjectIds, logUnreadLayout),
+    ])
+    const videos = player
+      ? planLadder(stored, player.profile, player.cap).videos
+      : stored
     const exp = verified.exp
 
     // HLS requires unique NAME values and at most one DEFAULT=YES within a group, and a track
@@ -483,55 +581,84 @@ export function mountCinemaHlsRoutes(
       }
       attributes.push([
         'URI',
-        quoted(subtitleLink(variant.objectId, track.objectId, exp)),
+        quoted(subtitleLink(videos[0]!.objectId, track.objectId, exp)),
       ])
       media.push(attributes)
     }
 
-    // One variant line per audio group, or one without audio when the file has no tracks.
-    const videoPeak = peakBitrate(video, (f) => f.length)
-    const variantFor = (group: AudioGroup | undefined) => {
-      const objectIds =
-        group?.renditions.map((rendition) => rendition.objectId) ?? []
+    const variantFor = (
+      { objectId, layout: video }: LadderVideo,
+      group: AudioGroup | undefined,
+    ) => {
+      const audio =
+        group?.renditions.map((rendition) => layouts.get(rendition.objectId)) ??
+        []
+      const videoPeak = peakBitrate(video, (f) => f.length)
       const audioPeak = Math.max(
         0,
-        ...objectIds.map((id) => peakBitrate(layouts.get(id), (f) => f.length)),
+        ...audio.map((layout) => peakBitrate(layout, (f) => f.length)),
       )
       const attributes: HlsAttributes = [
         [
           'BANDWIDTH',
           String(videoPeak > 0 ? videoPeak + audioPeak : HLS_DEFAULT_BANDWIDTH),
         ],
+      ]
+      const videoAverage = averageBitrate(video)
+      if (videoAverage > 0) {
+        const audioAverage = Math.max(0, ...audio.map(averageBitrate))
+        attributes.push([
+          'AVERAGE-BANDWIDTH',
+          String(videoAverage + audioAverage),
+        ])
+      }
+      attributes.push(
         ...codecsAttribute([
           video?.codec,
-          ...objectIds.map((id) => layouts.get(id)?.codec),
+          ...audio.map((layout) => layout?.codec),
         ]),
         ...videoAttributes(video),
-      ]
+      )
+      if (video?.frameRate) {
+        attributes.push(['FRAME-RATE', video.frameRate.toFixed(3)])
+      }
       if (group) {
         attributes.push(['AUDIO', quoted(group.id)])
       }
       if (subtitleTracks.length > 0) {
         attributes.push(['SUBTITLES', quoted(HLS_SUBTITLE_GROUP)])
       }
-      return { attributes, uri: objectLink(variant.objectId, 'media', exp) }
+      return { attributes, uri: objectLink(objectId, 'media', exp) }
     }
-    const variants =
-      groups.length > 0 ? groups.map(variantFor) : [variantFor(undefined)]
+    // One line per video and audio group, or per video when the file has no audio tracks.
+    const streams = videos.flatMap((video) =>
+      groups.length > 0
+        ? groups.map((group) => variantFor(video, group))
+        : [variantFor(video, undefined)],
+    )
 
-    const iframeStreams: HlsAttributes[] =
-      video && video.fragments.length > 0
-        ? [
-            [
-              ['BANDWIDTH', String(peakBitrate(video, (f) => f.iframeLength))],
-              ...codecsAttribute([video.codec]),
-              ...videoAttributes(video),
-              ['URI', quoted(objectLink(variant.objectId, 'iframes', exp))],
-            ],
-          ]
-        : []
+    const iframeStreams = videos.flatMap(
+      ({ objectId, layout }): HlsAttributes[] =>
+        layout && layout.fragments.length > 0
+          ? [
+              [
+                [
+                  'BANDWIDTH',
+                  String(peakBitrate(layout, (f) => f.iframeLength)),
+                ],
+                ...codecsAttribute([layout.codec]),
+                ...videoAttributes(layout),
+                ['URI', quoted(objectLink(objectId, 'iframes', exp))],
+              ],
+            ]
+          : [],
+    )
 
-    const body = renderMasterPlaylist({ media, variants, iframeStreams })
+    const body = renderMasterPlaylist({
+      media,
+      variants: streams,
+      iframeStreams,
+    })
     return c.body(body, 200, playlistHeaders)
   })
 

@@ -18,10 +18,20 @@ export async function getVideoVariantByObjectId(
   return row ?? null
 }
 
-/**
- * The oldest video variant of a media file, or null when it has none. Files hold one variant
- * until quality copies add more, so this is the one HLS plays.
- */
+/** Every video variant of a media file, oldest first: the original, then its quality copies. */
+export async function listVideoVariantsByMediaFileId(
+  db: DbOrTx,
+  mediaFileId: string,
+): Promise<VideoVariantRow[]> {
+  return db
+    .select()
+    .from(cinemaVideoVariants)
+    .where(eq(cinemaVideoVariants.mediaFileId, uuid(mediaFileId)))
+    .orderBy(asc(cinemaVideoVariants.createdAt), asc(cinemaVideoVariants.id))
+    .catch(noRowsOnBadUuid)
+}
+
+/** The oldest video variant of a media file, its original, or null when it has none. */
 export async function getFirstVideoVariant(
   db: DbOrTx,
   mediaFileId: string,

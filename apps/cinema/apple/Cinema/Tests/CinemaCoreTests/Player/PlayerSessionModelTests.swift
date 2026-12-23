@@ -18,6 +18,15 @@ struct PlayerSessionModelTests {
         #expect(withAV1.videoCodecs == ["h264", "hevc", "av1"])
     }
 
+    @Test func capabilitiesFollowTheScreenForHDRAndAlwaysIncludeDolbyVision() {
+        for hdrScreen in [true, false] {
+            let capabilities = ApplePlaybackCapabilities.current(hdrScreen: hdrScreen)
+            #expect(capabilities.hdr == hdrScreen)
+            #expect(capabilities.dolbyVision)
+            #expect(capabilities.maxQuality == .qualityTier4K)
+        }
+    }
+
     @Test @MainActor func gatesSeekOnReadyToPlayAndReportsProgressSafely() async {
         let clock = MutableClock(Date(timeIntervalSince1970: 1_000))
         let client = FakePlayerCinemaClient()
