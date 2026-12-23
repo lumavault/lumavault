@@ -119,7 +119,7 @@ export function redownloadableFromRow({
 
 /**
  * Matched downloaded files made by a conversion rule older than ruleVersion, or before versions
- * were recorded, that are not queued or failed in the backfill and whose title has no active job.
+ * were recorded, that are not queued or failed for their rule and whose title has no active job.
  * Oldest first, with at most limitPerShow episodes of one show and none of skipShows (TMDB series
  * IDs). A file that no download job made is left alone.
  */
@@ -154,7 +154,15 @@ export async function getRedownloadableMediaFiles(
           lt(f.conversionRuleVersion, filter.ruleVersion),
         ),
         // A re-download of an older rule is old again; a failed or queued one waits on the user.
-        or(isNull(f.backfillState), eq(f.backfillState, 'done')),
+        // One that failed only for its copies was never tried for its rule.
+        or(
+          isNull(f.backfillState),
+          eq(f.backfillState, 'done'),
+          and(
+            eq(f.backfillState, 'failed'),
+            eq(f.backfillReason, 'missing_copies'),
+          ),
+        ),
         or(
           isNotNull(cinemaMovies.id),
           and(

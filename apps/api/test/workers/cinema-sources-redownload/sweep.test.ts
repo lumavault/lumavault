@@ -364,7 +364,7 @@ describe('redownloadOldFiles', () => {
       .where(eq(cinemaMediaFiles.id, done.fileId))
     await ctx.db
       .update(cinemaMediaFiles)
-      .set({ backfillState: 'failed' })
+      .set({ backfillState: 'failed', backfillReason: 'old_rule' })
       .where(eq(cinemaMediaFiles.id, failed.fileId))
 
     expect((await redownloadOldFiles(ctx)).queued).toBe(0)
@@ -375,6 +375,25 @@ describe('redownloadOldFiles', () => {
     expect(bumped.queued).toBe(1)
     expect(await redownloadsFor(done.tmdbId)).toHaveLength(1)
     expect(await redownloadsFor(failed.tmdbId)).toHaveLength(0)
+  })
+
+  it('takes a file that failed only for its copies once the rule moves on', async () => {
+    const file = await addMovieFile({ ruleVersion: CONVERSION_RULE_VERSION })
+    await ctx.db
+      .update(cinemaMediaFiles)
+      .set({ backfillState: 'failed', backfillReason: 'missing_copies' })
+      .where(eq(cinemaMediaFiles.id, file.fileId))
+
+    expect((await redownloadOldFiles(ctx)).queued).toBe(0)
+    const bumped = await redownloadOldFiles(ctx, {
+      ruleVersion: CONVERSION_RULE_VERSION + 1,
+    })
+
+    expect(bumped.queued).toBe(1)
+    expect(await fileRow(file.fileId)).toMatchObject({
+      backfillState: 'queued',
+      backfillReason: 'old_rule',
+    })
   })
 
   it('ends the job Unavailable and marks the file failed when no release reaches its preset', async () => {
