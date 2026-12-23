@@ -112,7 +112,7 @@ var BlockedGlobalIPv6Subnets = []string{
 	"3fff::/20",
 }
 
-// Conversion rule: the streams copied as they are. Everything else is re-encoded.
+// Conversion rule: which streams are copied as they are.
 var (
 	// Video codecs current browsers play from MP4 without re-encoding.
 	BrowserVideoCodecs = []string{"h264", "hevc", "av1"}
