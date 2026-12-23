@@ -25,6 +25,8 @@ export interface JobProgress {
   live?: TitleLiveStats
   // The job's audio language as an ISO 639-1 code, so a viewer who joined sees what they get.
   audioLanguage?: string
+  // Who cancelled the job, for a title whose status is cancelled.
+  cancelledBy?: string
 }
 
 export const MODE_TEXT: Record<RequestMode, string> = {
