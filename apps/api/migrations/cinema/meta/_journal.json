@@ -337,6 +337,13 @@
       "when": 1798009378017,
       "tag": "0047_object_layout_frame_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798011754258,
+      "tag": "0048_reread_video_layouts_without_frame_rate",
+      "breakpoints": true
     }
   ]
 }
