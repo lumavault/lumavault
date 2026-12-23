@@ -75,10 +75,14 @@ function videoLabel({ isCopy, codec, tier }: StoredVideo): string {
   return quality ? `Original, ${quality}` : 'Original'
 }
 
-// The language, then the track's own label when it says more, such as a commentary.
+// The language, then the track's own label, such as Commentary. A label that already starts with
+// the language, such as English (SDH), stands alone.
 function trackName({ language, label }: StoredAudio | StoredSubtitle): string {
   const name = formatSubtitleLanguage(language) || language
-  return [...new Set([name, label.trim()])].filter(Boolean).join(', ')
+  const own = label.trim()
+  return own.toLowerCase().startsWith(name.toLowerCase())
+    ? own
+    : [name, own].filter(Boolean).join(', ')
 }
 
 function audioLabel(audio: StoredAudio): string {
@@ -101,7 +105,10 @@ function breakdownRow({ object }: StoredObject): BreakdownRow {
       const name = trackName(object.value) || 'Unknown language'
       return {
         section: 'Subtitles',
-        label: object.value.isForced ? `${name}, forced` : name,
+        label:
+          object.value.isForced && !/forced/i.test(name)
+            ? `${name}, forced`
+            : name,
       }
     }
     default:

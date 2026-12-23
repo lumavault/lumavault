@@ -59,7 +59,7 @@ async function openSheet() {
 describe('StorageBreakdownSheet', () => {
   it('lists copies, fallbacks and subtitles in sections with subtotals', async () => {
     const { sheet, requested } = await openBreakdown({
-      totalBytes: 1000n * MIB,
+      totalBytes: 1002n * MIB,
       objects: [
         {
           sizeBytes: 600n * MIB,
@@ -120,13 +120,24 @@ describe('StorageBreakdownSheet', () => {
             value: { language: 'es', label: 'Spanish', isForced: true },
           },
         },
+        {
+          sizeBytes: 2n * MIB,
+          object: {
+            case: 'subtitle',
+            value: {
+              language: 'en',
+              label: 'English (Forced)',
+              isForced: true,
+            },
+          },
+        },
         { sizeBytes: 1n * MIB, object: { case: 'subtitle', value: {} } },
       ],
     })
 
     await sheet.findByRole('region', { name: 'Video' })
     expect(requested).toEqual(['file-dune'])
-    expect(sheet.getByText('1000 MB')).toBeInTheDocument()
+    expect(sheet.getByText('1002 MB')).toBeInTheDocument()
 
     const section = (name: string) => {
       const region = sheet.getByRole('region', { name })
@@ -156,9 +167,10 @@ describe('StorageBreakdownSheet', () => {
       ],
     })
     expect(section('Subtitles')).toEqual({
-      subtotal: '10 MB',
+      subtotal: '12 MB',
       rows: [
         ['Spanish, forced', '9 MB'],
+        ['English (Forced)', '2 MB'],
         ['Unknown language', '1 MB'],
       ],
     })
