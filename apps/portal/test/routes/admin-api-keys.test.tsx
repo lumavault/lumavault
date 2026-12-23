@@ -22,10 +22,10 @@ function daysFromNow(days: number) {
 function renderApiKeysPage() {
   const keys = [
     {
-      id: 'key-ingest',
-      name: 'Cinema ingest',
-      description: 'Laptop ingest tool',
-      shortId: 'ingest01',
+      id: 'key-backup',
+      name: 'Home backup',
+      description: 'Laptop backup script',
+      shortId: 'backup01',
       kind: ApiKeyKind.SUPER_ADMIN,
       owner,
       createdAt: daysFromNow(-30),
@@ -96,15 +96,15 @@ describe('Super-Admin API keys route (/admin/api-keys)', () => {
   it('lists keys by short id with expiry badges', async () => {
     renderApiKeysPage()
 
-    const ingestRow = (await screen.findByText('Cinema ingest')).closest('tr')!
-    expect(within(ingestRow).getByText('lvk_ingest01')).toBeInTheDocument()
-    expect(within(ingestRow).getByText('Root Admin')).toBeInTheDocument()
-    expect(within(ingestRow).getByText('Expires soon')).toBeInTheDocument()
-    expect(within(ingestRow).getByText('Never')).toBeInTheDocument()
+    const backupRow = (await screen.findByText('Home backup')).closest('tr')!
+    expect(within(backupRow).getByText('lvk_backup01')).toBeInTheDocument()
+    expect(within(backupRow).getByText('Root Admin')).toBeInTheDocument()
+    expect(within(backupRow).getByText('Expires soon')).toBeInTheDocument()
+    expect(within(backupRow).getByText('Never')).toBeInTheDocument()
 
     const oldRow = screen.getByText('Old downloader').closest('tr')!
     expect(within(oldRow).getByText('Expired')).toBeInTheDocument()
-    expect(within(ingestRow).getByText('Super-Admin')).toBeInTheDocument()
+    expect(within(backupRow).getByText('Super-Admin')).toBeInTheDocument()
     expect(within(oldRow).getByText('Downloader')).toBeInTheDocument()
   })
 
@@ -112,7 +112,7 @@ describe('Super-Admin API keys route (/admin/api-keys)', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.assign(navigator, { clipboard: { writeText } })
     const { createRequests } = renderApiKeysPage()
-    await screen.findByText('Cinema ingest')
+    await screen.findByText('Home backup')
 
     fireEvent.click(screen.getByRole('button', { name: 'New API key' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Create key' }))
@@ -160,7 +160,7 @@ describe('Super-Admin API keys route (/admin/api-keys)', () => {
 
   it('creates a key that never expires', async () => {
     const { createRequests } = renderApiKeysPage()
-    await screen.findByText('Cinema ingest')
+    await screen.findByText('Home backup')
 
     fireEvent.click(screen.getByRole('button', { name: 'New API key' }))
     await pickKind('Super-Admin')
@@ -179,7 +179,7 @@ describe('Super-Admin API keys route (/admin/api-keys)', () => {
 
   it('creates a downloader key that never expires by default', async () => {
     const { createRequests } = renderApiKeysPage()
-    await screen.findByText('Cinema ingest')
+    await screen.findByText('Home backup')
 
     fireEvent.click(screen.getByRole('button', { name: 'New API key' }))
     await pickKind('Downloader')
@@ -211,12 +211,12 @@ describe('Super-Admin API keys route (/admin/api-keys)', () => {
     await waitFor(() => {
       expect(screen.queryByText('Old downloader')).not.toBeInTheDocument()
     })
-    expect(screen.getByText('Cinema ingest')).toBeInTheDocument()
+    expect(screen.getByText('Home backup')).toBeInTheDocument()
   })
 
   it('opens the key form with C, picks an expiry preset, and masks only the secret', async () => {
     const { createRequests } = renderApiKeysPage()
-    await screen.findByText('Cinema ingest')
+    await screen.findByText('Home backup')
     expect(
       screen.getByRole('button', { name: 'Maximize API keys' }),
     ).toBeInTheDocument()
@@ -248,7 +248,7 @@ describe('Super-Admin API keys route (/admin/api-keys)', () => {
 
   it('searches the full view by visible text, not raw timestamps', async () => {
     renderApiKeysPage()
-    await screen.findByText('Cinema ingest')
+    await screen.findByText('Home backup')
 
     fireEvent.click(screen.getByRole('button', { name: 'Maximize API keys' }))
     const fullView = await screen.findByRole('dialog', { name: 'API keys' })
@@ -263,10 +263,8 @@ describe('Super-Admin API keys route (/admin/api-keys)', () => {
       await within(fullView).findByText('No rows match these filters.'),
     ).toBeInTheDocument()
 
-    fireEvent.change(search, { target: { value: 'ingest' } })
-    expect(
-      await within(fullView).findByText('Cinema ingest'),
-    ).toBeInTheDocument()
+    fireEvent.change(search, { target: { value: 'backup' } })
+    expect(await within(fullView).findByText('Home backup')).toBeInTheDocument()
     expect(
       within(fullView).queryByText('Old downloader'),
     ).not.toBeInTheDocument()

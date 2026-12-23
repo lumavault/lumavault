@@ -6,7 +6,6 @@ import { user } from '#/db/schemas/auth.js'
 import { iamHouseholds, iamPairingRequests } from '#/db/schemas/iam.js'
 import {
   PAIRING_APPROVALS_PER_WINDOW,
-  PAIRING_CODE_ALPHABET,
   PAIRING_CODE_LENGTH,
   PAIRING_MAX_FAILED_ATTEMPTS,
   PAIRING_POLLS_PER_WINDOW,
@@ -66,15 +65,10 @@ afterAll(async () => {
 })
 
 describe('pairing codes', () => {
-  it('are 6 characters from the lookalike-free alphabet', () => {
-    expect(PAIRING_CODE_ALPHABET).toHaveLength(32)
-    expect(PAIRING_CODE_ALPHABET).not.toMatch(/[01IO]/)
+  it('are 6 digits', () => {
+    expect(PAIRING_CODE_LENGTH).toBe(6)
     for (let i = 0; i < 100; i++) {
-      const code = newPairingCode()
-      expect(code).toHaveLength(PAIRING_CODE_LENGTH)
-      expect([...code].every((c) => PAIRING_CODE_ALPHABET.includes(c))).toBe(
-        true,
-      )
+      expect(newPairingCode()).toMatch(/^\d{6}$/)
     }
   })
 })
@@ -94,9 +88,8 @@ describe('Apple TV pairing', () => {
     }
     expect((await device.pollPairing(poll)).status).toBe(PairingStatus.PENDING)
 
-    // Typed the way people do: lowercase, with a dash.
-    const typed =
-      `${started.code.slice(0, 3)}-${started.code.slice(3)}`.toLowerCase()
+    // Typed the way people do: in two groups, with a dash.
+    const typed = `${started.code.slice(0, 3)}-${started.code.slice(3)}`
     expect(
       (await iamClient(app, approver.headers).approvePairing({ code: typed }))
         .deviceName,

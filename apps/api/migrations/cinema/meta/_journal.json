@@ -337,6 +337,20 @@
       "when": 1798009378017,
       "tag": "0047_object_layout_frame_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798010959909,
+      "tag": "0048_hdr_copy_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798012316637,
+      "tag": "0049_reread_video_layouts_without_frame_rate",
+      "breakpoints": true
     }
   ]
 }

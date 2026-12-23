@@ -31,7 +31,7 @@ function newKey(overrides: Partial<NewApiKey> = {}): NewApiKey {
 
 describe('createApiKey and getApiKeyByHash', () => {
   it('finds a stored key by its hash, with its owner', async () => {
-    const input = newKey({ description: 'cinema ingest box' })
+    const input = newKey({ description: 'backup box' })
     const created = await createApiKey(database.db, input)
 
     const found = await getApiKeyByHash(database.db, input.keyHash)

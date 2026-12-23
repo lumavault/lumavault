@@ -241,6 +241,9 @@ message Movie {
   // Signed Gateway URL for the stored backdrop at TMDB original size, for heroes and title
   // pages. Show backdrop_url first and swap this in once it loads. Empty while unavailable.
   string backdrop_full_url = 14;
+  // True when the caller's request for this movie was queued automatically, when they saved it to
+  // My List, and they have not finished watching it. Set only by GetTitle.
+  bool auto_queued = 15;
 }
 
 message SeriesSummary {
@@ -291,8 +294,8 @@ message Episode {
   // The caller's state for this episode. Set only by GetTitle; unspecified everywhere else.
   TitleState state = 13;
   // True when the caller's request for this episode was queued automatically, after one they
-  // played or asked for, and they have not finished watching it. Set only by GetTitle and
-  // GetTitleSeason.
+  // played or asked for or when they saved the series to My List, and they have not finished
+  // watching it. Set only by GetTitle and GetTitleSeason.
   bool auto_queued = 14;
 }
 

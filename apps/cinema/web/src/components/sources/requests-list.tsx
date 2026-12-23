@@ -7,6 +7,7 @@ import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog
 import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { cn } from '@lumavault/ui/lib/utils'
+import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import {
   groupRequests,
   seriesCountLabel,
@@ -51,6 +52,7 @@ function MovieRequestRow({
         />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <TruncatedText className="font-medium">{label}</TruncatedText>
+          {request.autoQueued ? <AutoQueuedNote compact /> : null}
           <StepText request={request} />
           {downloading ? (
             <Progress

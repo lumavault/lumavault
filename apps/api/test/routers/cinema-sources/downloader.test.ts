@@ -1959,6 +1959,27 @@ describe('swapping in an upgraded copy', () => {
       return new URL(playback.sources[0]!.url).pathname.split('/').at(-1)!
     }
 
+    it('forgets lost leases once the copies are being made', async () => {
+      await storedCopy({ addedAt: new Date('2026-01-01T00:00:00Z') })
+      const { jobId, task } = await startUpgrade()
+      await ctx.db
+        .update(cinemaDownloadJobs)
+        .set({ leaseExpirations: 2 })
+        .where(eq(cinemaDownloadJobs.id, jobId))
+      const report = (step: DownloadStep) =>
+        sourcesClient(admin.headers).reportDownloadProgress({
+          jobId,
+          leaseToken: task.leaseToken,
+          downloadedBytes: 1000n,
+          step,
+        })
+
+      await report(DownloadStep.CONVERTING)
+      expect((await jobRow(jobId)).leaseExpirations).toBe(2)
+      await report(DownloadStep.COPYING)
+      expect((await jobRow(jobId)).leaseExpirations).toBe(0)
+    })
+
     it('serves the old file through the Copying step, then swaps once with every copy', async () => {
       const old = await storedCopy({
         addedAt: new Date('2026-01-01T00:00:00Z'),
