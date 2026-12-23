@@ -379,6 +379,14 @@ describe('Download job sheet', () => {
         kind: DownloadJobKind.REDOWNLOAD,
       }),
     )
+
+    // Going back to a class checked a moment ago asks the sources again.
+    await pickRules(section, 'Play now')
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Check sources' }),
+    )
+    await waitFor(() => expect(calls.candidates).toHaveLength(3))
+    expect(calls.candidates.at(-1)).toMatchObject({ mode: RequestMode.ASAP })
   })
 
   it('starts an automatic upgrade on upgrade rules', async () => {

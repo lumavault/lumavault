@@ -43,7 +43,9 @@ export function CheckSourcesPanel({
   const query = useQuery(
     CinemaSourcesService.method.listCandidates,
     { jobId, kind: judged.kind, mode: judged.mode },
-    { enabled: checked !== null },
+    // Every check asks the sources again, and only the button does: a cached answer for a class
+    // checked a moment ago would pass for a fresh one.
+    { enabled: checked !== null, staleTime: 0, refetchOnWindowFocus: false },
   )
 
   function check() {
