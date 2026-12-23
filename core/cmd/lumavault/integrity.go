@@ -35,10 +35,8 @@ type integrityCheck struct {
 	saveInterval        time.Duration
 	retryWait           time.Duration
 
-	// saveMu keeps two saves from writing the staging file at once, and in order.
-	saveMu sync.Mutex
-	mu     sync.Mutex
-	state  integrityState
+	mu    sync.Mutex
+	state integrityState
 }
 
 // newIntegrityCheck loads the saved state from the data folder. A state file that cannot be
@@ -219,10 +217,8 @@ func (c *integrityCheck) finishPass() {
 }
 
 // save writes the state file. A failed save is logged and the pass goes on from memory, so
-// the next save can still succeed.
+// the next save can still succeed. Only the goroutine in run calls it.
 func (c *integrityCheck) save() {
-	c.saveMu.Lock()
-	defer c.saveMu.Unlock()
 	c.mu.Lock()
 	data, err := json.MarshalIndent(c.state, "", "  ")
 	c.mu.Unlock()
@@ -238,6 +234,12 @@ func (c *integrityCheck) save() {
 // them. A chunk GC removes mid-walk is skipped. A folder that is gone or cannot be listed is
 // an error, as it is for the pass itself.
 func chunkTotals(ctx context.Context, chunksDir string) (chunks, bytes int64, err error) {
+	// WalkDir does not follow a link at its root, and would count nothing in a chunks folder
+	// that is a link to another disk.
+	chunksDir, err = filepath.EvalSymlinks(chunksDir)
+	if err != nil {
+		return 0, 0, err
+	}
 	err = filepath.WalkDir(chunksDir, func(_ string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr

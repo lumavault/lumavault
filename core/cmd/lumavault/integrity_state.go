@@ -14,12 +14,6 @@ import (
 	"github.com/lumavault/lumavault/core/internal/validate"
 )
 
-// The kinds of damage a finding can name.
-const (
-	integrityDamageChanged    = "changed"
-	integrityDamageUnreadable = "unreadable"
-)
-
 // integrityState is what the integrity check remembers across restarts, saved as JSON.
 type integrityState struct {
 	Version int `json:"version"`

@@ -41,6 +41,9 @@ const (
 	// integrityStateVersion changes when an older Gateway could misread the file. A file with
 	// another version counts as unreadable.
 	integrityStateVersion = 1
+	// The kinds of damage a finding in the state file can name.
+	integrityDamageChanged    = "changed"
+	integrityDamageUnreadable = "unreadable"
 	// integrityFloorBytesPerSecond is the slowest a pass reads, so a library that grows a lot
 	// during a pass that started near empty still finishes.
 	integrityFloorBytesPerSecond = 1 << 20

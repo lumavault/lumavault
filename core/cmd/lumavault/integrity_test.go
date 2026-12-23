@@ -189,6 +189,44 @@ func TestIntegrityPassResumesAfterRestart(t *testing.T) {
 	}
 }
 
+// The place is saved while a pass moves, so a crash does not send it back to its first chunk.
+func TestIntegritySavesPlaceMidPass(t *testing.T) {
+	dataDir, cs, hashes := integrityStore(t, 4)
+	var midPass integrityState
+	spy := &spyVerifier{inner: cs, onVisit: func(visited int) error {
+		if visited == 2 {
+			// A load error leaves midPass empty, which fails the check below.
+			midPass, _ = loadIntegrityState(integrityStatePath(dataDir))
+		}
+		return nil
+	}}
+	check, _, stop := startIntegrity(t, spy, dataDir, time.Hour, func(c *integrityCheck) { c.saveInterval = 0 })
+	eventually(t, "the pass to finish", passFinished(check))
+	stop()
+
+	if midPass.Pass == nil || midPass.Pass.After != hashes[1] || midPass.Pass.ChunksChecked != 2 {
+		t.Fatalf("state on disk before the third chunk = %+v, want the pass saved at %s", midPass.Pass, hashes[1])
+	}
+}
+
+// A chunks folder that is a link to another disk is still measured, so the pass gets a
+// speed that fits the library.
+func TestChunkTotalsFollowsLinkedChunksFolder(t *testing.T) {
+	dataDir, _, _ := integrityStore(t, 3)
+	chunksDir := filepath.Join(dataDir, chunkStoreSubdir, chunksSubdir)
+	elsewhere := filepath.Join(t.TempDir(), "chunks")
+	if err := os.Rename(chunksDir, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, chunksDir); err != nil {
+		t.Fatal(err)
+	}
+	chunks, bytes, err := chunkTotals(context.Background(), chunksDir)
+	if err != nil || chunks != 3 || bytes != int64(3*len("integrity chunk 0")) {
+		t.Fatalf("chunkTotals = %d chunks, %d bytes, %v; want 3 chunks of %d bytes", chunks, bytes, err, len("integrity chunk 0"))
+	}
+}
+
 // A damaged chunk is saved as a finding and logged once, and a later pass that finds the
 // same damage does not log it again.
 func TestIntegrityFindingSavedAndLoggedOnce(t *testing.T) {
