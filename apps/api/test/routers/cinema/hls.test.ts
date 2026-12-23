@@ -986,6 +986,30 @@ describe('one ladder per player', () => {
     expect(iframes.map((match) => match[1])).toEqual(originalLadder)
   })
 
+  // hls.js skips an up-switch to a level whose frame rate is lower or missing.
+  it('gives every quality one frame rate when the original was read before rates were saved', async () => {
+    const { file, objectIds } = await insertLadderTitle(
+      'h264_1080p',
+      'h264_720p',
+      'h264_480p',
+    )
+    const setRate = (objectId: string, frameRate: number | null) =>
+      database.db
+        .update(cinemaObjectLayouts)
+        .set({ frameRate })
+        .where(eq(cinemaObjectLayouts.objectId, objectId))
+    await setRate(objectIds[0]!, null)
+    await setRate(objectIds[1]!, 23.976)
+    await setRate(objectIds[2]!, 23.977)
+
+    const { body } = await masterOf(file.id, {
+      player: { profile: CHROME_SDR, cap: null },
+    })
+    expect(body.match(/FRAME-RATE=[\d.]+/g)).toEqual(
+      Array(3).fill('FRAME-RATE=23.976'),
+    )
+  })
+
   it('never lists HDR for Chrome on an SDR screen once copies exist, whatever the cap', async () => {
     const { file } = await insertLadderTitle('hevc_4k_hdr', 'h264_1080p')
     for (const cap of [null, '4k', '1080p', '480p'] as const) {

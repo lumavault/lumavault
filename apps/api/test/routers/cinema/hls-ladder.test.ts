@@ -99,6 +99,23 @@ describe('planLadder', () => {
     ])
   })
 
+  it('keeps an H.264 original on its own ladder when it also has a 4K HEVC copy', () => {
+    const stored = [
+      ...videos('h264_4k', ...COPIES),
+      {
+        objectId: 'hevc_4k_copy',
+        layout: videoLayout({
+          ...VIDEOS.hevc_1080p,
+          width: 3840,
+          height: 2160,
+        }),
+      },
+    ]
+    for (const cap of [null, '4k'] as const) {
+      expect(rungs(stored, APPLE_TV, cap)).toEqual(['h264_4k', ...COPIES])
+    }
+  })
+
   it('plays the smallest video when the cap is below every one', () => {
     expect(rungs(videos('h264_4k', 'h264_1080p'), CHROME_SDR, '480p')).toEqual([
       'h264_1080p',

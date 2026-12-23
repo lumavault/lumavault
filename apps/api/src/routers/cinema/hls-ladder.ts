@@ -83,8 +83,11 @@ export function planLadder(
     }
   }
   const h264Ladder = playable.filter(isBrowserSafe)
-  // Without the original itself, its 4K copy alone still stands in for it.
-  const originalLadder = playable.filter((video) => !isBrowserSafe(video))
+  // An H.264 original belongs to the H.264 ladder, so its 4K HEVC copy must not displace it.
+  // When the player cannot play another original, its 4K copy alone still stands in for it.
+  const originalLadder = original.some(isBrowserSafe)
+    ? []
+    : playable.filter((video) => !isBrowserSafe(video))
   const useOriginal =
     originalLadder.length > 0 &&
     (cap === '4k' ||

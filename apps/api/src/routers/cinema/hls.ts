@@ -531,6 +531,10 @@ export function mountCinemaHlsRoutes(
     const videos = player
       ? planLadder(stored, player.profile, player.cap).videos
       : stored
+    // Copies keep the original's frame rate, so every line names the same one. hls.js never
+    // switches up to a line with a lower or missing rate, and even rounding would make one lower.
+    const frameRate = stored.find(({ layout }) => layout?.frameRate)?.layout
+      ?.frameRate
     const exp = verified.exp
 
     // HLS requires unique NAME values and at most one DEFAULT=YES within a group, and a track
@@ -619,8 +623,8 @@ export function mountCinemaHlsRoutes(
         ]),
         ...videoAttributes(video),
       )
-      if (video?.frameRate) {
-        attributes.push(['FRAME-RATE', video.frameRate.toFixed(3)])
+      if (frameRate) {
+        attributes.push(['FRAME-RATE', frameRate.toFixed(3)])
       }
       if (group) {
         attributes.push(['AUDIO', quoted(group.id)])
