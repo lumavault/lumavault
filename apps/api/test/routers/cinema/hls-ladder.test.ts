@@ -145,6 +145,28 @@ describe('planLadder', () => {
     expect(rungs(smaller, APPLE_TV, '1080p')).toEqual([...COPIES])
   })
 
+  it('stays on an original the device plays on Auto until its largest H.264 copy exists', () => {
+    const cases = [
+      { original: 'hevc_1080p', largest: 'h264_1080p' },
+      { original: 'hevc_1080p_hdr', largest: 'h264_1080p' },
+      { original: 'hevc_720p_hdr', largest: 'h264_720p' },
+      { original: 'hevc_4k_hdr', largest: 'h264_1080p' },
+    ] as const
+    for (const { original, largest } of cases) {
+      const some = videos(original, 'h264_480p')
+      expect(rungs(some, APPLE_TV, null)).toEqual([original])
+      expect(rungs(some, APPLE_TV, '480p')).toEqual(['h264_480p'])
+      const all = videos(original, 'h264_480p', largest)
+      expect(rungs(all, APPLE_TV, null)).toEqual([largest, 'h264_480p'])
+    }
+    // Chrome plays AV1 but not HDR on this screen, so it takes the copies there are.
+    const av1 = videos('av1_4k_hdr', 'h264_480p')
+    expect(rungs(av1, { ...CHROME_SDR, hdr: true }, null)).toEqual([
+      'av1_4k_hdr',
+    ])
+    expect(rungs(av1, CHROME_SDR, null)).toEqual(['h264_480p'])
+  })
+
   it('keeps a copy of another range out of the original ladder', () => {
     const stored = videos('hevc_4k_hdr', 'hevc_1080p')
     expect(rungs(stored, APPLE_TV, null)).toEqual(['hevc_4k_hdr'])

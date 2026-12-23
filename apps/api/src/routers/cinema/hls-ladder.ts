@@ -67,8 +67,9 @@ export function videoTier(
  * Picks the ladder for one player and cap from a file's videos, the original first. The H.264
  * ladder holds the standard-range H.264 videos. The original ladder holds an HDR or non-H.264
  * original and its HEVC copies of the same range. It wins at a 4K cap, at a lower cap when it has
- * a copy of that tier, on Auto when it has two rungs, or when there is no H.264 video. With
- * nothing the player surely plays, it gets the original to try.
+ * a copy of that tier, or when there is no H.264 video. On Auto it wins when it has two rungs, or
+ * while the player plays the original and the largest H.264 copy is still to come. With nothing
+ * the player surely plays, it gets the original to try.
  */
 export function planLadder(
   videos: readonly LadderVideo[],
@@ -91,11 +92,15 @@ export function planLadder(
   const hasCopyAtCap = originalLadder.some(
     (video) => video !== original[0] && videoTier(video.layout) === cap,
   )
+  const winsOnAuto =
+    originalLadder.length > 1 ||
+    (originalLadder[0] === original[0] &&
+      !hasLargestH264Copy(original[0], h264Ladder))
   const useOriginal =
     originalLadder.length > 0 &&
     (h264Ladder.length === 0 ||
       cap === '4k' ||
-      (cap === null ? originalLadder.length > 1 : hasCopyAtCap))
+      (cap === null ? winsOnAuto : hasCopyAtCap))
   return {
     videos: applyCap(useOriginal ? originalLadder : h264Ladder, cap),
     tiers: tiersOf([...h264Ladder, ...originalLadder]),
@@ -115,6 +120,17 @@ function originalLadderOf(
   const ladder = playable.filter((video) => !isBrowserSafe(video))
   const range = videoRange(original.layout ?? ladder[0]?.layout)
   return ladder.filter(({ layout }) => videoRange(layout) === range)
+}
+
+// Copies arrive one at a time, so the first ones can be far smaller than the original. The largest
+// is at the original's own tier, or 1080p for a 4K original.
+function hasLargestH264Copy(
+  original: LadderVideo | undefined,
+  h264Ladder: readonly LadderVideo[],
+): boolean {
+  const tier = videoTier(original?.layout)
+  const largest = tier === '4k' ? '1080p' : tier
+  return h264Ladder.some(({ layout }) => videoTier(layout) === largest)
 }
 
 function videoRange(layout: ObjectLayout | undefined): VideoRangeValue {
