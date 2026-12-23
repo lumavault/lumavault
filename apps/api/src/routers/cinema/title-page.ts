@@ -16,6 +16,7 @@ import {
 import {
   getMyAutoQueuedEpisodes,
   getMyLatestRequestedJobs,
+  isMyMovieAutoQueued,
 } from '#/data/cinema/request/get-request.js'
 import {
   getLibrarySeriesById,
@@ -95,12 +96,13 @@ async function getMovieTitle(
     return null
   }
   const playable = movie.addedAt !== null
-  const [jobs, details] = await Promise.all([
+  const [jobs, autoQueued, details] = await Promise.all([
     playable
       ? []
       : getMyLatestRequestedJobs(ctx.db, userId, [
           { kind: 'movie', tmdbMovieId: movie.tmdbId },
         ]),
+    isMyMovieAutoQueued(ctx.db, userId, movie.tmdbId),
     getTitleDetails(ctx.db, { kind: 'movie', id: movie.id }),
   ])
   const artUrl = createArtUrlSigner(ctx)
@@ -108,7 +110,13 @@ async function getMovieTitle(
     kind: CatalogKind.MOVIE,
     tmdbId: movie.tmdbId,
     state: titleStateOf(playable, jobs[0]),
-    title: { case: 'movie', value: movieToWire(movie, artUrl) },
+    title: {
+      case: 'movie',
+      value: {
+        ...movieToWire(movie, artUrl),
+        autoQueued: autoQueued && !movie.progress?.finished,
+      },
+    },
     ...titleDetailsToWire(details, artUrl, createCatalogImageUrlSigner(ctx)),
   }
 }
