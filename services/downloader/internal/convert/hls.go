@@ -34,8 +34,8 @@ type AudioTrack struct {
 type HLS struct {
 	VideoPath string
 	Tracks    []AudioTrack
-	// DolbyVisionProfile is the source's, zero without Dolby Vision. The video piece does not say,
-	// since ffmpeg leaves the Dolby Vision header out of an MP4.
+	// DolbyVisionProfile is the source's, zero without Dolby Vision. The video piece says so only
+	// for profile 5, and leaves the Dolby Vision header out for the others.
 	DolbyVisionProfile int
 }
 
@@ -154,6 +154,11 @@ func videoPieceArgs(src string, v Stream, dst string) []string {
 	case !CanCopyVideo(v):
 		return videoArgs(src, v, dst, "-c:v", "libx264", "-preset", constants.H264Preset, "-crf", constants.H264CRF,
 			"-pix_fmt", "yuv420p", "-force_key_frames", constants.H264KeyframeExpr)
+	case v.Codec == "hevc" && v.DolbyVisionProfile == 5:
+		// Profile 5 has no HDR10 or SDR picture to fall back on, so its colours come out right only
+		// under the dvh1 tag with the Dolby Vision header, which ffmpeg writes to MP4 only when
+		// unofficial extensions are allowed.
+		return videoArgs(src, v, dst, "-c:v", "copy", "-tag:v", "dvh1", "-strict", "unofficial")
 	case v.Codec == "hevc":
 		// Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
 		return videoArgs(src, v, dst, "-c:v", "copy", "-tag:v", "hvc1")
