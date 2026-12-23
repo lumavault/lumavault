@@ -284,8 +284,8 @@ message Episode {
   // The caller's state for this episode. Set only by GetTitle; unspecified everywhere else.
   TitleState state = 13;
   // True when the caller's request for this episode was queued automatically, after one they
-  // played or asked for, and they have not finished watching it. Set only by GetTitle and
-  // GetTitleSeason.
+  // played or asked for or when they saved the series to My List, and they have not finished
+  // watching it. Set only by GetTitle and GetTitleSeason.
   bool auto_queued = 14;
 }
 

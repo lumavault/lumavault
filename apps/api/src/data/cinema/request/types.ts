@@ -9,7 +9,7 @@ export type RequestRow = typeof cinemaRequests.$inferSelect
 
 /**
  * One of a viewer's requests with the job it is on, the title's library ID once it has one, and
- * whether the viewer has finished watching it. Only an episode in the library can be finished.
+ * whether the viewer has finished watching it. Only a title in the library can be finished.
  */
 export interface MyRequestItem {
   request: RequestRow
