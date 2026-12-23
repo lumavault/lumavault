@@ -106,6 +106,22 @@ type fakeAPI struct {
 	waits       map[string][]string
 	giveUpAfter int
 	onWait      func(jobID string)
+	// plan is what every PlanCopies call answers, and probed the video each job sent with it.
+	plan   []*cinemav1.PlannedCopy
+	probed map[string]*cinemav1.ProbedVideo
+	// copyCalls lists every AddCopy and SkipCopy call as "add KIND" or "skip KIND REASON", and
+	// copyObjects and copyJobs the object and job each AddCopy named. addErrs fails the next
+	// AddCopy calls in turn, and refuseCopies refuses these kinds for space.
+	copyCalls    []string
+	copyObjects  []string
+	copyJobs     []string
+	addErrs      []error
+	refuseCopies []cinemav1.CopyKind
+	// copyReports holds the copy progress each job reported, without repeats. While dropReports is
+	// set, every progress report fails. finishErrs fails the next FinishDownloadJob calls in turn.
+	copyReports map[string][]string
+	dropReports bool
+	finishErrs  []error
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
@@ -131,6 +147,9 @@ func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 		failKinds:  map[string][]cinemav1.DownloadFailureKind{},
 		waits:      map[string][]string{},
 		manifests:  map[string][]string{},
+		probed:     map[string]*cinemav1.ProbedVideo{},
+
+		copyReports: map[string][]string{},
 	}
 }
 
@@ -186,6 +205,15 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.dropReports {
+		return nil, connect.NewError(connect.CodeUnavailable, "restarting")
+	}
+	if c := req.GetCopy(); c != nil {
+		seen := a.copyReports[req.GetJobId()]
+		if line := fmt.Sprintf("%s %d%%", c.GetKind(), c.GetPercent()); !slices.Contains(seen, line) {
+			a.copyReports[req.GetJobId()] = append(seen, line)
+		}
+	}
 	a.reports++
 	a.statuses = append(a.statuses, req.GetDownloader())
 	a.downloaded[req.GetJobId()] = req.GetDownloadedBytes()
@@ -236,8 +264,8 @@ func (a *fakeAPI) PrepareDownloadUpload(ctx context.Context, req *cinemav1.Prepa
 	}
 	a.mu.Lock()
 	a.manifests[req.GetJobId()] = append(a.manifests[req.GetJobId()], req.GetManifestHash())
-	refuse := a.refusePrepare > 0
-	if refuse {
+	refuse := a.refusePrepare > 0 || slices.Contains(a.refuseCopies, req.GetCopyKind())
+	if a.refusePrepare > 0 {
 		a.refusePrepare--
 	}
 	a.mu.Unlock()
@@ -277,6 +305,12 @@ func (a *fakeAPI) FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDow
 		a.refuseFinish--
 		a.mu.Unlock()
 		return nil, connect.NewError(connect.CodeUnavailable, "database restarting")
+	}
+	if len(a.finishErrs) > 0 {
+		err := a.finishErrs[0]
+		a.finishErrs = a.finishErrs[1:]
+		a.mu.Unlock()
+		return nil, err
 	}
 	a.finished[req.GetJobId()] = req.GetHlsVideoObjectId()
 	a.quality[req.GetJobId()] = req.GetQuality()
@@ -320,6 +354,7 @@ func task(jobID, url string) *cinemav1.DownloadTask {
 }
 
 type harness struct {
+	worker  *Worker
 	api     *fakeAPI
 	gateway *fakegateway.Gateway
 	dir     string
@@ -333,7 +368,7 @@ type copyConverter struct{}
 
 func (copyConverter) Convert(ctx context.Context, src, dir, _ string) (convert.HLS, error) {
 	convert.EnterStage(ctx, convert.StageEncoding)
-	convert.EnterStage(ctx, convert.StageFinishing)
+	convert.EnterStage(ctx, convert.StageAudio)
 	return writeHLS(src, dir, []convert.AudioTrack{copyAudio})
 }
 
@@ -384,6 +419,10 @@ var copyAudio = convert.AudioTrack{StreamIndex: 1, Language: "en", Codec: "aac",
 
 func (copyConverter) Queue() convert.Queue {
 	return convert.Queue{}
+}
+
+func (copyConverter) StartCopies(context.Context, string, string, []convert.Copy) (*convert.Copies, error) {
+	return nil, errors.New("copyConverter makes no quality copies")
 }
 
 // subtitleConverter copies the source and writes the given subtitle tracks into dir, then
@@ -487,6 +526,11 @@ type options struct {
 	finishRetryDelays []time.Duration
 	// log defaults to discarding every line.
 	log *slog.Logger
+	// startCopies stands in for the converter's, and copyBudget for the copy queue's budget.
+	startCopies func(ctx context.Context, video, dir string, copies []convert.Copy) (copyRun, error)
+	copyBudget  uint64
+	// uploader wraps the real one, so a test can fail an upload.
+	uploader func(Uploader) Uploader
 }
 
 // fakeTunnel is up until set down, and leaves through exit while up.
@@ -561,9 +605,18 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 		Relay:             opt.relay,
 	}, opt.log)
 	w.disk = fakeDisk(1 << 30)
+	if opt.startCopies != nil {
+		w.startCopies = opt.startCopies
+	}
+	if opt.uploader != nil {
+		w.uploader = opt.uploader(w.uploader)
+	}
+	if opt.copyBudget > 0 {
+		w.copies.budget = opt.copyBudget
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &harness{api: fake, gateway: gw, dir: dir, stop: cancel, stopped: make(chan struct{})}
+	h := &harness{worker: w, api: fake, gateway: gw, dir: dir, stop: cancel, stopped: make(chan struct{})}
 	go func() {
 		w.Run(ctx)
 		close(h.stopped)

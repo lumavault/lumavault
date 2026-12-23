@@ -13,7 +13,9 @@ import {
   MediaFileFilter,
   MediaFileKind,
   NoPlayableSourceErrorSchema,
+  NoPlayableSourceReason,
   PlayableRefSchema,
+  QualityTier,
   UnsupportedMediaFormatErrorSchema,
   type AudioTrackSchema,
   type CatalogSearchResultSchema,
@@ -68,6 +70,7 @@ import {
   requiredUuidSchema,
 } from '#/lib/validation.js'
 import type { ModuleContext } from '#/server/modules.js'
+import type { QualityTier as QualityTierValue } from '#/services/cinema-library/index.js'
 import { releaseObject } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
@@ -78,6 +81,7 @@ import {
   HLS_MIME_TYPE,
   PERCENT_SCALE,
 } from './constants.js'
+import type { PlayerProfile, QualityCap } from './hls-ladder.js'
 
 export type ArtUrlSigner = (objectId: string | null) => string
 
@@ -114,6 +118,20 @@ const SAMPLE_ENTRY_TO_VIDEO_CODEC: Partial<
   dvh1: 'hevc',
   dvhe: 'hevc',
   av01: 'av1',
+}
+
+const QUALITY_TIER_TO_WIRE: Record<QualityTierValue, QualityTier> = {
+  '4k': QualityTier.QUALITY_TIER_4K,
+  '1080p': QualityTier.QUALITY_TIER_1080P,
+  '720p': QualityTier.QUALITY_TIER_720P,
+  '480p': QualityTier.QUALITY_TIER_480P,
+}
+
+const QUALITY_TIER_FROM_WIRE: Partial<Record<QualityTier, QualityTierValue>> = {
+  [QualityTier.QUALITY_TIER_4K]: '4k',
+  [QualityTier.QUALITY_TIER_1080P]: '1080p',
+  [QualityTier.QUALITY_TIER_720P]: '720p',
+  [QualityTier.QUALITY_TIER_480P]: '480p',
 }
 
 const playableTargetSchema = z.discriminatedUnion(
@@ -335,12 +353,14 @@ export function targetNotFoundError(target: WatchProgressTarget): ConnectError {
 export function noPlayableSourceError(
   target: WatchProgressTarget,
   message = `${target.kind} has no playable source`,
+  reason = NoPlayableSourceReason.UNSPECIFIED,
 ): ConnectError {
   return new ConnectError(message, Code.FailedPrecondition, undefined, [
     {
       desc: NoPlayableSourceErrorSchema,
       value: create(NoPlayableSourceErrorSchema, {
         target: playableRefToWire(target),
+        reason,
       }),
     },
   ])
@@ -402,6 +422,36 @@ export function videoCodecName(
   codec: string | null | undefined,
 ): 'h264' | 'hevc' | 'av1' | undefined {
   return codec ? SAMPLE_ENTRY_TO_VIDEO_CODEC[codec.split('.')[0]!] : undefined
+}
+
+/** The Dolby Vision profile a codec string such as dvh1.05.06 names, null for any other video. */
+export function dolbyVisionProfile(
+  codec: string | null | undefined,
+): number | null {
+  const [entry, profile] = codec?.split('.') ?? []
+  return (entry === 'dvh1' || entry === 'dvhe') && profile
+    ? Number(profile)
+    : null
+}
+
+/** What a player decodes and displays, as the ladder rules read it. */
+export function playerProfileFromWire(
+  capabilities: PlaybackCapabilities,
+): PlayerProfile {
+  return {
+    videoCodecs: capabilities.videoCodecs.map((codec) => codec.toLowerCase()),
+    hdr: capabilities.hdr,
+    dolbyVision: capabilities.dolbyVision,
+  }
+}
+
+/** The highest tier a client asks for, null for Auto. */
+export function qualityCapFromWire(tier: QualityTier): QualityCap {
+  return QUALITY_TIER_FROM_WIRE[tier] ?? null
+}
+
+export function qualityTierToWire(tier: QualityTierValue): QualityTier {
+  return QUALITY_TIER_TO_WIRE[tier]
 }
 
 /** True when the capabilities list the video codec an RFC 6381 codec string names. */

@@ -26,6 +26,7 @@ export type ReadObjectRange = (
 
 interface MoofInfo {
   ticks: number
+  samples: number
   firstSampleSize: number
   // Absolute object offset where the first sample starts, when the moof says.
   dataStart: number | null
@@ -132,7 +133,12 @@ function parseTrun(
   defaultSize: number,
 ) {
   if (body.byteLength < 8) {
-    return { ticks: 0, firstSampleSize: defaultSize, dataOffset: null }
+    return {
+      ticks: 0,
+      samples: 0,
+      firstSampleSize: defaultSize,
+      dataOffset: null,
+    }
   }
   const dv = view(body)
   const flags = dv.getUint32(0, false) & 0xffffff
@@ -158,21 +164,26 @@ function parseTrun(
       ? dv.getUint32(sizeAt, false)
       : defaultSize
   if (!hasDuration) {
-    return { ticks: sampleCount * defaultDuration, firstSampleSize, dataOffset }
+    return {
+      ticks: sampleCount * defaultDuration,
+      samples: sampleCount,
+      firstSampleSize,
+      dataOffset,
+    }
   }
   let ticks = 0
   for (let i = 0; i < sampleCount && cursor + 4 <= body.byteLength; i++) {
     ticks += dv.getUint32(cursor, false)
     cursor += perSample
   }
-  return { ticks, firstSampleSize, dataOffset }
+  return { ticks, samples: sampleCount, firstSampleSize, dataOffset }
 }
 
 // Reads the first track fragment, the only one in Cinema's single-track objects.
 function parseMoof(moofBody: Uint8Array, moofOffset: number): MoofInfo {
   const traf = child(childBoxes(moofBody), 'traf')
   if (!traf) {
-    return { ticks: 0, firstSampleSize: 0, dataStart: null }
+    return { ticks: 0, samples: 0, firstSampleSize: 0, dataStart: null }
   }
   const boxes = childBoxes(traf.body)
   const tfhdBox = child(boxes, 'tfhd')
@@ -180,17 +191,24 @@ function parseMoof(moofBody: Uint8Array, moofOffset: number): MoofInfo {
     ? parseTfhd(tfhdBox.body)
     : { baseDataOffset: null, defaultDuration: 0, defaultSize: 0 }
   let ticks = 0
+  let samples = 0
   let first: ReturnType<typeof parseTrun> | null = null
   for (const box of boxes) {
     if (box.type !== 'trun') continue
     const trun = parseTrun(box.body, tfhd.defaultDuration, tfhd.defaultSize)
     first ??= trun
     ticks += trun.ticks
+    samples += trun.samples
   }
   const base = tfhd.baseDataOffset ?? moofOffset
   const dataStart =
     first?.dataOffset != null ? base + first.dataOffset : tfhd.baseDataOffset
-  return { ticks, firstSampleSize: first?.firstSampleSize ?? 0, dataStart }
+  return {
+    ticks,
+    samples,
+    firstSampleSize: first?.firstSampleSize ?? 0,
+    dataStart,
+  }
 }
 
 /**
@@ -206,6 +224,7 @@ export async function parseFmp4Layout(
     ...EMPTY_HEADER,
     sizeBytes,
     initLength: null,
+    frameRate: null,
     fragments: [],
   }
   if (sizeBytes <= 0) {
@@ -220,6 +239,8 @@ export async function parseFmp4Layout(
 
   let offset = 0
   let timescale = 0
+  let totalTicks = 0
+  let totalSamples = 0
   let pendingMoof: (MoofInfo & { offset: number }) | null = null
   while (offset + 8 <= sizeBytes) {
     const probe = await read(
@@ -264,7 +285,11 @@ export async function parseFmp4Layout(
               (await read(offset, boxSize)).subarray(headerSize),
               offset,
             )
-          : { ticks: 0, firstSampleSize: 0, dataStart: null }
+          : { ticks: 0, samples: 0, firstSampleSize: 0, dataStart: null }
+      if (info.ticks > 0) {
+        totalTicks += info.ticks
+        totalSamples += info.samples
+      }
       pendingMoof = { ...info, offset }
     } else if (type === 'mdat' && pendingMoof) {
       const length = offset + boxSize - pendingMoof.offset
@@ -285,6 +310,10 @@ export async function parseFmp4Layout(
       pendingMoof = null
     }
     offset += boxSize
+  }
+  // Only video has a range, and a sample of it is a frame.
+  if (layout.videoRange !== null && totalTicks > 0 && timescale > 0) {
+    layout.frameRate = (totalSamples * timescale) / totalTicks
   }
   return layout
 }

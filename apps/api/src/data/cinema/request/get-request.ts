@@ -29,7 +29,7 @@ import type { MyRequestItem, RemainingRequests, RequestRow } from './types.js'
 
 /**
  * The viewer's own requests on active jobs, plus those whose job finished after the given time,
- * newest first, each with whether the viewer has finished watching the title's episode.
+ * newest first, each with whether the viewer has finished watching the movie or episode.
  */
 export async function getMyRequests(
   db: DbOrTx,
@@ -68,7 +68,10 @@ export async function getMyRequests(
     .leftJoin(
       cinemaWatchProgress,
       and(
-        eq(cinemaWatchProgress.episodeId, cinemaEpisodes.id),
+        or(
+          eq(cinemaWatchProgress.episodeId, cinemaEpisodes.id),
+          eq(cinemaWatchProgress.movieId, cinemaMovies.id),
+        ),
         eq(cinemaWatchProgress.userId, userId),
       ),
     )
@@ -168,6 +171,32 @@ export async function getMyAutoQueuedEpisodes(
       ? [{ seasonNumber: row.seasonNumber, episodeNumber: row.episodeNumber }]
       : [],
   )
+}
+
+/**
+ * Whether the newest job of a movie that the viewer has a request on was auto-queued for them, as
+ * when they saved it to My List. A job that ended without a file or was cancelled does not count.
+ */
+export async function isMyMovieAutoQueued(
+  db: DbOrTx,
+  userId: string,
+  tmdbMovieId: number,
+): Promise<boolean> {
+  const t = cinemaDownloadJobs
+  const [row] = await db
+    .select({ autoQueued: cinemaRequests.autoQueued })
+    .from(cinemaRequests)
+    .innerJoin(t, eq(t.id, cinemaRequests.jobId))
+    .where(
+      and(
+        eq(cinemaRequests.userId, userId),
+        eq(t.tmdbMovieId, tmdbMovieId),
+        inArray(t.status, ['queued', 'downloading', 'ready']),
+      ),
+    )
+    .orderBy(desc(t.createdAt), desc(t.id))
+    .limit(1)
+  return row?.autoQueued ?? false
 }
 
 /** The requests still on a job. */

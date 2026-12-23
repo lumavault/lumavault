@@ -152,7 +152,7 @@ func denied(what string) error {
 }
 
 // allowCommit enforces an upload ticket's namespace, size cap, and manifest hash, and requires
-// skip_dedup so every household gets its own manifest. A ticket must name its manifest, so one
+// skip_dedup so every household gets its own manifest. Every ticket names its manifest, so one
 // ticket cannot store more than the one file it was issued for.
 func allowCommit(c credential, req *lumavaultv1.CommitObjectRequest) error {
 	if c.service {
@@ -169,9 +169,6 @@ func allowCommit(c credential, req *lumavaultv1.CommitObjectRequest) error {
 	}
 	if !req.GetSkipDedup() {
 		return denied("commits without skip_dedup")
-	}
-	if c.claims.ManifestHash == "" {
-		return denied("commits without a manifest hash")
 	}
 	if ticket.ManifestHash(req.GetSizeBytes(), req.GetChunkSizeBytes(), req.GetThumbnailChunkHash(), req.GetChunkHashes()) != c.claims.ManifestHash {
 		return denied("this manifest")

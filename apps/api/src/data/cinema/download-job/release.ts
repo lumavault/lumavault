@@ -15,6 +15,13 @@ export function releaseTimeForAirDate(airDate: string | null): Date | null {
   )
 }
 
+/** The TMDB air date (YYYY-MM-DD) a release time was made from, the inverse of releaseTimeForAirDate. */
+export function airDateForReleaseTime(releaseAt: Date): string {
+  return new Date(releaseAt.getTime() + RELEASE_LEAD_DAYS * DAY_MS)
+    .toISOString()
+    .slice(0, 10)
+}
+
 /** True when a title with this air date is out: it has a date and its release time has passed. */
 export function isReleased(airDate: string | null, now: Date): boolean {
   const releaseAt = releaseTimeForAirDate(airDate)

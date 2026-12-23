@@ -27,6 +27,8 @@ public struct ActivePlaybackStream: Equatable, Sendable {
     public let titleKey: String
     // The stored file the sources point at, compared with GetPlaybackFile to spot a better copy.
     public let mediaFileID: String
+    // The qualities of this title that this device plays, highest first.
+    public internal(set) var qualities: [QualityCap] = []
     // Set when this stream replaces one that was already playing the same title, so the player
     // keeps the viewer's play or pause state instead of starting playback itself.
     public internal(set) var continuesPlayback = false
@@ -146,6 +148,8 @@ public final class CinemaPlayerSessionModel {
     // Set when the player moved to a better copy of the title, cleared after the notice shows.
     public private(set) var qualityUpgradedAt: Date?
 
+    public let qualityCap: QualityCapSetting
+
     private let client: any CinemaLibraryClient
     private let localSource: (any LocalPlaybackSource)?
     // False while the app shows the offline Downloads view, when no server method is called.
@@ -161,10 +165,16 @@ public final class CinemaPlayerSessionModel {
     private var isCheckingFile = false
     // Whether the latest time tick saw the player playing, so a pause stops a pending swap.
     private var isPlaybackActive = false
-    // The stream a swap replaced, restored if the better copy fails before it plays.
-    private var swapFallback: (generation: Int, previous: ActivePlaybackStream)?
+    // The stream a swap replaced, restored if the new one fails before it plays. A swap is to a
+    // better copy of the title, or to another quality the viewer picked.
+    private var swapFallback: (generation: Int, previous: ActivePlaybackStream, isBetterCopy: Bool)?
     // A better copy that would not play, so the check stops swapping to it every minute.
     private var rejectedFileID: String?
+    // True while the first title plays from its start instead of the saved resume point.
+    private var startsFromBeginning: Bool
+    // True from a start from the beginning until playback moves, so closing the player first
+    // leaves the saved resume point as it was.
+    private var keepsSavedProgress: Bool
     @ObservationIgnored private var offlineUpNext: (generation: Int, episode: Lumavault_Cinema_V1_Episode?)?
 
     public init(
@@ -172,6 +182,8 @@ public final class CinemaPlayerSessionModel {
         client: any CinemaLibraryClient,
         localSource: (any LocalPlaybackSource)? = nil,
         isOnline: @escaping @MainActor () -> Bool = { true },
+        startFromBeginning: Bool = false,
+        qualityCap: QualityCapSetting = .shared,
         capabilitiesProvider: @escaping @Sendable () -> Lumavault_Cinema_V1_PlaybackCapabilities = {
             ApplePlaybackCapabilities.current()
         },
@@ -181,6 +193,9 @@ public final class CinemaPlayerSessionModel {
         self.client = client
         self.localSource = localSource
         self.isOnline = isOnline
+        self.startsFromBeginning = startFromBeginning
+        self.keepsSavedProgress = startFromBeginning
+        self.qualityCap = qualityCap
         self.capabilitiesProvider = capabilitiesProvider
         self.clock = clock
     }
@@ -203,14 +218,18 @@ public final class CinemaPlayerSessionModel {
         lastFileCheckAt = nil
         state = .loading
 
-        await fetchPlayback(start: .resume)
+        await fetchPlayback(start: initialStart)
     }
 
     public func retry() async {
         let resumeMs = lastKnownPositionMs
         isItemReady = false
         state = .loading
-        await fetchPlayback(start: resumeMs > 0 ? .at(resumeMs) : .resume)
+        await fetchPlayback(start: resumeMs > 0 ? .at(resumeMs) : initialStart)
+    }
+
+    private var initialStart: StartPosition {
+        startsFromBeginning ? .at(0) : .resume
     }
 
     // Called once AVPlayerItem reaches .readyToPlay. Returns the seek target in milliseconds
@@ -241,6 +260,9 @@ public final class CinemaPlayerSessionModel {
         guard isItemReady else { return }
 
         lastKnownPositionMs = positionMs
+        if positionMs > 0 {
+            keepsSavedProgress = false
+        }
         if durationMs > 0 {
             lastKnownDurationMs = durationMs
         }
@@ -250,7 +272,9 @@ public final class CinemaPlayerSessionModel {
            currentStream?.generation == swapFallback.generation,
            positionMs >= pendingSeekMs + Self.swapSettleMs {
             self.swapFallback = nil
-            qualityUpgradedAt = clock()
+            if swapFallback.isBetterCopy {
+                qualityUpgradedAt = clock()
+            }
         }
 
         updateNextEpisodePromptVisibility(positionMs: positionMs, durationMs: lastKnownDurationMs)
@@ -304,7 +328,23 @@ public final class CinemaPlayerSessionModel {
         await flushProgress()
         if await fetchPlayback(start: .current, keepingCurrentOnFailure: true, commitIf: stillPlaying),
            let generation = currentStream?.generation {
-            swapFallback = (generation, stream)
+            swapFallback = (generation, stream, true)
+        }
+    }
+
+    // Moves to a new link for the quality the viewer picked, at the current position. When it
+    // can't be fetched or won't play, the current stream carries on. A download has no other
+    // quality, and a load under way already uses the new choice.
+    public func reloadForQualityCap() async {
+        guard case .ready(let stream) = state, !stream.isLocal else { return }
+        if await fetchPlayback(start: .current, keepingCurrentOnFailure: true),
+           let generation = currentStream?.generation {
+            // A stream that was itself still a swap has not proven it plays, so keep its fallback.
+            if let unproven = swapFallback, unproven.generation == stream.generation {
+                swapFallback = (generation, unproven.previous, unproven.isBetterCopy)
+            } else {
+                swapFallback = (generation, stream, false)
+            }
         }
     }
 
@@ -350,10 +390,12 @@ public final class CinemaPlayerSessionModel {
     // Refreshes the stream URL once per expiry while preserving the current playback position.
     public func handlePlaybackFailure(isUnsupportedDecode: Bool) async {
         if let swapFallback, currentStream?.generation == swapFallback.generation {
-            // The better copy would not play, so go back to the file that did. An expired old
+            // The new stream would not play, so go back to the one that did. An expired old
             // link cannot be replayed, so that case fails like any other.
             self.swapFallback = nil
-            rejectedFileID = currentStream?.mediaFileID
+            if swapFallback.isBetterCopy {
+                rejectedFileID = currentStream?.mediaFileID
+            }
             if !swapFallback.previous.isExpired(now: clock()) {
                 isItemReady = false
                 pendingSeekMs = lastKnownPositionMs
@@ -401,6 +443,8 @@ public final class CinemaPlayerSessionModel {
         lastKnownDurationMs = 0
         lastPeriodicReportAt = nil
         lastFileCheckAt = nil
+        startsFromBeginning = false
+        keepsSavedProgress = false
         target = .episode(id: next.id)
         state = .loading
 
@@ -408,7 +452,7 @@ public final class CinemaPlayerSessionModel {
     }
 
     public func flushProgress() async {
-        guard isItemReady, lastKnownDurationMs > 0 else { return }
+        guard isItemReady, lastKnownDurationMs > 0, !keepsSavedProgress else { return }
 
         let reportTarget = target
         let position = min(lastKnownPositionMs, lastKnownDurationMs)
@@ -499,10 +543,13 @@ public final class CinemaPlayerSessionModel {
             return false
         }
         do {
-            let response = try await client.getPlayback(
-                target: activeTarget,
-                capabilities: capabilitiesProvider()
-            )
+            var cap: QualityCap
+            var response: Lumavault_Cinema_V1_GetPlaybackResponse
+            // The viewer may pick another quality while a request is out, so ask again for it.
+            repeat {
+                cap = qualityCap.cap
+                response = try await client.getPlayback(target: activeTarget, capabilities: capabilities())
+            } while cap != qualityCap.cap && target == activeTarget && streamGeneration == startGeneration
             guard target == activeTarget, streamGeneration == startGeneration, shouldCommit() else {
                 return false
             }
@@ -542,6 +589,7 @@ public final class CinemaPlayerSessionModel {
                 titleKey: Self.titleKey(of: response),
                 mediaFileID: response.mediaFileID
             )
+            stream.qualities = response.qualityTiers.compactMap(QualityCap.init(tier:))
             if case .current = start {
                 stream.continuesPlayback = true
             }
@@ -553,6 +601,12 @@ public final class CinemaPlayerSessionModel {
             }
             return false
         }
+    }
+
+    private func capabilities() -> Lumavault_Cinema_V1_PlaybackCapabilities {
+        var capabilities = capabilitiesProvider()
+        capabilities.maxQuality = qualityCap.cap.tier
+        return capabilities
     }
 
     // Plays a finished download from the device. Online, GetPlayback gives the resume position,
@@ -630,7 +684,7 @@ public final class CinemaPlayerSessionModel {
         within timeout: Duration
     ) async -> Lumavault_Cinema_V1_GetPlaybackResponse? {
         let client = client
-        let capabilities = capabilitiesProvider()
+        let capabilities = capabilities()
         return await withCheckedContinuation { continuation in
             let race = FirstAnswer(continuation)
             let fetch = Task {

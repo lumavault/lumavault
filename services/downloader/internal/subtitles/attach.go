@@ -1,6 +1,5 @@
-// Package subtitles attaches WebVTT tracks to a finished job's media file, the same way the
-// Cinema ingest tool does: reserve a shared-library upload, store the file on the Gateway, then
-// AddSubtitleTrack. It mirrors addSubtitle in apps/cinema/ingest/src/library.ts.
+// Package subtitles attaches WebVTT tracks to a finished job's media file: reserve a
+// shared-library upload, store the file on the Gateway, then AddSubtitleTrack.
 package subtitles
 
 import (

@@ -3,6 +3,7 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { READ_TICKET_TTL_SECONDS, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
 import { listObjectLayouts } from '#/data/cinema/object-layout/get-object-layout.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -16,6 +17,7 @@ import type { StorageGateway } from '#/lib/storage-gateway.js'
 import {
   HLS_EXPIRES_PARAM,
   HLS_MIME_TYPE,
+  HLS_PLAYER_PARAM,
   HLS_SDH_CHARACTERISTICS,
   HLS_SIGNATURE_PARAM,
 } from '#/routers/cinema/constants.js'
@@ -23,10 +25,17 @@ import { parseFmp4Layout } from '#/routers/cinema/hls-bmff.js'
 import {
   createHlsUrlSigner,
   mountCinemaHlsRoutes,
+  type MasterLinkOptions,
 } from '#/routers/cinema/hls.js'
 import { CINEMA_HLS_PATH } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import {
+  APPLE_TV,
+  CHROME_SDR,
+  videoLayout,
+  VIDEOS,
+} from '#test/support/cinema-videos.js'
 import {
   createTestContext,
   signUp,
@@ -55,6 +64,11 @@ let superAdmin: TestUser
 // hls.js's PlaylistLevelType for the main and audio playlists.
 const MAIN = 'main' as never
 const AUDIO = 'audio' as never
+
+// For tests whose title has one video, which every player gets.
+const ANY_PLAYER: MasterLinkOptions = {
+  player: { profile: CHROME_SDR, cap: null },
+}
 
 function path(url: string): string {
   const parsed = new URL(url)
@@ -241,7 +255,7 @@ describe('Cinema HLS playlists', () => {
     const frId = await uploadToGateway(fr.bytes, 'audio-fr.mp4')
     const { file } = await insertTitle(videoId, [enId, frId])
 
-    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterUrl = createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url
     const masterRes = await app.request(path(masterUrl))
     expect(masterRes.status).toBe(200)
     expect(masterRes.headers.get('content-type')).toBe(HLS_MIME_TYPE)
@@ -251,13 +265,19 @@ describe('Cinema HLS playlists', () => {
     // Peak video rate is the second fragment: its bytes over 2 seconds.
     const videoPeak = Math.ceil((video.fragments[1]!.length * 8) / 2)
     const audioPeak = Math.ceil((en.fragments[1]!.length * 8) / 2)
+    const averageOf = (object: SyntheticFmp4) =>
+      Math.ceil(
+        (object.fragments.reduce((sum, f) => sum + f.length, 0) * 8) /
+          object.fragments.reduce((sum, f) => sum + f.durationSeconds, 0),
+      )
+    const average = averageOf(video) + Math.max(averageOf(en), averageOf(fr))
     const iframePeak = Math.ceil(
       Math.max(
         ...video.fragments.map((f) => (f.iframeLength * 8) / f.durationSeconds),
       ),
     )
     expect(masterBody).toContain(
-      `#EXT-X-STREAM-INF:BANDWIDTH=${videoPeak + audioPeak},CODECS="avc1.64001F,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,AUDIO="audio"\n`,
+      `#EXT-X-STREAM-INF:BANDWIDTH=${videoPeak + audioPeak},AVERAGE-BANDWIDTH=${average},CODECS="avc1.64001F,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,FRAME-RATE=0.750,AUDIO="audio"\n`,
     )
     // A file with no subtitle tracks has no subtitles group.
     expect(masterBody).not.toContain('SUBTITLES')
@@ -399,7 +419,7 @@ describe('Cinema HLS playlists', () => {
       { ...ctx, gateway: memory.gateway },
       { readRange: memory.readRange },
     )
-    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterUrl = createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url
     const masterBody = await (await groupsApp.request(path(masterUrl))).text()
 
     const peak = (object: SyntheticFmp4) =>
@@ -411,9 +431,10 @@ describe('Cinema HLS playlists', () => {
     const variantLines = masterBody
       .split('\n')
       .filter((line) => line.startsWith('#EXT-X-STREAM-INF:'))
+      .map((line) => line.replace(/AVERAGE-BANDWIDTH=\d+,/, ''))
     expect(variantLines).toEqual([
-      `#EXT-X-STREAM-INF:BANDWIDTH=${peak(video) + peak(fallback)},CODECS="avc1.64001F,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,AUDIO="stereo"`,
-      `#EXT-X-STREAM-INF:BANDWIDTH=${peak(video) + peak(surround)},CODECS="avc1.64001F,ec-3,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,AUDIO="surround"`,
+      `#EXT-X-STREAM-INF:BANDWIDTH=${peak(video) + peak(fallback)},CODECS="avc1.64001F,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,FRAME-RATE=0.750,AUDIO="stereo"`,
+      `#EXT-X-STREAM-INF:BANDWIDTH=${peak(video) + peak(surround)},CODECS="avc1.64001F,ec-3,mp4a.40.2",RESOLUTION=1280x720,VIDEO-RANGE=SDR,FRAME-RATE=0.750,AUDIO="surround"`,
     ])
 
     const master = M3U8Parser.parseMasterPlaylist(masterBody, masterUrl)
@@ -480,7 +501,7 @@ describe('Cinema HLS playlists', () => {
       { ...ctx, gateway: memory.gateway },
       { readRange: memory.readRange },
     )
-    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterUrl = createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url
     const masterBody = await (await atmosApp.request(path(masterUrl))).text()
     const master = M3U8Parser.parseMasterPlaylist(masterBody, masterUrl)
     const media = M3U8Parser.parseMasterPlaylistMedia(
@@ -524,7 +545,9 @@ describe('Cinema HLS playlists', () => {
       { readRange: noReads },
     )
     const masterBody = await (
-      await offline.request(path(createHlsUrlSigner(ctx)(file.id).url))
+      await offline.request(
+        path(createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url),
+      )
     ).text()
     expect(masterBody).toContain('CODECS="avc1.64001F,mp4a.40.2"')
     const links = [...masterBody.matchAll(/(http[^"\n]+\.m3u8\?[^"\n]+)/g)].map(
@@ -557,12 +580,15 @@ describe('Cinema HLS playlists', () => {
       { readRange: memory.readRange },
     )
 
-    const master = path(createHlsUrlSigner(ctx)(file.id).url)
+    const master = path(createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url)
     expect((await fallbackApp.request(master)).status).toBe(200)
     expect(memory.counts.stats).toBe(2)
     const saved = await listObjectLayouts(database.db, [videoId, audioId])
     expect(saved.get(videoId)?.codec).toBe('avc1.64001F')
     expect(saved.get(videoId)?.fragments).toEqual(video.fragments)
+    // Three frames over four seconds. Audio has no frame rate.
+    expect(saved.get(videoId)?.frameRate).toBe(0.75)
+    expect(saved.get(audioId)?.frameRate).toBeNull()
     expect(saved.get(audioId)?.codec).toBe('mp4a.40.2')
 
     const reads = memory.counts.reads
@@ -598,7 +624,10 @@ describe('Cinema HLS playlists', () => {
 
     // A master signed for a week, as offline downloads will be.
     const weekSeconds = 7 * 24 * 60 * 60
-    const signed = createHlsUrlSigner(ctx, () => clockMs)(file.id, weekSeconds)
+    const signed = createHlsUrlSigner(ctx, () => clockMs)(file.id, {
+      ...ANY_PLAYER,
+      ttlSeconds: weekSeconds,
+    })
     const masterExp = Math.floor(clockMs / 1000) + weekSeconds
     expect(signed.expiresAt.getTime()).toBe(masterExp * 1000)
 
@@ -673,7 +702,7 @@ describe('Cinema HLS playlists', () => {
       { ...ctx, gateway: noGateway },
       { readRange: noReads },
     )
-    const masterUrl = createHlsUrlSigner(ctx)(file.id).url
+    const masterUrl = createHlsUrlSigner(ctx)(file.id, ANY_PLAYER).url
     const masterBody = await (await offline.request(path(masterUrl))).text()
     const lines = masterBody.split('\n')
     const subtitleLines = lines.filter((line) =>
@@ -773,23 +802,23 @@ describe('Cinema HLS playlists', () => {
 
     const sign = createHlsUrlSigner(ctx, () => clockMs)
     const mediaFileId = randomUUID()
-    const signed = new URL(sign(mediaFileId).url)
+    const signed = new URL(sign(mediaFileId, ANY_PLAYER).url)
     const exp = signed.searchParams.get(HLS_EXPIRES_PARAM)!
     const sig = signed.searchParams.get(HLS_SIGNATURE_PARAM)!
     const request = (url: string) => isolatedApp.request(url)
+    const withPlayer = `${signed.pathname}?${HLS_PLAYER_PARAM}=${signed.searchParams.get(HLS_PLAYER_PARAM)}`
 
     expect((await request(signed.pathname)).status).toBe(401)
     expect(
-      (await request(`${signed.pathname}?${HLS_EXPIRES_PARAM}=${exp}`)).status,
+      (await request(`${withPlayer}&${HLS_EXPIRES_PARAM}=${exp}`)).status,
     ).toBe(401)
     expect(
-      (await request(`${signed.pathname}?${HLS_SIGNATURE_PARAM}=${sig}`))
-        .status,
+      (await request(`${withPlayer}&${HLS_SIGNATURE_PARAM}=${sig}`)).status,
     ).toBe(401)
     expect(
       (
         await request(
-          `${signed.pathname}?${HLS_EXPIRES_PARAM}=abc&${HLS_SIGNATURE_PARAM}=${sig}`,
+          `${withPlayer}&${HLS_EXPIRES_PARAM}=abc&${HLS_SIGNATURE_PARAM}=${sig}`,
         )
       ).status,
     ).toBe(403)
@@ -797,14 +826,14 @@ describe('Cinema HLS playlists', () => {
     expect(
       (
         await request(
-          `${signed.pathname}?${HLS_EXPIRES_PARAM}=${exp}&${HLS_SIGNATURE_PARAM}=${badSig}`,
+          `${withPlayer}&${HLS_EXPIRES_PARAM}=${exp}&${HLS_SIGNATURE_PARAM}=${badSig}`,
         )
       ).status,
     ).toBe(403)
     expect(
       (
         await request(
-          `${signed.pathname}?${HLS_EXPIRES_PARAM}=${Number(exp) + 100}&${HLS_SIGNATURE_PARAM}=${sig}`,
+          `${withPlayer}&${HLS_EXPIRES_PARAM}=${Number(exp) + 100}&${HLS_SIGNATURE_PARAM}=${sig}`,
         )
       ).status,
     ).toBe(403)
@@ -826,8 +855,12 @@ describe('Cinema HLS playlists', () => {
 
   it('returns 404 for an unknown media file, a file without a variant, or an unknown object', async () => {
     const sign = createHlsUrlSigner(ctx)
-    expect((await app.request(path(sign(randomUUID()).url))).status).toBe(404)
-    expect((await app.request(path(sign('not-a-uuid').url))).status).toBe(404)
+    expect(
+      (await app.request(path(sign(randomUUID(), ANY_PLAYER).url))).status,
+    ).toBe(404)
+    expect(
+      (await app.request(path(sign('not-a-uuid', ANY_PLAYER).url))).status,
+    ).toBe(404)
 
     const mp4ObjectId = `obj-mp4-${randomUUID()}`
     await claim(mp4ObjectId, 1)
@@ -839,7 +872,9 @@ describe('Cinema HLS playlists', () => {
         container: 'mp4',
       })
       .returning()
-    expect((await app.request(path(sign(file!.id).url))).status).toBe(404)
+    expect(
+      (await app.request(path(sign(file!.id, ANY_PLAYER).url))).status,
+    ).toBe(404)
 
     // An object link for an object the Gateway does not have.
     const memory = memoryObjects(new Map())
@@ -854,7 +889,7 @@ describe('Cinema HLS playlists', () => {
     await claim(videoId, video.bytes.byteLength)
     const { file: titled } = await insertTitle(videoId, [])
     const masterBody = await (
-      await objectApp.request(path(sign(titled.id).url))
+      await objectApp.request(path(sign(titled.id, ANY_PLAYER).url))
     ).text()
     expect(masterBody).toContain(`#EXT-X-STREAM-INF:BANDWIDTH=5000000\n`)
     const videoLink = masterBody
@@ -883,5 +918,238 @@ describe('Cinema HLS playlists', () => {
     expect(layout.codec).toBe('avc1.64001F')
     // mdat payloads are probed, never downloaded.
     expect(rangeCalls.every((length) => length <= 1024)).toBe(true)
+  })
+})
+
+describe('one ladder per player', () => {
+  const COPIES = ['1920x1080', '1280x720', '854x480']
+
+  // A title with the named videos, the original first, and one audio track.
+  async function insertLadderTitle(...names: Array<keyof typeof VIDEOS>) {
+    const objectIds: string[] = []
+    for (const name of names) {
+      const objectId = `obj-${name}-${randomUUID()}`
+      const layout = videoLayout(VIDEOS[name])
+      await claim(objectId, layout.sizeBytes)
+      await createObjectLayout(database.db, objectId, layout)
+      objectIds.push(objectId)
+    }
+    const audio = aacFmp4()
+    const audioId = `obj-audio-${randomUUID()}`
+    await claim(audioId, audio.bytes.byteLength)
+    await saveLayouts([[audioId, audio]])
+    const { file } = await insertTitle(objectIds[0]!, [audioId])
+    for (const objectId of objectIds.slice(1)) {
+      await createVideoVariant(database.db, file.id, objectId)
+    }
+    return { file, objectIds }
+  }
+
+  async function masterOf(fileId: string, options: MasterLinkOptions) {
+    const url = createHlsUrlSigner(ctx)(fileId, options).url
+    const res = await app.request(path(url))
+    expect(res.status).toBe(200)
+    const body = await res.text()
+    const master = M3U8Parser.parseMasterPlaylist(body, url)
+    expect(master.playlistParsingError).toBeNull()
+    return { url, body, levels: master.levels }
+  }
+
+  async function sizes(
+    fileId: string,
+    profile: typeof APPLE_TV,
+    cap: '4k' | '1080p' | '720p' | '480p' | null,
+  ) {
+    const { levels } = await masterOf(fileId, { player: { profile, cap } })
+    return levels.map((level) => `${level.width}x${level.height}`)
+  }
+
+  it('gives every player the H.264 copies of a 4K HDR WEB-DL on Auto and Apple TV the original at a 4K cap', async () => {
+    const { file } = await insertLadderTitle(
+      'hevc_4k_hdr',
+      'h264_1080p',
+      'h264_720p',
+      'h264_480p',
+    )
+    expect(await sizes(file.id, APPLE_TV, null)).toEqual(COPIES)
+    expect(await sizes(file.id, CHROME_SDR, null)).toEqual(COPIES)
+
+    const { body, levels } = await masterOf(file.id, {
+      player: { profile: APPLE_TV, cap: '4k' },
+    })
+    expect(levels).toHaveLength(1)
+    expect(body).toContain('VIDEO-RANGE=PQ,FRAME-RATE=24.000')
+  })
+
+  it('keeps a device that plays HEVC on a 1080p HEVC original on Auto until the 1080p copy exists', async () => {
+    const h264Only = { ...CHROME_SDR, videoCodecs: ['h264'] }
+    const partial = await insertLadderTitle('hevc_1080p', 'h264_480p')
+    expect(await sizes(partial.file.id, CHROME_SDR, null)).toEqual([
+      '1920x1080',
+    ])
+    expect(await sizes(partial.file.id, h264Only, null)).toEqual(['854x480'])
+
+    const complete = await insertLadderTitle(
+      'hevc_1080p',
+      'h264_480p',
+      'h264_1080p',
+    )
+    for (const profile of [CHROME_SDR, h264Only]) {
+      const { levels } = await masterOf(complete.file.id, {
+        player: { profile, cap: null },
+      })
+      expect(levels.map((level) => level.url.split('/').at(-2))).toEqual([
+        complete.objectIds[2],
+        complete.objectIds[1],
+      ])
+    }
+  })
+
+  it('gives Apple TV a remux and its 4K copy on Auto, highest first with an I-frame playlist each', async () => {
+    const { file, objectIds } = await insertLadderTitle(
+      'hevc_4k_hdr_remux',
+      'h264_1080p',
+      'h264_720p',
+      'h264_480p',
+      'hevc_4k_hdr',
+    )
+    const { body, levels } = await masterOf(file.id, {
+      player: { profile: APPLE_TV, cap: null },
+    })
+    const originalLadder = [objectIds[0], objectIds[4]]
+    expect(levels.map((level) => level.url.split('/').at(-2))).toEqual(
+      originalLadder,
+    )
+    const iframes = [...body.matchAll(/objects\/([^/]+)\/iframes\.m3u8/g)]
+    expect(iframes.map((match) => match[1])).toEqual(originalLadder)
+  })
+
+  it('gives Apple TV the HDR copies of a 4K HDR film at the tiers it has them, and an SDR browser the H.264 ones', async () => {
+    const { file } = await insertLadderTitle(
+      'hevc_4k_hdr',
+      'h264_1080p',
+      'h264_720p',
+      'h264_480p',
+      'hevc_1080p_hdr',
+      'hevc_720p_hdr',
+    )
+    const listed = async (
+      profile: typeof APPLE_TV,
+      cap: '1080p' | '480p' | null,
+    ) => {
+      const { levels } = await masterOf(file.id, { player: { profile, cap } })
+      return levels.map(
+        (level) => `${level.height} ${level.attrs['VIDEO-RANGE']}`,
+      )
+    }
+    expect(await listed(APPLE_TV, null)).toEqual([
+      '2160 PQ',
+      '1080 PQ',
+      '720 PQ',
+    ])
+    expect(await listed(APPLE_TV, '1080p')).toEqual(['1080 PQ', '720 PQ'])
+    expect(await listed(APPLE_TV, '480p')).toEqual(['480 SDR'])
+    for (const cap of [null, '1080p'] as const) {
+      expect(await listed(CHROME_SDR, cap)).toEqual([
+        '1080 SDR',
+        '720 SDR',
+        '480 SDR',
+      ])
+    }
+  })
+
+  // hls.js skips an up-switch to a level whose frame rate is lower or missing.
+  it('gives every quality one frame rate when the original was read before rates were saved', async () => {
+    const { file, objectIds } = await insertLadderTitle(
+      'h264_1080p',
+      'h264_720p',
+      'h264_480p',
+    )
+    const setRate = (objectId: string, frameRate: number | null) =>
+      database.db
+        .update(cinemaObjectLayouts)
+        .set({ frameRate })
+        .where(eq(cinemaObjectLayouts.objectId, objectId))
+    await setRate(objectIds[0]!, null)
+    await setRate(objectIds[1]!, 23.976)
+    await setRate(objectIds[2]!, 23.977)
+
+    const { body } = await masterOf(file.id, {
+      player: { profile: CHROME_SDR, cap: null },
+    })
+    expect(body.match(/FRAME-RATE=[\d.]+/g)).toEqual(
+      Array(3).fill('FRAME-RATE=23.976'),
+    )
+  })
+
+  it('never lists HDR for Chrome on an SDR screen once copies exist, whatever the cap', async () => {
+    const { file } = await insertLadderTitle('hevc_4k_hdr', 'h264_1080p')
+    for (const cap of [null, '4k', '1080p', '480p'] as const) {
+      const { body } = await masterOf(file.id, {
+        player: { profile: CHROME_SDR, cap },
+      })
+      expect(body).not.toContain('VIDEO-RANGE=PQ')
+    }
+  })
+
+  it('lists only the chosen video in a master signed for one, and nothing once it is gone', async () => {
+    const { file, objectIds } = await insertLadderTitle(
+      'hevc_4k_hdr',
+      'h264_1080p',
+      'h264_720p',
+    )
+    const player = { videoObjectId: objectIds[1]! }
+    const { url, body, levels } = await masterOf(file.id, { player })
+    expect(levels).toHaveLength(1)
+    expect(levels[0]!.url).toContain(objectIds[1]!)
+    expect(body).not.toContain(objectIds[0]!)
+    expect(body).not.toContain(objectIds[2]!)
+
+    await database.db
+      .delete(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.objectId, objectIds[1]!))
+    expect((await app.request(path(url))).status).toBe(404)
+  })
+
+  it('plays a title that is only 1080p at a 720p cap', async () => {
+    const { file } = await insertLadderTitle('h264_1080p')
+    expect(await sizes(file.id, CHROME_SDR, '720p')).toEqual(['1920x1080'])
+  })
+
+  it('leaves out a copy the sweep has not read yet instead of reading it', async () => {
+    const { file } = await insertLadderTitle('h264_1080p')
+    const copyId = `obj-unread-copy-${randomUUID()}`
+    await claim(copyId, 1000)
+    await createVideoVariant(database.db, file.id, copyId)
+
+    const offline = new Hono()
+    mountCinemaHlsRoutes(
+      offline,
+      { ...ctx, gateway: noGateway },
+      { readRange: noReads },
+    )
+    const { url } = createHlsUrlSigner(ctx)(file.id, {
+      player: { profile: CHROME_SDR, cap: null },
+    })
+    const body = await (await offline.request(path(url))).text()
+    expect(body.match(/#EXT-X-STREAM-INF/g)).toHaveLength(1)
+    expect(body).not.toContain(copyId)
+  })
+
+  it('refuses a master link whose player was changed or removed', async () => {
+    const { file } = await insertLadderTitle('h264_1080p')
+    const sign = createHlsUrlSigner(ctx)
+    const player = { profile: CHROME_SDR, cap: null }
+    const other = new URL(
+      sign(file.id, { player: { profile: APPLE_TV, cap: '4k' } }).url,
+    ).searchParams.get(HLS_PLAYER_PARAM)!
+
+    const changed = new URL(sign(file.id, { player }).url)
+    changed.searchParams.set(HLS_PLAYER_PARAM, other)
+    const removed = new URL(sign(file.id, { player }).url)
+    removed.searchParams.delete(HLS_PLAYER_PARAM)
+    for (const url of [changed, removed]) {
+      expect((await app.request(path(url.href))).status).toBe(403)
+    }
   })
 })

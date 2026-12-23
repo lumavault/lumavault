@@ -11,6 +11,7 @@ import {
   type AudioChoice,
 } from '#/components/sources/audio-language-dialog'
 import { MoreMenu } from '#/components/sources/more-menu'
+import { cancelledLabel } from '#/components/sources/my-requests'
 import {
   RequestProgress,
   type JobProgress,
@@ -35,7 +36,8 @@ interface RequestControlProps {
   // Requests the title in Play now, to watch through the watch page. Left out for a season,
   // which only downloads.
   onWatch?: (audio: AudioChoice) => void
-  // What is running for the title, shown while it is on its way.
+  // What is running for the title, shown while it is on its way. Once cancelled, it names who
+  // cancelled it.
   progress?: JobProgress
   // What the buttons act on for screen readers, such as "episode 3".
   label?: string
@@ -78,7 +80,8 @@ function PlayNowButton({
   )
 }
 
-function isOnItsWay(status: RequestStatus | undefined) {
+// The viewer's request is still coming: requested, or being prepared to play.
+export function isOnItsWay(status: RequestStatus | undefined) {
   return (
     status === RequestStatus.REQUESTED || status === RequestStatus.PREPARING
   )
@@ -235,13 +238,15 @@ function RequestButtons({
         </span>
       )
     case RequestStatus.UNAVAILABLE:
+    case RequestStatus.CANCELLED: {
+      const cancelled = status === RequestStatus.CANCELLED
       return (
         <span
-          data-request-status="unavailable"
+          data-request-status={cancelled ? 'cancelled' : 'unavailable'}
           className="inline-flex flex-wrap items-center gap-3"
         >
           <span className="text-sm font-medium text-muted-foreground">
-            Unavailable
+            {cancelled ? cancelledLabel(progress?.cancelledBy) : 'Unavailable'}
           </span>
           {watchButtons}
           <Button
@@ -256,6 +261,7 @@ function RequestButtons({
           </Button>
         </span>
       )
+    }
     default:
       return (
         <span

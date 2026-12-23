@@ -17,6 +17,7 @@ import {
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { formatDate } from '#/lib/format'
 import {
+  HardDriveIcon,
   LinkIcon,
   MoreHorizontalIcon,
   SubtitlesIcon,
@@ -26,12 +27,13 @@ import {
 export interface MediaFileActions {
   onMatch: (file: MediaFile) => void
   onSubtitles: (file: MediaFile) => void
+  onStorage: (file: MediaFile) => void
   onDelete: (file: MediaFile) => void
 }
 
 /**
  * Where a file stands in the re-download of old titles, shown only while it is queued or after
- * it failed. A failed file still plays; re-ingest or delete it.
+ * it failed. A failed file still plays.
  */
 export function BackfillBadge({ state }: { state: BackfillState }) {
   if (state === BackfillState.QUEUED) {
@@ -46,7 +48,7 @@ export function BackfillBadge({ state }: { state: BackfillState }) {
       <Badge
         variant="destructive"
         className="shrink-0"
-        title="Its re-download ended without replacing it, as the Downloads card says. It still plays; re-ingest or delete it."
+        title="Its re-download ended without replacing it, as the Downloads card says. It still plays; delete it if you no longer want it."
       >
         Re-download failed
       </Badge>
@@ -84,6 +86,10 @@ export function FileActionsMenu({
         <DropdownMenuItem onClick={() => actions.onSubtitles(file)}>
           <SubtitlesIcon />
           Subtitles…
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => actions.onStorage(file)}>
+          <HardDriveIcon />
+          Storage…
         </DropdownMenuItem>
         <DropdownMenuItem
           variant="destructive"

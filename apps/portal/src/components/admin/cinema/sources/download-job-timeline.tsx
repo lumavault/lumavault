@@ -165,12 +165,12 @@ function describe(
     }
     case 'requeued': {
       const { leaseExpirations: n, maxLeaseExpirations: max } = d.value
-      const count = n > 0 && max > 0 ? ` (${n} of ${max})` : ''
+      const count = `${n} of ${max}`
       return {
         title:
-          max > 0 && n >= max
-            ? `Lease expired${count}, giving up on this offer`
-            : `Lease expired${count}, back in the queue`,
+          n >= max
+            ? `Lease expired (${count}), giving up on this offer`
+            : `Lease expired (${count}), back in the queue`,
       }
     }
     case 'claimed':

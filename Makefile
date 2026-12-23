@@ -18,7 +18,7 @@ JS_MANIFESTS := package.json pnpm-workspace.yaml pnpm-lock.yaml \
 SDK_BUILD := sdk/web/dist/index.js
 SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
-.PHONY: proto build test lint ci notices check-api-dist run dev prod prod-build flows flows-ui clean \
+.PHONY: proto build test lint ci notices check-api-dist run dev seed prod prod-build flows flows-ui clean \
 	backup backup-init backup-check restore \
 	lint-go lint-js lint-swift test-go test-js test-swift
 
@@ -103,6 +103,14 @@ run: $(PROTO_STAMP)
 # The Gateway, the API, and the Portal. Start Postgres and Mailpit first with docker compose up -d.
 dev:
 	$(DEV_FREE_SPACE_RESERVE) ./scripts/dev.sh
+
+# Load a named seed scenario into the stack make dev runs, for example
+# make seed SCENARIO=household-member. Running it again changes nothing. Sign-in links go
+# through Mailpit, so start it with docker compose up -d. Without SCENARIO it fails and lists
+# the scenarios. Set SEED_ADMIN_EMAIL to sign in as a Super-Admin other than the first one, or
+# when the server only accepts a preset admin email for setup.
+seed: $(SDK_BUILD)
+	@$(PNPM) --dir e2e --silent run seed $(SCENARIO)
 
 # Run the NAS stack from deploy/nas/compose.yaml on this machine, with images built from this
 # checkout and tagged local instead of the published ones. Settings live in deploy/nas/.env, and

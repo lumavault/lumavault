@@ -11,11 +11,15 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
+  NoPlayableSourceReason,
+  QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { READ_TICKET_TTL_SECONDS, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { verifyTicket } from '#/auth/tickets.js'
+import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -31,6 +35,7 @@ import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
 import { CINEMA_HLS_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { videoLayout, VIDEOS } from '#test/support/cinema-videos.js'
 import {
   createTestContext,
   signUp,
@@ -42,15 +47,7 @@ import { captureLogs } from '#test/support/logs.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq, sql } from 'drizzle-orm'
 import type { Hono } from 'hono'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
 let gw: TestGateway
@@ -676,48 +673,36 @@ describe('resume position and duration', () => {
   it('returns the stored original language of a movie', async () => {
     const movie = await insertMovie({ originalLanguage: 'ja' })
     await attachClaimedFile({ movieId: movie.id })
-    const lookup = vi.spyOn(ctx.tmdb!, 'getMovieOriginalLanguage')
 
     const playback = await cinemaClient(alice.headers).getPlayback({
       target: movieRef(movie.id),
     })
     expect(playback.originalLanguage).toBe('ja')
-    expect(lookup).not.toHaveBeenCalled()
-    lookup.mockRestore()
   })
 
-  it('looks up and keeps the original language of an older series once', async () => {
+  it("returns the stored original language of an episode's series", async () => {
     const { series, episode } = await insertEpisode()
+    await ctx.db
+      .update(cinemaSeries)
+      .set({ originalLanguage: 'ko' })
+      .where(eq(cinemaSeries.id, series.id))
     await attachClaimedFile({ episodeId: episode.id })
-    const lookup = vi
-      .spyOn(ctx.tmdb!, 'getSeriesOriginalLanguage')
-      .mockResolvedValue('ko')
-    const client = cinemaClient(alice.headers)
 
-    const first = await client.getPlayback({ target: episodeRef(episode.id) })
-    const second = await client.getPlayback({ target: episodeRef(episode.id) })
-    expect(first.originalLanguage).toBe('ko')
-    expect(second.originalLanguage).toBe('ko')
-    expect(lookup).toHaveBeenCalledTimes(1)
-    expect(lookup).toHaveBeenCalledWith(series.tmdbId)
-    lookup.mockRestore()
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: episodeRef(episode.id),
+    })
+    expect(playback.originalLanguage).toBe('ko')
   })
 
-  it('plays with no original language when TMDB fails', async () => {
+  it('plays a title with no original language', async () => {
     const movie = await insertMovie()
     await attachClaimedFile({ movieId: movie.id })
-    const lookup = vi
-      .spyOn(ctx.tmdb!, 'getMovieOriginalLanguage')
-      .mockRejectedValue(new Error('down'))
-    const logs = captureLogs()
 
     const playback = await cinemaClient(alice.headers).getPlayback({
       target: movieRef(movie.id),
     })
     expect(playback.originalLanguage).toBe('')
     expect(playback.sources).toHaveLength(1)
-    lookup.mockRestore()
-    logs.restore()
   })
 
   it('describes the episode, its series, and the next playable episode', async () => {
@@ -1247,5 +1232,122 @@ describe('GetPlaybackFile', () => {
         }),
       ),
     ).toBe(Code.NotFound)
+  })
+})
+
+describe('qualities and players', () => {
+  const HLS_BROWSER = { containers: ['hls'], videoCodecs: ['h264', 'hevc'] }
+  const APPLE_APP = { ...HLS_BROWSER, hdr: true, dolbyVision: true }
+
+  // A movie with the named videos, the original first, and one audio track.
+  async function insertVideos(...names: Array<keyof typeof VIDEOS>) {
+    const movie = await insertMovie()
+    const ids = names.map((name) => `obj-${name}-${randomUUID()}`)
+    const file = await attachClaimedFile({
+      movieId: movie.id,
+      hlsVideoObjectId: ids[0],
+      mp4: false,
+    })
+    const audioId = `obj-quality-audio-${randomUUID()}`
+    await database.db.insert(iamObjectClaims).values(
+      [...ids.slice(1), audioId].map((objectId) => ({
+        objectId,
+        app: 'cinema' as const,
+        bytes: 4096n,
+      })),
+    )
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file.id,
+      streamIndex: 1,
+      codec: 'aac',
+      objectId: audioId,
+    })
+    for (const [index, objectId] of ids.entries()) {
+      if (index > 0) {
+        await createVideoVariant(database.db, file.id, objectId)
+      }
+      await createObjectLayout(
+        database.db,
+        objectId,
+        videoLayout(VIDEOS[names[index]!]),
+      )
+    }
+    return movieRef(movie.id)
+  }
+
+  async function masterBody(url: string) {
+    const { pathname, search } = new URL(url)
+    const res = await app.request(`${pathname}${search}`)
+    expect(res.status).toBe(200)
+    return res.text()
+  }
+
+  it('lists the qualities this device plays and signs its cap into the master', async () => {
+    const target = await insertVideos('hevc_4k_hdr', 'h264_1080p', 'h264_720p')
+    const client = cinemaClient(alice.headers)
+
+    const browser = await client.getPlayback({
+      target,
+      capabilities: {
+        ...HLS_BROWSER,
+        maxQuality: QualityTier.QUALITY_TIER_720P,
+      },
+    })
+    expect(browser.qualityTiers).toEqual([
+      QualityTier.QUALITY_TIER_1080P,
+      QualityTier.QUALITY_TIER_720P,
+    ])
+    const capped = await masterBody(browser.sources[0]!.url)
+    expect(capped).toContain('RESOLUTION=1280x720')
+    expect(capped).not.toContain('RESOLUTION=1920x1080')
+
+    const appleTv = await client.getPlayback({
+      target,
+      capabilities: { ...APPLE_APP, maxQuality: QualityTier.QUALITY_TIER_4K },
+    })
+    expect(appleTv.qualityTiers).toEqual([
+      QualityTier.QUALITY_TIER_4K,
+      QualityTier.QUALITY_TIER_1080P,
+      QualityTier.QUALITY_TIER_720P,
+    ])
+    expect(await masterBody(appleTv.sources[0]!.url)).toContain(
+      'VIDEO-RANGE=PQ',
+    )
+  })
+
+  it('returns an AirPlay master built for an Apple TV, with the same cap', async () => {
+    const target = await insertVideos('hevc_4k_hdr', 'h264_1080p')
+    const client = cinemaClient(alice.headers)
+    const at = async (maxQuality: QualityTier) => {
+      const playback = await client.getPlayback({
+        target,
+        capabilities: { ...HLS_BROWSER, maxQuality },
+      })
+      expect(await masterBody(playback.sources[0]!.url)).not.toContain(
+        'VIDEO-RANGE=PQ',
+      )
+      return masterBody(playback.airplaySource!.url)
+    }
+    expect(await at(QualityTier.QUALITY_TIER_4K)).toContain('VIDEO-RANGE=PQ')
+    expect(await at(QualityTier.QUALITY_TIER_1080P)).not.toContain(
+      'VIDEO-RANGE=PQ',
+    )
+  })
+
+  it('refuses Dolby Vision 5 as Apple only where it is not decoded, and logs no playback', async () => {
+    const target = await insertVideos('dolby_vision_5')
+    const client = cinemaClient(alice.headers)
+    const before = await database.db.$count(cinemaPlaybackEvents)
+    const err = await catchConnectError(
+      client.getPlayback({ target, capabilities: HLS_BROWSER }),
+    )
+    expect(err?.code).toBe(Code.FailedPrecondition)
+    expect(err?.findDetails(NoPlayableSourceErrorSchema)[0]?.reason).toBe(
+      NoPlayableSourceReason.APPLE_DEVICES_ONLY,
+    )
+    expect(await database.db.$count(cinemaPlaybackEvents)).toBe(before)
+
+    const apple = await client.getPlayback({ target, capabilities: APPLE_APP })
+    expect(apple.sources).toHaveLength(1)
   })
 })

@@ -6,14 +6,27 @@ import {
   type Client,
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
+import { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  CopyKind,
   EvictionFactorKind,
+  VideoCodec,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
+import { getEvictionFiles } from '#/data/cinema/eviction/get-eviction-files.js'
+import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
+import type { CopyKindValue } from '#/data/cinema/media-file/types.js'
 import { user } from '#/db/schemas/auth.js'
-import { cinemaMediaFiles, cinemaMovies } from '#/db/schemas/cinema.js'
+import {
+  cinemaAudioTracks,
+  cinemaMediaFiles,
+  cinemaMovies,
+  cinemaObjectLayouts,
+  cinemaSubtitleTracks,
+  cinemaVideoVariants,
+} from '#/db/schemas/cinema.js'
 import {
   cinemaDownloadJobs,
   type StoredCandidate,
@@ -40,6 +53,11 @@ import {
   storeServerObject,
 } from '#/services/quotas/index.js'
 import { auditDuring } from '#test/support/audit.js'
+import {
+  addEpisode,
+  claimObject,
+  releaseObject,
+} from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -464,12 +482,16 @@ describe('evictions', () => {
         displayTitle: 'The Matrix',
         sizeBytes: 5000n,
         lastActivityAt,
+        keepScore: 0,
+        factors: [],
         evictedAt: new Date('2026-03-02T00:00:00Z'),
       },
       {
         displayTitle: 'Gone S01E01',
         sizeBytes: 700n,
         lastActivityAt,
+        keepScore: 0,
+        factors: [],
         evictedAt: new Date('2026-03-01T00:00:00Z'),
       },
     ])
@@ -501,6 +523,8 @@ describe('evictions', () => {
         displayTitle,
         sizeBytes: 100n,
         lastActivityAt,
+        keepScore: 0,
+        factors: [],
         evictedAt: new Date(Date.UTC(2026, 2, 1 + index)),
       })),
     )
@@ -518,27 +542,19 @@ describe('evictions', () => {
     expect(second.nextPageToken).toBe('')
   })
 
-  it('returns the keep score and its factors, and leaves them empty on older rows', async () => {
+  it('returns the keep score and its factors', async () => {
     const lastActivityAt = new Date('2026-01-01T00:00:00Z')
-    await ctx.db.insert(cinemaEvictions).values([
-      {
-        displayTitle: 'Scored',
-        sizeBytes: 100n,
-        lastActivityAt,
-        evictedAt: new Date('2026-03-02T00:00:00Z'),
-        keepScore: 0.25,
-        factors: [
-          { kind: 'plays', value: 0.5 },
-          { kind: 'fair_share', value: -0.25 },
-        ],
-      },
-      {
-        displayTitle: 'Unscored',
-        sizeBytes: 100n,
-        lastActivityAt,
-        evictedAt: new Date('2026-03-01T00:00:00Z'),
-      },
-    ])
+    await ctx.db.insert(cinemaEvictions).values({
+      displayTitle: 'Scored',
+      sizeBytes: 100n,
+      lastActivityAt,
+      evictedAt: new Date('2026-03-02T00:00:00Z'),
+      keepScore: 0.25,
+      factors: [
+        { kind: 'plays', value: 0.5 },
+        { kind: 'fair_share', value: -0.25 },
+      ],
+    })
 
     const { evictions } = await sourcesClient(superAdmin.headers).listEvictions(
       {},
@@ -551,8 +567,259 @@ describe('evictions', () => {
         { kind: EvictionFactorKind.FAIR_SHARE, value: -0.25 },
       ],
     })
-    expect(evictions[1]?.displayTitle).toBe('Unscored')
-    expect(evictions[1]?.keepScore).toBeUndefined()
-    expect(evictions[1]?.factors).toEqual([])
+  })
+})
+
+describe('quality copies', () => {
+  const H264_1080P = { codec: 'avc1.640028', width: 1920, height: 800 }
+  const H264_720P = { codec: 'avc1.64001f', width: 1280, height: 534 }
+  const HEVC_4K = { codec: 'hvc1.2.4.L153.B0', width: 3840, height: 1600 }
+  const DOLBY_VISION_5 = { codec: 'dvh1.05.06', width: 3840, height: 2160 }
+
+  type Layout = typeof H264_1080P
+
+  // Files are listed newest first, so each one is added a minute before the last.
+  let addedAt: number
+
+  beforeEach(() => {
+    addedAt = Date.now()
+  })
+
+  /** A file whose first video is the original and the rest copies; null has no saved layout. */
+  async function addFile(
+    match: { movieId: string } | { episodeId: string } | null,
+    videos: { bytes: bigint; layout: Layout | null }[],
+    failedCopyKinds: CopyKindValue[] = [],
+  ): Promise<string> {
+    const [file] = await ctx.db
+      .insert(cinemaMediaFiles)
+      .values({
+        filename: 'video.mkv',
+        container: 'mp4',
+        failedCopyKinds,
+        addedAt: new Date((addedAt -= 60_000)),
+        ...match,
+      })
+      .returning()
+    for (const [index, { bytes, layout }] of videos.entries()) {
+      const objectId = await claimObject(database, bytes)
+      await ctx.db.insert(cinemaVideoVariants).values({
+        mediaFileId: file!.id,
+        objectId,
+        createdAt: new Date(addedAt + index * 1000),
+      })
+      if (layout) {
+        await ctx.db.insert(cinemaObjectLayouts).values({
+          objectId,
+          sizeBytes: Number(bytes),
+          ...layout,
+          videoRange: 'sdr',
+          fragments: [],
+        })
+      }
+    }
+    return file!.id
+  }
+
+  async function movie(title: string, releaseYear?: number) {
+    const [row] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: nextTmdbId++, title, releaseYear })
+      .returning()
+    return { movieId: row!.id }
+  }
+
+  it('answers with nothing for an empty library', async () => {
+    const stats = await sourcesClient(superAdmin.headers).getCopyStats({})
+    expect(stats).toMatchObject({
+      waitingTitles: 0,
+      uncheckedTitles: 0,
+      copyBytes: 0n,
+      failed: [],
+      dolbyVision5Titles: [],
+    })
+  })
+
+  it('counts waiting, unread, failed and Dolby Vision 5 titles, and copy bytes', async () => {
+    const { episode } = await addEpisode(database, 700, 2)
+    const original = { bytes: 5000n, layout: H264_1080P }
+    // Waiting: no copies yet, and one of two made.
+    await addFile(await movie('Waiting'), [original])
+    await addFile(await movie('Half done'), [
+      original,
+      { bytes: 700n, layout: H264_720P },
+    ])
+    // Unread: its copy still counts toward the bytes.
+    await addFile(await movie('Unread copy'), [
+      original,
+      { bytes: 40n, layout: null },
+    ])
+    // Failed, one with nothing left to make and one that still waits.
+    await addFile(
+      await movie('Dune', 2021),
+      [original],
+      ['h264_720p', 'h264_480p'],
+    )
+    await addFile({ episodeId: episode.id }, [original], ['h264_480p'])
+    await addFile(await movie('Dolby', 2022), [
+      { bytes: 9000n, layout: DOLBY_VISION_5 },
+    ])
+    // An unmatched file never gets copies.
+    await addFile(null, [original])
+
+    const stats = await sourcesClient(superAdmin.headers).getCopyStats({})
+    expect(stats.waitingTitles).toBe(3)
+    expect(stats.uncheckedTitles).toBe(1)
+    expect(stats.copyBytes).toBe(740n)
+    expect(stats.failed).toMatchObject([
+      {
+        displayTitle: 'Dune (2021)',
+        kinds: [CopyKind.H264_720P, CopyKind.H264_480P],
+      },
+      { displayTitle: 'Series 700 S01E02', kinds: [CopyKind.H264_480P] },
+    ])
+    expect(stats.dolbyVision5Titles).toEqual(['Dolby (2022)'])
+  })
+
+  it('breaks a file down to the size eviction and the library list use', async () => {
+    const fileId = await addFile(await movie('Breakdown'), [
+      { bytes: 9000n, layout: HEVC_4K },
+      { bytes: 3000n, layout: H264_1080P },
+      { bytes: 1000n, layout: null },
+    ])
+    const mp4 = await claimObject(database, 8000n)
+    await ctx.db
+      .update(cinemaMediaFiles)
+      .set({ objectId: mp4 })
+      .where(eq(cinemaMediaFiles.id, fileId))
+    await ctx.db.insert(cinemaAudioTracks).values([
+      {
+        mediaFileId: fileId,
+        streamIndex: 1,
+        language: 'en',
+        codec: 'eac3',
+        channels: 6,
+        aacFallbackObjectId: await claimObject(database, 100n),
+        objectId: await claimObject(database, 300n),
+      },
+      {
+        mediaFileId: fileId,
+        streamIndex: 2,
+        label: 'Commentary',
+        codec: 'aac',
+        objectId: await claimObject(database, 200n),
+      },
+    ])
+    const released = await claimObject(database, 77n)
+    await releaseObject(database, released)
+    await ctx.db.insert(cinemaSubtitleTracks).values([
+      {
+        mediaFileId: fileId,
+        language: 'es',
+        isForced: true,
+        objectId: await claimObject(database, 5n),
+      },
+      { mediaFileId: fileId, language: 'fr', objectId: released },
+    ])
+
+    const { totalBytes, objects } = await sourcesClient(
+      superAdmin.headers,
+    ).getMediaFileStorage({ mediaFileId: fileId })
+
+    expect(objects.map((o) => [o.sizeBytes, o.object])).toMatchObject([
+      [
+        9000n,
+        {
+          case: 'video',
+          value: {
+            isCopy: false,
+            codec: VideoCodec.HEVC,
+            tier: QualityTier.QUALITY_TIER_4K,
+          },
+        },
+      ],
+      [
+        3000n,
+        {
+          case: 'video',
+          value: {
+            isCopy: true,
+            codec: VideoCodec.H264,
+            tier: QualityTier.QUALITY_TIER_1080P,
+          },
+        },
+      ],
+      [
+        1000n,
+        {
+          case: 'video',
+          value: {
+            isCopy: true,
+            codec: VideoCodec.UNSPECIFIED,
+            tier: QualityTier.QUALITY_TIER_UNSPECIFIED,
+          },
+        },
+      ],
+      [8000n, { case: 'mp4' }],
+      [
+        300n,
+        {
+          case: 'audio',
+          value: {
+            language: 'en',
+            codec: 'eac3',
+            channels: 6,
+            isAacFallback: false,
+          },
+        },
+      ],
+      [100n, { case: 'audio', value: { language: 'en', isAacFallback: true } }],
+      [200n, { case: 'audio', value: { language: '', label: 'Commentary' } }],
+      [5n, { case: 'subtitle', value: { language: 'es', isForced: true } }],
+    ])
+    expect(totalBytes).toBe(21605n)
+    const [evictionFile] = await getEvictionFiles(ctx.db, new Date(0))
+    expect(evictionFile?.sizeBytes).toBe(totalBytes)
+    expect((await getMediaFileById(ctx.db, fileId))?.sizeBytes).toBe(totalBytes)
+  })
+
+  it('still tells copies from the original while a delete is half done', async () => {
+    const admin = sourcesClient(superAdmin.headers)
+    const mediaFileId = await addFile(await movie('Half deleted'), [
+      { bytes: 9000n, layout: HEVC_4K },
+      { bytes: 3000n, layout: H264_1080P },
+    ])
+    const variants = await ctx.db
+      .select()
+      .from(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+      .orderBy(cinemaVideoVariants.createdAt)
+
+    await releaseObject(database, variants[0]!.objectId)
+    const halfDone = await admin.getMediaFileStorage({ mediaFileId })
+    expect(halfDone.totalBytes).toBe(3000n)
+    expect(halfDone.objects.map((o) => o.object)).toMatchObject([
+      { case: 'video', value: { isCopy: true } },
+    ])
+
+    await releaseObject(database, variants[1]!.objectId)
+    expect(await admin.getMediaFileStorage({ mediaFileId })).toMatchObject({
+      totalBytes: 0n,
+      objects: [],
+    })
+  })
+
+  it('fails with NOT_FOUND for a missing file and refuses other viewers', async () => {
+    const admin = sourcesClient(superAdmin.headers)
+    for (const mediaFileId of [randomUUID(), 'not-a-uuid', '']) {
+      expect(await codeOf(admin.getMediaFileStorage({ mediaFileId }))).toBe(
+        Code.NotFound,
+      )
+    }
+    const other = sourcesClient(viewer.headers)
+    expect(await codeOf(other.getCopyStats({}))).toBe(Code.PermissionDenied)
+    expect(
+      await codeOf(other.getMediaFileStorage({ mediaFileId: randomUUID() })),
+    ).toBe(Code.PermissionDenied)
   })
 })

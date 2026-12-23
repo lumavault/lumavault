@@ -323,6 +323,41 @@
       "when": 1797923647333,
       "tag": "0045_release_at",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797927812392,
+      "tag": "0046_step_audio_and_subtitles",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798009378017,
+      "tag": "0047_object_layout_frame_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798010959909,
+      "tag": "0048_hdr_copy_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798012316637,
+      "tag": "0049_reread_video_layouts_without_frame_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798012594575,
+      "tag": "0050_eviction_score_required",
+      "breakpoints": true
     }
   ]
 }

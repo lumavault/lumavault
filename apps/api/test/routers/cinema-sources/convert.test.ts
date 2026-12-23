@@ -7,11 +7,14 @@ import {
   DownloaderStatusSchema,
   DownloadJobStatsSchema,
   DownloadStep,
+  MyRequestSchema,
   TitleDownloadStatsSchema,
+  TitleRequestStatusSchema,
   ViewerStep,
   WatchDownloadStatsResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
+import type { MyRequestItem } from '#/data/cinema/request/types.js'
 import {
   conversionProgressFromWire,
   copyProgressFromWire,
@@ -21,7 +24,9 @@ import {
   downloadStatsToWire,
   downloadStepFromWire,
   downloadStepToWire,
+  myRequestToWire,
   titleDownloadStatsToWire,
+  titleRequestStatusToWire,
   viewerStepFor,
   type DownloaderStatusValue,
   type DownloadJobStatsValue,
@@ -410,6 +415,78 @@ describe('titleDownloadStatsToWire', () => {
   })
 })
 
+describe('waiting for release', () => {
+  const EPISODE = {
+    kind: 'episode',
+    tmdbSeriesId: 1399,
+    seasonNumber: 8,
+    episodeNumber: 6,
+  } as const
+  // Searching starts 00:00 UTC the day before the air date.
+  const releaseAt = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
+  const airDate = new Date(releaseAt.getTime() + 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10)
+  const waiting = jobRow({
+    tmdbMovieId: null,
+    tmdbSeriesId: 1399,
+    seasonNumber: 8,
+    episodeNumber: 6,
+    displayTitle: 'Show S08E06',
+    status: 'queued',
+    downloaderStep: null,
+    releaseAt,
+  })
+
+  it('shows Waiting for release and the air date on the request status', () => {
+    const wire = create(
+      TitleRequestStatusSchema,
+      titleRequestStatusToWire(EPISODE, false, waiting),
+    )
+    expect(wire.step).toBe(ViewerStep.WAITING_FOR_RELEASE)
+    expect(wire.airDate).toBe(airDate)
+  })
+
+  it("shows the air date on the viewer's own request", () => {
+    const item: MyRequestItem = {
+      request: {
+        id: 'req-1',
+        userId: 'user-1',
+        jobId: waiting.id,
+        priority: 'high',
+        mode: 'when_ready',
+        autoQueued: false,
+        createdAt: NEWEST_AT,
+      },
+      job: waiting,
+      libraryId: null,
+      finished: false,
+    }
+    const wire = create(
+      MyRequestSchema,
+      myRequestToWire(item, () => ''),
+    )
+    expect(wire.step).toBe(ViewerStep.WAITING_FOR_RELEASE)
+    expect(wire.airDate).toBe(airDate)
+  })
+
+  it('leaves the air date empty once the release time passed', () => {
+    const released = { ...waiting, releaseAt: new Date(Date.now() - 60_000) }
+    const wire = create(
+      TitleRequestStatusSchema,
+      titleRequestStatusToWire(EPISODE, false, released),
+    )
+    expect(wire.step).toBe(ViewerStep.FINDING_A_COPY)
+    expect(wire.airDate).toBe('')
+  })
+
+  it('shows Waiting for release ahead of Low storage', () => {
+    expect(viewerStepFor({ ...waiting, waitReason: 'low_storage' })).toBe(
+      ViewerStep.WAITING_FOR_RELEASE,
+    )
+  })
+})
+
 describe('waiting for disk', () => {
   it('round-trips the step between the wire and storage', () => {
     expect(downloadStepFromWire(DownloadStep.WAITING_FOR_DISK)).toBe(
@@ -430,7 +507,8 @@ describe('waiting for disk', () => {
 describe('conversion steps', () => {
   it.each([
     ['waiting_for_conversion', DownloadStep.WAITING_FOR_CONVERSION],
-    ['finishing_conversion', DownloadStep.FINISHING_CONVERSION],
+    ['converting_audio', DownloadStep.CONVERTING_AUDIO],
+    ['extracting_subtitles', DownloadStep.EXTRACTING_SUBTITLES],
   ] as const)(
     'round-trips %s and shows viewers Finishing up',
     (value, wire) => {

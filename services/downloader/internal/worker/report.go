@@ -19,9 +19,10 @@ type reported struct {
 
 // keepLease checks the job every check interval and reports progress when its bytes, stall
 // flag, step, or the downloader's status changed, a file choice is waiting, or its fetch is
-// live, its conversion reports, or it saves, so live stats and progress go out every check,
-// and otherwise once per progress interval so the lease is renewed while nothing moves. It stops the job when the API says it was cancelled
-// or the lease runs out before a renewal gets through.
+// live, its conversion reports, its copies are being made, or it saves, so live stats and
+// progress go out every check, and otherwise once per progress interval so the lease is renewed
+// while nothing moves. It stops the job when the API says it was cancelled or the lease runs out
+// before a renewal gets through.
 func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jobID string, l *lease, log *slog.Logger) {
 	ticker := time.NewTicker(w.cfg.CheckInterval)
 	defer ticker.Stop()
@@ -40,13 +41,13 @@ func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jo
 		if w.cfg.Relay != nil {
 			now.stalled = w.cfg.Relay.Stalled(jobID)
 		}
-		if now == last && s.choice == nil && s.stats == nil && s.conversion == nil && s.saving == nil && time.Since(lastAt) < w.cfg.ProgressInterval {
+		if now == last && s.choice == nil && s.stats == nil && s.conversion == nil && s.saving == nil && s.copying == nil && time.Since(lastAt) < w.cfg.ProgressInterval {
 			continue
 		}
 		req := &cinemav1.ReportDownloadProgressRequest{
 			JobId: jobID, LeaseToken: s.token, DownloadedBytes: s.downloaded,
 			Stalled: now.stalled, Step: s.step, FileChoice: s.choice, Stats: s.stats,
-			Downloader: w.status(), Conversion: s.conversion, Saving: s.saving,
+			Downloader: w.status(), Conversion: s.conversion, Saving: s.saving, Copy: s.copying,
 		}
 		if s.total > 0 {
 			req.TotalBytes = &s.total
@@ -69,6 +70,7 @@ func (w *Worker) keepLease(ctx context.Context, stop context.CancelCauseFunc, jo
 		default:
 			last, lastAt = now, time.Now()
 			l.choiceSent(s.choice)
+			l.copySent(s.copying)
 			l.renewed(res.GetLeaseExpiresAt().AsTime())
 		}
 	}

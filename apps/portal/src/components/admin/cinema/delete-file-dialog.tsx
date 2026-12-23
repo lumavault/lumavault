@@ -9,20 +9,9 @@ import {
   useMutation,
   useQueryClient,
 } from '@lumavault/ui/rpc'
-import { targetLabel } from '#/components/admin/cinema/match-target'
+import { matchedTitle } from '#/components/admin/cinema/match-target'
 import { rpcErrorMessage } from '#/lib/format'
 import { toast } from 'sonner'
-
-function matchedTitle(file: MediaFile): string | null {
-  switch (file.match.case) {
-    case 'movie':
-      return targetLabel({ case: 'movie', ...file.match.value })
-    case 'episode':
-      return targetLabel({ case: 'episode', ...file.match.value })
-    default:
-      return null
-  }
-}
 
 function describeDelete(files: MediaFile[]): string {
   if (files.length > 1) {

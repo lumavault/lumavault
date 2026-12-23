@@ -43,6 +43,8 @@ import {
   type DownloadLocationSchema,
   type DownloadTaskSchema,
   type EvictionSchema,
+  type GetCopyStatsResponseSchema,
+  type GetMediaFileStorageResponseSchema,
   type LibraryStorageSchema,
   type MyRequestSchema,
   type PlannedCopySchema,
@@ -59,6 +61,7 @@ import {
   type SourceTarget,
   type SourceTargetSchema,
   type SpeedHistorySchema,
+  type StoredObjectSchema,
   type StoredQuality,
   type TitleDownloadStatsSchema,
   type TitleRequestStatusSchema,
@@ -71,6 +74,10 @@ import type {
   DownloadJobEventKindValue,
 } from '#/data/cinema/download-job-event/types.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
+import {
+  airDateForReleaseTime,
+  isWaitingForRelease,
+} from '#/data/cinema/download-job/release.js'
 import type {
   DownloadJobKindValue,
   DownloadJobRow,
@@ -85,7 +92,9 @@ import type {
 import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
 import type {
   CopyKindValue,
+  CopyPlanMediaFile,
   MediaFileQuality,
+  StoredMediaFileObject,
 } from '#/data/cinema/media-file/types.js'
 import type { QualitySettingsPresets } from '#/data/cinema/quality-settings/types.js'
 import type { MyRequestItem } from '#/data/cinema/request/types.js'
@@ -116,11 +125,16 @@ import {
 import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   matchTargetFromWire,
+  qualityTierToWire,
+  videoCodecName,
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
-import type {
-  PlannedCopy,
-  ProbedVideo as ProbedVideoValue,
+import { videoTier } from '#/routers/cinema/hls-ladder.js'
+import {
+  episodeDisplayTitle,
+  type CopyStats,
+  type PlannedCopy,
+  type ProbedVideo as ProbedVideoValue,
 } from '#/services/cinema-library/index.js'
 import { RESOLUTION_HEIGHTS } from '#/services/cinema-sources/index.js'
 import type { LibraryStorage } from '#/services/quotas/index.js'
@@ -412,8 +426,9 @@ export function requestStatusToWire(
     case 'downloading':
       return RequestStatus.PREPARING
     case 'unavailable':
-    case 'cancelled':
       return RequestStatus.UNAVAILABLE
+    case 'cancelled':
+      return RequestStatus.CANCELLED
     default:
       return RequestStatus.NOT_REQUESTED
   }
@@ -429,19 +444,26 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
   waiting_for_disk: ViewerStep.WAITING_FOR_SPACE,
   copying: ViewerStep.FINISHING_UP,
   waiting_for_conversion: ViewerStep.FINISHING_UP,
-  finishing_conversion: ViewerStep.FINISHING_UP,
+  converting_audio: ViewerStep.FINISHING_UP,
+  extracting_subtitles: ViewerStep.FINISHING_UP,
 }
 
 /**
- * The step a viewer sees for a job. Queued is Finding a copy until candidates are chosen, then
- * Waiting in line, or Low storage while it waits for room to start. A downloading job shows
- * the downloader's step, or Trying another copy after a failed copy until the next one moves
- * bytes, or Low storage while its file waits for space. A job that ended for lack of space is
- * No space rather than Unavailable.
+ * The step a viewer sees for a job. Queued is Waiting for release before its release time,
+ * then Finding a copy until candidates are chosen, then Waiting in line, or Low storage while
+ * it waits for room to start. A downloading job shows the downloader's step, or Trying
+ * another copy after a failed copy until the next one moves bytes, or Low storage while its
+ * file waits for space. A job that ended for lack of space is No space rather than Unavailable.
  */
-export function viewerStepFor(job: DownloadJobRow): ViewerStep {
+export function viewerStepFor(
+  job: DownloadJobRow,
+  now = new Date(),
+): ViewerStep {
   switch (job.status) {
     case 'queued':
+      if (isWaitingForRelease(job, now)) {
+        return ViewerStep.WAITING_FOR_RELEASE
+      }
       if (job.waitReason === 'low_storage') {
         return ViewerStep.LOW_STORAGE
       }
@@ -468,8 +490,16 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
         ? ViewerStep.NO_SPACE
         : ViewerStep.UNAVAILABLE
     case 'cancelled':
-      return ViewerStep.UNAVAILABLE
+      return ViewerStep.CANCELLED
   }
+}
+
+/** The episode's air date while the viewer sees Waiting for release, otherwise empty. */
+export function viewerAirDateFor(job: DownloadJobRow, now: Date): string {
+  return viewerStepFor(job, now) === ViewerStep.WAITING_FOR_RELEASE &&
+    job.releaseAt
+    ? airDateForReleaseTime(job.releaseAt)
+    : ''
 }
 
 /** Whole percent downloaded, only while the viewer sees Downloading and the total is known. */
@@ -494,37 +524,48 @@ export interface TitleAudioInfo {
 
 /**
  * A title's status as a viewer sees it, from whether it is playable and the newest job the
- * viewer asked for. The step is left unset when the title counts as not requested.
+ * viewer asked for. The step is left unset when the title counts as not requested. cancelledBy
+ * names who cancelled the job, and is sent only while the title shows as cancelled.
  */
 export function titleRequestStatusToWire(
   target: DownloadTarget,
   inLibrary: boolean,
   job: DownloadJobRow | undefined,
-  audio: TitleAudioInfo | undefined,
+  audio?: TitleAudioInfo,
+  cancelledBy = '',
 ): MessageInitShape<typeof TitleRequestStatusSchema> {
   const status = requestStatusToWire(inLibrary, job?.status)
   const requested = job && status !== RequestStatus.NOT_REQUESTED
+  // One clock for the step and the air date, so they always agree.
+  const now = new Date()
   return {
     target: downloadTargetToWire(target),
     status,
-    step: requested ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
+    step: requested ? viewerStepFor(job, now) : ViewerStep.UNSPECIFIED,
     percent: requested ? viewerPercentFor(job) : undefined,
     mode: activeJobModeToWire(job),
     audioLanguage: job && isActive(job) ? jobAudioLanguage(job) : '',
     originalLanguage: audio?.original ?? '',
     mainAudioLanguage: audio?.main ?? '',
     storedAudioLanguages: audio?.stored ?? [],
+    cancelledBy: status === RequestStatus.CANCELLED ? cancelledBy : '',
+    airDate: requested ? viewerAirDateFor(job, now) : '',
   }
 }
 
 // Episode display titles end in a season and episode tag, as episodeDisplayTitle writes them.
 const EPISODE_TAG = / S\d{2,}E\d{2,}$/
 
-/** One of the viewer's own requests as a MyRequest message. Never names sources or candidates. */
+/**
+ * One of the viewer's own requests as a MyRequest message. Never names sources or candidates.
+ * cancelledBy names who cancelled the job, and is sent only for a cancelled job.
+ */
 export function myRequestToWire(
   { request, job, libraryId, finished }: MyRequestItem,
   imageUrl: CatalogImageUrlSigner,
+  cancelledBy = '',
 ): MessageInitShape<typeof MyRequestSchema> {
+  const now = new Date()
   return {
     id: request.id,
     target: downloadTargetToWire(downloadJobTarget(job)),
@@ -534,7 +575,7 @@ export function myRequestToWire(
         ? ''
         : job.displayTitle.replace(EPISODE_TAG, ''),
     mode: requestModeToWire(request.mode),
-    step: viewerStepFor(job),
+    step: viewerStepFor(job, now),
     percent: viewerPercentFor(job),
     requestedAt: timestampFromDate(request.createdAt),
     libraryId: libraryId ?? '',
@@ -542,6 +583,8 @@ export function myRequestToWire(
     posterUrl: imageUrl('poster', job.posterPath),
     stillUrl: imageUrl('still', job.stillPath),
     autoQueued: request.autoQueued && !finished,
+    cancelledBy: job.status === 'cancelled' ? cancelledBy : '',
+    airDate: viewerAirDateFor(job, now),
   }
 }
 
@@ -608,7 +651,8 @@ const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
   waiting_for_disk: DownloadStep.WAITING_FOR_DISK,
   copying: DownloadStep.COPYING,
   waiting_for_conversion: DownloadStep.WAITING_FOR_CONVERSION,
-  finishing_conversion: DownloadStep.FINISHING_CONVERSION,
+  converting_audio: DownloadStep.CONVERTING_AUDIO,
+  extracting_subtitles: DownloadStep.EXTRACTING_SUBTITLES,
 }
 
 const DOWNLOAD_STEP_FROM_WIRE = new Map(
@@ -882,6 +926,99 @@ export function libraryStorageToWire(
   }
 }
 
+// How the copies card names a file's title, with the year telling remakes apart.
+function copyTitle({ movie, episode, series }: CopyPlanMediaFile): string {
+  if (episode && series) {
+    return episodeDisplayTitle(
+      series.title,
+      episode.seasonNumber,
+      episode.episodeNumber,
+    )
+  }
+  const title = movie?.title ?? ''
+  return movie?.releaseYear ? `${title} (${movie.releaseYear})` : title
+}
+
+/** The library's copy counts as a GetCopyStatsResponse message. */
+export function copyStatsToWire(
+  stats: CopyStats,
+): MessageInitShape<typeof GetCopyStatsResponseSchema> {
+  return {
+    waitingTitles: stats.waiting,
+    uncheckedTitles: stats.unchecked,
+    copyBytes: stats.copyBytes,
+    failed: stats.failed.map((file) => ({
+      displayTitle: copyTitle(file),
+      kinds: file.failedCopyKinds.map(copyKindToWire),
+    })),
+    dolbyVision5Titles: stats.dolbyVision5.map(copyTitle),
+  }
+}
+
+/** A file's objects still in storage, as the data layer orders them, with their total. */
+export function mediaFileStorageToWire(
+  objects: StoredMediaFileObject[],
+): MessageInitShape<typeof GetMediaFileStorageResponseSchema> {
+  // Variants come oldest first, so the first is the original and the rest are copies, also when
+  // the original itself was released.
+  const stored = objects.flatMap(({ sizeBytes, ...object }, index) =>
+    sizeBytes === null
+      ? []
+      : [{ sizeBytes, object: storedObjectToWire(object, index > 0) }],
+  )
+  return {
+    totalBytes: stored.reduce((sum, { sizeBytes }) => sum + sizeBytes, 0n),
+    objects: stored,
+  }
+}
+
+function storedObjectToWire(
+  {
+    variant,
+    audio,
+    isAacFallback,
+    subtitle,
+    layout,
+  }: Omit<StoredMediaFileObject, 'sizeBytes'>,
+  isCopy: boolean,
+): MessageInitShape<typeof StoredObjectSchema>['object'] {
+  if (variant) {
+    const codec = videoCodecName(layout?.codec)
+    const tier = videoTier(layout)
+    return {
+      case: 'video',
+      value: {
+        isCopy,
+        codec: codec && VIDEO_CODEC_TO_WIRE[codec],
+        tier: tier ? qualityTierToWire(tier) : undefined,
+      },
+    }
+  }
+  if (audio) {
+    return {
+      case: 'audio',
+      value: {
+        language: audio.language ?? '',
+        label: audio.label,
+        codec: audio.codec,
+        channels: audio.channels,
+        isAacFallback,
+      },
+    }
+  }
+  if (subtitle) {
+    return {
+      case: 'subtitle',
+      value: {
+        language: subtitle.language ?? '',
+        label: subtitle.label,
+        isForced: subtitle.isForced,
+      },
+    }
+  }
+  return { case: 'mp4', value: {} }
+}
+
 /** An eviction as an Eviction message. The target is unset once the title left the catalog. */
 export function evictionToWire({
   eviction,
@@ -901,8 +1038,8 @@ export function evictionToWire({
     sizeBytes: eviction.sizeBytes,
     lastActivityAt: timestampFromDate(eviction.lastActivityAt),
     evictedAt: timestampFromDate(eviction.evictedAt),
-    keepScore: eviction.keepScore ?? undefined,
-    factors: (eviction.factors ?? []).map((f) => ({
+    keepScore: eviction.keepScore,
+    factors: eviction.factors.map((f) => ({
       kind: EVICTION_FACTOR_TO_WIRE[f.kind],
       value: f.value,
     })),
@@ -1076,11 +1213,17 @@ const COPY_KIND_TO_WIRE: Record<CopyKindValue, CopyKind> = {
   h264_720p: CopyKind.H264_720P,
   h264_480p: CopyKind.H264_480P,
   hevc_4k: CopyKind.HEVC_4K,
+  hevc_1080p: CopyKind.HEVC_1080P,
+  hevc_720p: CopyKind.HEVC_720P,
 }
 
-const COPY_CODEC_TO_WIRE: Record<PlannedCopy['codec'], VideoCodec> = {
+const VIDEO_CODEC_TO_WIRE: Record<
+  NonNullable<MediaFileQuality['videoCodec']>,
+  VideoCodec
+> = {
   h264: VideoCodec.H264,
   hevc: VideoCodec.HEVC,
+  av1: VideoCodec.AV1,
 }
 
 const TONE_MAP_TO_WIRE: Record<PlannedCopy['toneMap'], ToneMap> = {
@@ -1167,7 +1310,7 @@ export function plannedCopyToWire(
 ): MessageInitShape<typeof PlannedCopySchema> {
   return {
     kind: COPY_KIND_TO_WIRE[copy.kind],
-    codec: COPY_CODEC_TO_WIRE[copy.codec],
+    codec: VIDEO_CODEC_TO_WIRE[copy.codec],
     width: copy.width,
     height: copy.height,
     averageBitrate: BigInt(copy.averageBitrate),
@@ -1196,7 +1339,7 @@ export interface DownloadJobStatsValue {
   swarm: TorrentSwarmValue | null
 }
 
-/** How far a job's main conversion is, as the downloader reports it. */
+/** How far a job's current conversion step is, as the downloader reports it. */
 export interface ConversionProgressValue {
   /** Whole percent of the source converted, 0 to 100. */
   percent: number

@@ -81,7 +81,7 @@ export function storedLanguages(
       return UNKNOWN_LANGUAGE
     }
     const code = known.find((known) => trackCode(known) === language)
-    // Tagalog's tag is the only one no request accepts.
+    // Tagalog's tag is fil, but a request names it tl.
     return code ?? (language === 'fil' ? 'tl' : language)
   })
 }

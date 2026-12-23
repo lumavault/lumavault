@@ -69,6 +69,27 @@ export async function getLatestCopyStartedKind(
   }).kind
 }
 
+/**
+ * The name of who cancelled each of the given jobs, by job ID. A job with no cancelled event, or
+ * whose canceller's account is gone, is left out.
+ */
+export async function getDownloadJobCancellerNames(
+  db: DbOrTx,
+  jobIds: string[],
+): Promise<Map<string, string>> {
+  if (jobIds.length === 0) {
+    return new Map()
+  }
+  const t = cinemaDownloadJobEvents
+  const rows = await db
+    .selectDistinctOn([t.jobId], { jobId: t.jobId, name: user.name })
+    .from(t)
+    .innerJoin(user, eq(user.id, t.userId))
+    .where(and(inArray(t.jobId, jobIds), eq(t.kind, 'cancelled')))
+    .orderBy(t.jobId, desc(t.occurredAt), desc(t.id))
+  return new Map(rows.map((row) => [row.jobId, row.name]))
+}
+
 /** Counts one account's events of the given kinds on one job. */
 export async function countUserDownloadJobEvents(
   db: DbOrTx,

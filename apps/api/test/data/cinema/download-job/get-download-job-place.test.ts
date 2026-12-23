@@ -41,6 +41,7 @@ async function queue(
                 httpsUrl: 'https://cdn.example/movie.mp4',
               },
             ],
+      releaseAt: options.releaseAt,
       createdAt: new Date(Date.now() - minutesAgo * 60_000),
     })
     .returning()
@@ -91,6 +92,26 @@ describe('getQueuedDownloadJobPlaces', () => {
     })
   })
 
+  it("leaves out jobs waiting for their release, which count in no one's place", async () => {
+    const mine = await queue(3, { priority: 'medium' })
+    const waiting = await queue(10, {
+      priority: 'high',
+      withCandidates: false,
+      releaseAt: new Date(Date.now() + 60 * 60_000),
+    })
+    const released = await queue(5, {
+      priority: 'high',
+      releaseAt: new Date(Date.now() - 60_000),
+    })
+
+    const places = await getQueuedDownloadJobPlaces(database.db, [
+      mine,
+      waiting,
+      released,
+    ])
+    expect(Object.fromEntries(places)).toEqual({ [released]: 1, [mine]: 2 })
+  })
+
   it('leaves out jobs that are not queued', async () => {
     const running = await queue(1, { status: 'downloading' })
     expect(await getQueuedDownloadJobPlaces(database.db, [running])).toEqual(
@@ -100,6 +121,14 @@ describe('getQueuedDownloadJobPlaces', () => {
 })
 
 describe('getQueuedDownloadJobsInOrder', () => {
+  it('leaves out jobs waiting for their release', async () => {
+    const mine = await queue(3)
+    await queue(10, { releaseAt: new Date(Date.now() + 60 * 60_000) })
+
+    const rows = await getQueuedDownloadJobsInOrder(database.db, 10)
+    expect(rows.map((r) => r.id)).toEqual([mine])
+  })
+
   it('lists a season queued at once in season and episode order', async () => {
     const createdAt = new Date(Date.now() - 60_000)
     await database.db.insert(cinemaDownloadJobs).values(

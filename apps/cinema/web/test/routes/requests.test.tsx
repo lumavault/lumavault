@@ -26,6 +26,8 @@ function movie(
     percent?: number
     libraryId?: string
     posterUrl?: string
+    cancelledBy?: string
+    autoQueued?: boolean
   } = {},
 ): MyRequest {
   return create(MyRequestSchema, {
@@ -51,6 +53,7 @@ function episode(
     stillUrl?: string
     percent?: number
     autoQueued?: boolean
+    cancelledBy?: string
   } = {},
 ): MyRequest {
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -218,6 +221,52 @@ describe('Requests page (/requests)', () => {
     })
   })
 
+  it('names who cancelled a request and requests it again in place of the old one', async () => {
+    const { cancelled, requested } = renderRequests([
+      movie('r-heat', 'Heat', 949, {
+        step: ViewerStep.CANCELLED,
+        cancelledBy: 'Sam',
+      }),
+    ])
+
+    const row = await screen.findByRole('listitem', { name: 'Heat' })
+    expect(within(row).getByText('Cancelled by Sam')).toBeInTheDocument()
+    expect(within(row).queryByText('Unavailable')).not.toBeInTheDocument()
+    expect(
+      within(row).getByRole('button', { name: 'Dismiss Heat' }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'Request Heat again' }),
+    )
+    await confirmAudio()
+
+    await waitFor(() => expect(cancelled).toEqual(['r-heat']))
+    expect(requested).toHaveLength(1)
+  })
+
+  it('counts cancelled episodes apart from unavailable ones', async () => {
+    renderRequests([
+      episode('r-e1', 'Severance', 95396, 1, 1, ViewerStep.READY),
+      episode('r-e2', 'Severance', 95396, 1, 2, ViewerStep.UNAVAILABLE),
+      episode('r-e3', 'Severance', 95396, 1, 3, ViewerStep.CANCELLED, {
+        cancelledBy: 'Sam',
+      }),
+      // The server could not say who cancelled this one.
+      episode('r-e4', 'Severance', 95396, 1, 4, ViewerStep.CANCELLED),
+    ])
+
+    const showItem = await screen.findByRole('listitem', { name: 'Severance' })
+    expect(
+      within(showItem).getByText('1 ready · 1 unavailable · 2 cancelled'),
+    ).toBeInTheDocument()
+
+    fireEvent.click(within(showItem).getByRole('button', { name: /Severance/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Cancelled by Sam')).toBeInTheDocument()
+    expect(within(dialog).getByText('Cancelled')).toBeInTheDocument()
+  })
+
   it('groups episodes by show and season inside a dialog with poster and stills', async () => {
     renderRequests([
       episode('r-e2', 'Severance', 95396, 2, 2, ViewerStep.WAITING_IN_LINE, {
@@ -320,6 +369,28 @@ describe('Requests page (/requests)', () => {
     expect(
       within(second!).getByText('Automatically queued for you'),
     ).toBeInTheDocument()
+  })
+
+  it('labels an auto-queued movie row', async () => {
+    renderRequests([
+      movie('r-dune', 'Dune: Part Two', 693134, {
+        step: ViewerStep.WAITING_IN_LINE,
+        autoQueued: true,
+      }),
+      READY,
+    ])
+
+    const queued = await screen.findByRole('listitem', {
+      name: 'Dune: Part Two',
+    })
+    expect(
+      within(queued).getByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('listitem', { name: 'Arrival' })).queryByText(
+        'Automatically queued for you',
+      ),
+    ).not.toBeInTheDocument()
   })
 
   it('closes the show dialog when its last episode is dismissed', async () => {

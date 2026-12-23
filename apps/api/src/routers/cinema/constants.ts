@@ -1,5 +1,7 @@
 import { DOWNLOAD_PLAYLIST_TTL_SECONDS } from '#/auth/constants.js'
 
+import type { PlayerProfile } from './hls-ladder.js'
+
 // Row and hero limits and shelf titles for the Cinema home screen.
 export const HOME_HERO_LIMIT = 5
 export const HOME_ROW_LIMIT = 20
@@ -67,6 +69,8 @@ export const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl'
 export const HLS_SIGNATURE_CONTEXT = 'lumavault-cinema-hls'
 export const HLS_SIGNATURE_PARAM = 'sig'
 export const HLS_EXPIRES_PARAM = 'exp'
+// Holds what a master link lists, signed: a player's profile and quality cap, or one chosen video.
+export const HLS_PLAYER_PARAM = 'player'
 // Master BANDWIDTH for a variant whose fragment sizes are unknown.
 export const HLS_DEFAULT_BANDWIDTH = 5_000_000
 export const HLS_FALLBACK_SEGMENT_DURATION_SEC = 6
@@ -83,6 +87,13 @@ export const HLS_SUBTITLE_GROUP = 'subs'
 // CHARACTERISTICS of an SDH or CC track, so the system's caption setting can prefer it.
 export const HLS_SDH_CHARACTERISTICS =
   'public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound'
+
+// What an Apple TV plays when a browser hands it a playlist over AirPlay. No Apple TV decodes AV1.
+export const AIRPLAY_PLAYER: PlayerProfile = {
+  videoCodecs: ['h264', 'hevc'],
+  hdr: true,
+  dolbyVision: true,
+}
 
 // Byte-range bounds for parsing fMP4 init and fragment boxes from Storage Gateway objects.
 export const HLS_BOX_HEADER_PROBE_BYTES = 16

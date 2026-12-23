@@ -1,0 +1,24 @@
+import { cinemaCopies } from './cinema-copies'
+import { cinemaPlayable } from './cinema-playable'
+import type { SeedScenario } from './context'
+import { householdMember } from './household-member'
+
+export {
+  seedContextFromEnv,
+  type SeedContext,
+  type SeedMail,
+  type SeedScenario,
+} from './context'
+
+/** Every seed scenario by the name make seed SCENARIO=<name> takes. Each is safe to run again. */
+export const scenarios = {
+  'cinema-copies': cinemaCopies,
+  'cinema-playable': cinemaPlayable,
+  'household-member': householdMember,
+} as const satisfies Record<string, SeedScenario>
+
+export type ScenarioName = keyof typeof scenarios
+
+export function isScenarioName(name: string): name is ScenarioName {
+  return Object.hasOwn(scenarios, name)
+}

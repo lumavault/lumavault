@@ -1,6 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   NoPlayableSourceErrorSchema,
+  NoPlayableSourceReason,
   type ReportProgressRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -223,6 +224,26 @@ describe('WatchPlayer', () => {
     loadVideo(fresh)
     expect(fresh.currentTime).toBe(120)
     expect(play).not.toHaveBeenCalled()
+  })
+
+  it('says when a title plays only on Apple devices', async () => {
+    renderPlayer(() => {
+      throw new ConnectError('apple only', Code.FailedPrecondition, undefined, [
+        {
+          desc: NoPlayableSourceErrorSchema,
+          value: {
+            target: { target: { case: 'movieId', value: 'm1' } },
+            reason: NoPlayableSourceReason.APPLE_DEVICES_ONLY,
+          },
+        },
+      ])
+    })
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'This title plays only in the Cinema app on Apple devices.',
+      }),
+    ).toBeInTheDocument()
   })
 
   it('explains when the server has no source', async () => {

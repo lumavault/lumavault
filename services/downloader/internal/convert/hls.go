@@ -34,6 +34,9 @@ type AudioTrack struct {
 type HLS struct {
 	VideoPath string
 	Tracks    []AudioTrack
+	// DolbyVisionProfile is the source's, zero without Dolby Vision. The video piece says so only
+	// for profile 5, and leaves the Dolby Vision header out for the others.
+	DolbyVisionProfile int
 }
 
 // audioPiece is how one audio stream of the source becomes an HLS audio piece.
@@ -109,22 +112,32 @@ func sameAudioLanguage(a, b string) bool {
 }
 
 // audioTracks writes the HLS audio pieces of src into dir: for each stream of audio, the piece
-// and AAC fallback the surround rule gives it. The caller holds a conversion slot.
+// and AAC fallback the surround rule gives it. Every piece and fallback is one ffmpeg run over
+// the whole source, and they report progress together. The caller holds a conversion slot.
 func (c *Converter) audioTracks(ctx context.Context, src, dir string, audio []Stream, duration time.Duration) ([]AudioTrack, error) {
+	pieces := audioPieces(audio)
+	runs := len(pieces)
+	for _, p := range pieces {
+		if p.fallback {
+			runs++
+		}
+	}
+	progress := newRunsProgress(ctx, duration, runs)
+	defer progress.end()
 	var tracks []AudioTrack
-	for _, p := range audioPieces(audio) {
+	for _, p := range pieces {
 		name := "audio." + strconv.Itoa(p.index)
 		track := AudioTrack{
 			StreamIndex: p.index, Language: CleanLanguage(p.stream.Language), Label: p.stream.Title,
 			Codec: p.codec, Channels: p.channels, Default: p.isDefault, Path: filepath.Join(dir, name+constants.ConvertedExt),
 		}
-		w := watch{duration: duration, sizeOf: track.Path}
+		w := watch{duration: duration, sizeOf: track.Path, report: progress.next()}
 		if err := runFFmpeg(ctx, c.limits, w, audioPieceArgs(src, p, track.Path)); err != nil {
 			return nil, fmt.Errorf("hls audio stream %d: %w", p.stream.Index, err)
 		}
 		if p.fallback {
 			track.FallbackPath = filepath.Join(dir, name+".aac"+constants.ConvertedExt)
-			w := watch{duration: duration, sizeOf: track.FallbackPath}
+			w := watch{duration: duration, sizeOf: track.FallbackPath, report: progress.next()}
 			if err := runFFmpeg(ctx, c.limits, w, aacFallbackArgs(src, p.stream, track.FallbackPath)); err != nil {
 				return nil, fmt.Errorf("hls audio fallback stream %d: %w", p.stream.Index, err)
 			}
@@ -141,6 +154,11 @@ func videoPieceArgs(src string, v Stream, dst string) []string {
 	case !CanCopyVideo(v):
 		return videoArgs(src, v, dst, "-c:v", "libx264", "-preset", constants.H264Preset, "-crf", constants.H264CRF,
 			"-pix_fmt", "yuv420p", "-force_key_frames", constants.H264KeyframeExpr)
+	case v.Codec == "hevc" && v.DolbyVisionProfile == 5:
+		// Profile 5 has no HDR10 or SDR picture to fall back on, so its colours come out right only
+		// under the dvh1 tag with the Dolby Vision header, which ffmpeg writes to MP4 only when
+		// unofficial extensions are allowed.
+		return videoArgs(src, v, dst, "-c:v", "copy", "-tag:v", "dvh1", "-strict", "unofficial")
 	case v.Codec == "hevc":
 		// Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
 		return videoArgs(src, v, dst, "-c:v", "copy", "-tag:v", "hvc1")
@@ -151,7 +169,7 @@ func videoPieceArgs(src string, v Stream, dst string) []string {
 
 // videoArgs returns ffmpeg arguments that write the video stream v of src, with the codec
 // arguments given, to a video-only fragmented MP4 split at keyframes into fragments of at least
-// 2 seconds. It ports videoRenditionArgs in apps/cinema/ingest/src/ffmpeg.ts.
+// 2 seconds.
 func videoArgs(src string, v Stream, dst string, codec ...string) []string {
 	args := []string{
 		"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(v.Index),
@@ -180,8 +198,7 @@ func aacFallbackArgs(src string, a Stream, dst string) []string {
 }
 
 // audioArgs returns ffmpeg arguments that write the audio stream a of src, with the codec
-// arguments given, to an audio-only fragmented MP4 split every few seconds. It ports
-// audioRenditionArgs in apps/cinema/ingest/src/ffmpeg.ts.
+// arguments given, to an audio-only fragmented MP4 split every few seconds.
 func audioArgs(src string, a Stream, dst string, codec ...string) []string {
 	args := []string{
 		"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(a.Index),

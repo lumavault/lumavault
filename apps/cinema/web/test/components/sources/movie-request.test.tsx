@@ -2,13 +2,16 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  CancelMyRequestResponseSchema,
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
   ListMyRequestsResponseSchema,
   MissingAudio,
+  MyRequestSchema,
   RequestMode,
   RequestStatus,
   RequestTitleResponseSchema,
+  ViewerStep,
   type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -28,11 +31,16 @@ function renderMovie() {
   const statuses = new Map<string, RequestStatus>()
   // Audio language of the movie's job. A request that joins a job keeps the job's language.
   const audio = new Map<string, string>()
+  // Who cancelled the movie's job, for a test that sets its status to cancelled.
+  const cancelledBy = new Map<string, string>()
   const requests: RequestTitleRequest[] = []
   // Set by a test to refuse requests as the server does when the library is full.
   const cinema = { full: false }
   // Set by a test once the movie reached the library behind the viewer's back.
   const library = { movieId: '' }
+  // The viewer's own request on the movie's job, set by a test, and the requests they cancelled.
+  const mine = { request: undefined as { autoQueued: boolean } | undefined }
+  const cancels: string[] = []
 
   const rendered = renderCinema({
     initialPath: `/title/movie/${TMDB_ID}`,
@@ -53,14 +61,39 @@ function renderMovie() {
     sourcesHandlers: {
       checkRequestable: () =>
         create(CheckRequestableResponseSchema, { requestable: true }),
-      listMyRequests: () => create(ListMyRequestsResponseSchema),
+      listMyRequests: () =>
+        create(ListMyRequestsResponseSchema, {
+          requests: mine.request
+            ? [
+                create(MyRequestSchema, {
+                  id: 'r-movie',
+                  target: { target: { case: 'tmdbMovieId', value: TMDB_ID } },
+                  step: ViewerStep.WAITING_IN_LINE,
+                  autoQueued: mine.request.autoQueued,
+                }),
+              ]
+            : [],
+        }),
+      cancelMyRequest: (req) => {
+        cancels.push(req.requestId)
+        mine.request = undefined
+        statuses.delete(KEY)
+        return create(CancelMyRequestResponseSchema)
+      },
       getRequestStatuses: (req) =>
         create(GetRequestStatusesResponseSchema, {
           titles: req.targets.flatMap((target) => {
             const status = statuses.get(KEY)
             return status === undefined
               ? []
-              : [{ target, status, audioLanguage: audio.get(KEY) }]
+              : [
+                  {
+                    target,
+                    status,
+                    audioLanguage: audio.get(KEY),
+                    cancelledBy: cancelledBy.get(KEY),
+                  },
+                ]
           }),
         }),
       requestTitle: (req) => {
@@ -72,6 +105,8 @@ function renderMovie() {
           throw new ConnectError('in library', Code.AlreadyExists)
         }
         statuses.set(KEY, RequestStatus.REQUESTED)
+        // Requesting it makes the viewer's request their own.
+        mine.request = { autoQueued: false }
         if (!audio.has(KEY)) {
           audio.set(KEY, req.audioLanguage)
         }
@@ -79,7 +114,17 @@ function renderMovie() {
       },
     },
   })
-  return { ...rendered, statuses, audio, requests, cinema, library }
+  return {
+    ...rendered,
+    statuses,
+    audio,
+    cancelledBy,
+    requests,
+    cinema,
+    library,
+    mine,
+    cancels,
+  }
 }
 
 async function findEnabled(name: string) {
@@ -183,6 +228,30 @@ describe('Requesting a movie from its title page', () => {
     expect(requests).toHaveLength(1)
   })
 
+  it('names who cancelled a movie and offers Request again, never Unavailable', async () => {
+    const { statuses, cancelledBy, requests } = renderMovie()
+    statuses.set(KEY, RequestStatus.CANCELLED)
+    cancelledBy.set(KEY, 'Sam')
+
+    expect(await screen.findByText('Cancelled by Sam')).toBeInTheDocument()
+    expect(screen.queryByText('Unavailable')).not.toBeInTheDocument()
+    expect(await findEnabled('Play now')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Request again' }))
+    await confirmAudio()
+
+    expect(
+      await screen.findByText('Downloading to library'),
+    ).toBeInTheDocument()
+    expect(requests).toHaveLength(1)
+  })
+
+  it('says only Cancelled when the server does not name who cancelled', async () => {
+    const { statuses } = renderMovie()
+    statuses.set(KEY, RequestStatus.CANCELLED)
+
+    expect(await screen.findByText('Cancelled')).toBeInTheDocument()
+  })
+
   it('opens the library page when the movie reached the library meanwhile', async () => {
     const { library, router } = renderMovie()
     const request = await findEnabled('Request')
@@ -194,5 +263,72 @@ describe('Requesting a movie from its title page', () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe('/movie/m-2'),
     )
+  })
+
+  it('labels a movie queued when the viewer saved it, and Cancel withdraws it', async () => {
+    const { statuses, mine, cancels } = renderMovie()
+    statuses.set(KEY, RequestStatus.REQUESTED)
+    mine.request = { autoQueued: true }
+
+    expect(
+      await screen.findByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cancel' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Cancel request' }),
+    )
+
+    await waitFor(() => expect(cancels).toEqual(['r-movie']))
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Automatically queued for you'),
+      ).not.toBeInTheDocument(),
+    )
+    expect(await findEnabled('Request')).toBeInTheDocument()
+  })
+
+  it('drops the label when the queued download is cancelled while the page is open', async () => {
+    const { statuses, mine, cancelledBy } = renderMovie()
+    statuses.set(KEY, RequestStatus.REQUESTED)
+    mine.request = { autoQueued: true }
+
+    expect(
+      await screen.findByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+    // Someone else cancels the job; only the live status hears of it.
+    statuses.set(KEY, RequestStatus.CANCELLED)
+    cancelledBy.set(KEY, 'Sam')
+
+    expect(
+      await screen.findByText('Cancelled by Sam', {}, { timeout: 8000 }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('Automatically queued for you'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('drops the label once the viewer requests the queued movie themselves', async () => {
+    const { statuses, mine, requests } = renderMovie()
+    statuses.set(KEY, RequestStatus.REQUESTED)
+    mine.request = { autoQueued: true }
+
+    expect(
+      await screen.findByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+    // Request joins the job as it is, so it asks for no audio language.
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request' }))
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.mode).toBe(RequestMode.WHEN_READY)
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Automatically queued for you'),
+      ).not.toBeInTheDocument(),
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Cancel' }),
+    ).toBeInTheDocument()
   })
 })

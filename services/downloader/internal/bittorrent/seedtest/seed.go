@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +37,9 @@ type Options struct {
 	// bytes per second with a one-block burst, and lists them all on the tracker. It models a
 	// slow swarm of uneven peers.
 	PeerRates []int
+	// Withhold lists pieces no seeder has until Release, so a download cannot finish before the
+	// test lets it.
+	Withhold []int
 }
 
 // Seed is a running seeder.
@@ -43,6 +48,15 @@ type Seed struct {
 	// Tracker is an HTTP announce URL that lists only the seeder.
 	Tracker string
 	Info    *metainfo.Info
+
+	releases []func()
+}
+
+// Release gives the seeders the withheld pieces.
+func (s *Seed) Release() {
+	for _, release := range s.releases {
+		release()
+	}
 }
 
 // Start writes files, builds a torrent of them, and seeds it until the test ends. One file
@@ -80,8 +94,10 @@ func Start(t testing.TB, files []File, opts Options) *Seed {
 		burst = blockSize
 	}
 	var peers []map[string]any
+	var releases []func()
 	for _, r := range rates {
-		port := seedOne(t, base, mi, r, burst)
+		port, release := seedOne(t, base, mi, r, burst, opts.Withhold)
+		releases = append(releases, release)
 		peers = append(peers, map[string]any{"ip": "127.0.0.1", "port": port})
 	}
 
@@ -93,15 +109,31 @@ func Start(t testing.TB, files []File, opts Options) *Seed {
 		w.Write(body)
 	}))
 	t.Cleanup(tracker.Close)
-	return &Seed{InfoHash: mi.HashInfoBytes().HexString(), Tracker: tracker.URL + "/announce", Info: &info}
+	return &Seed{InfoHash: mi.HashInfoBytes().HexString(), Tracker: tracker.URL + "/announce", Info: &info, releases: releases}
 }
 
 // blockSize is the request size BitTorrent clients use, the smallest burst a capped seeder needs.
 const blockSize = 16 << 10
 
+// gatedCompletion reports the withheld pieces as missing while closed, so a seeder neither
+// advertises nor uploads them.
+type gatedCompletion struct {
+	storage.PieceCompletion
+	withheld []int
+	closed   atomic.Bool
+}
+
+func (g *gatedCompletion) Get(key metainfo.PieceKey) (storage.Completion, error) {
+	if g.closed.Load() && slices.Contains(g.withheld, key.Index) {
+		return storage.Completion{Ok: true}, nil
+	}
+	return g.PieceCompletion.Get(key)
+}
+
 // seedOne starts a seeder for mi over the data in base, capped at bps bytes per second when
-// bps is positive, and returns its port once it has verified its data.
-func seedOne(t testing.TB, base string, mi *metainfo.MetaInfo, bps, burst int) int {
+// bps is positive, and once it has verified its data returns its port and a function that
+// gives it the withheld pieces.
+func seedOne(t testing.TB, base string, mi *metainfo.MetaInfo, bps, burst int, withheld []int) (int, func()) {
 	t.Helper()
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.ListenPort = 0
@@ -110,8 +142,9 @@ func seedOne(t testing.TB, base string, mi *metainfo.MetaInfo, bps, burst int) i
 	cfg.DisablePEX = true
 	cfg.NoDefaultPortForwarding = true
 	cfg.DataDir = base
+	gate := &gatedCompletion{PieceCompletion: storage.NewMapPieceCompletion(), withheld: withheld}
 	cfg.DefaultStorage = storage.NewFileOpts(storage.NewFileClientOpts{
-		ClientBaseDir: base, PieceCompletion: storage.NewMapPieceCompletion(),
+		ClientBaseDir: base, PieceCompletion: gate,
 	})
 	if bps > 0 {
 		cfg.UploadRateLimiter = rate.NewLimiter(rate.Limit(bps), burst)
@@ -131,7 +164,15 @@ func seedOne(t testing.TB, base string, mi *metainfo.MetaInfo, bps, burst int) i
 	case <-time.After(30 * time.Second):
 		t.Fatal("seeder never verified its data")
 	}
-	return cl.LocalPort()
+	// Closed only now, since verifying waits for every piece.
+	setClosed := func(closed bool) {
+		gate.closed.Store(closed)
+		for _, i := range withheld {
+			tor.Piece(i).UpdateCompletion()
+		}
+	}
+	setClosed(true)
+	return cl.LocalPort(), func() { setClosed(false) }
 }
 
 func write(t testing.TB, path string, data []byte) {

@@ -77,6 +77,24 @@ struct DownloadStarterTests {
         #expect(starter.entry(for: .movie(id: "m1"))?.state == .waiting)
     }
 
+    @Test func aDownloadAsksFor4KWhateverTheStreamingQuality() async {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let client = FakeDetailsCinemaClient(downloadResponse: .success(Self.movieResponse()))
+        let starter = DownloadStarter(client: client, engine: h.engine, store: h.store, loadArt: { _ in nil })
+        #expect(await starter.start(.movie(id: "m1")) == nil)
+        #expect(client.requestedDownloadQualities() == [.qualityTier4K])
+
+        // Nothing waits while the shared setting is changed, so no other test sees it.
+        let streaming = QualityCapSetting.shared
+        let saved = streaming.cap
+        defer { streaming.cap = saved }
+        for cap in QualityCap.allCases {
+            streaming.cap = cap
+            #expect(DownloadStarter.bestQualityCapabilities().maxQuality == .qualityTier4K)
+        }
+    }
+
     @Test func anEpisodeSavesItsSeriesAndEpisode() async throws {
         let h = DownloadEngineHarness()
         defer { h.cleanUp() }

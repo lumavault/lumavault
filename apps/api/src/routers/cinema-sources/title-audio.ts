@@ -13,9 +13,11 @@ import {
 import { getTitleAudios } from '#/data/cinema/title-audio/get-title-audio.js'
 import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import { upsertTitleAudio } from '#/data/cinema/title-audio/upsert-title-audio.js'
+import { log } from '#/lib/logger.js'
+import { TmdbError, type TmdbClient } from '#/lib/tmdb/index.js'
 import { requireCinemaAccess } from '#/routers/cinema/convert.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
-import { lookUpOriginalLanguage } from '#/services/cinema-library/index.js'
+import { resolveTmdb } from '#/services/cinema-library/index.js'
 
 import { ORIGINAL_LANGUAGE_LOOKUPS_AT_ONCE } from './constants.js'
 import { titleAudioFromWire, type TitleAudioInfo } from './convert.js'
@@ -24,6 +26,25 @@ import { targetKey } from './request-plan.js'
 
 function titleKey(title: AudioTitle): string {
   return `${title.kind}:${title.tmdbId}`
+}
+
+// The original language TMDB gives a title, or null when TMDB does not know it or fails, so a
+// status still answers while TMDB is down. The client remembers answers for a day.
+async function lookUpOriginalLanguage(
+  tmdb: TmdbClient,
+  title: AudioTitle,
+): Promise<string | null> {
+  try {
+    return title.kind === 'movie'
+      ? await tmdb.getMovieOriginalLanguage(title.tmdbId)
+      : await tmdb.getSeriesOriginalLanguage(title.tmdbId)
+  } catch (err) {
+    // Without a TMDB key there is nothing to look up, and every status would log it.
+    if (!(err instanceof TmdbError && err.reason === 'not_configured')) {
+      log().error({ err }, 'failed to look up original language on TMDB')
+    }
+    return null
+  }
 }
 
 // Original languages by title key. The library's own come first; TMDB is asked only for the rest,
@@ -47,6 +68,7 @@ async function loadOriginalLanguages(
       unknown.push(title)
     }
   }
+  const tmdb = resolveTmdb(ctx)
   for (let i = 0; i < unknown.length; i += ORIGINAL_LANGUAGE_LOOKUPS_AT_ONCE) {
     await Promise.all(
       unknown
@@ -54,7 +76,7 @@ async function loadOriginalLanguages(
         .map(async (title) => {
           languages.set(
             titleKey(title),
-            await lookUpOriginalLanguage(ctx, title),
+            await lookUpOriginalLanguage(tmdb, title),
           )
         }),
     )

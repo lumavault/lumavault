@@ -3,6 +3,7 @@ import type {
   Movie,
   TitleState,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import {
   CastAndCrew,
   type TitleCredits,
@@ -49,6 +50,10 @@ export function MovieDetails({
             <MovieActions tmdbId={movie.tmdbId} state={state} movie={movie} />
             <TrailerButton trailers={details.trailers} />
             {extraAction}
+            {/* A movie still on its way shows its note with the request actions instead. */}
+            {movie.available && movie.autoQueued ? (
+              <AutoQueuedNote className="basis-full" />
+            ) : null}
             {resume ? (
               <ProgressBar
                 progress={movie.progress}

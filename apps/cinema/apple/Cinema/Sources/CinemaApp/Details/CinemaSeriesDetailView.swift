@@ -132,11 +132,7 @@ public struct CinemaSeriesDetailView: View {
                                                 EpisodeRow(
                                                     episode: episode,
                                                     isRegularWidth: isRegularWidth,
-                                                    isUpdatingWatched: viewModel.updatingEpisodeIDs.contains(episode.id),
                                                     onPlay: { router.play(.episode(id: episode.id)) },
-                                                    onToggleWatched: {
-                                                        Task { await viewModel.toggleEpisodeWatched(episodeID: episode.id) }
-                                                    },
                                                     accessory: downloadControl(for: episode, seriesTitle: series.title)
                                                 )
                                                 if index < season.episodes.count - 1 {
@@ -163,11 +159,7 @@ public struct CinemaSeriesDetailView: View {
                                         ForEach(season.episodes, id: \.id) { episode in
                                             TVEpisodeCard(
                                                 episode: episode,
-                                                isUpdatingWatched: viewModel.updatingEpisodeIDs.contains(episode.id),
-                                                onPlay: { router.play(.episode(id: episode.id)) },
-                                                onToggleWatched: {
-                                                    Task { await viewModel.toggleEpisodeWatched(episodeID: episode.id) }
-                                                }
+                                                onPlay: { router.play(.episode(id: episode.id)) }
                                             )
                                         }
                                     }
@@ -352,9 +344,7 @@ public struct CinemaSeriesDetailView: View {
 #if os(tvOS)
 private struct TVEpisodeCard: View {
     let episode: Lumavault_Cinema_V1_Episode
-    let isUpdatingWatched: Bool
     let onPlay: () -> Void
-    let onToggleWatched: () -> Void
 
     private let stillWidth: CGFloat = 440
     private var stillHeight: CGFloat { stillWidth * 9 / 16 }
@@ -365,10 +355,6 @@ private struct TVEpisodeCard: View {
 
     private var isWatched: Bool {
         progress?.finished == true
-    }
-
-    private var isResumable: Bool {
-        CinemaFormatting.canResume(progress)
     }
 
     private var progressFraction: Double {
@@ -419,21 +405,7 @@ private struct TVEpisodeCard: View {
                 .frame(width: stillWidth, height: stillHeight)
             }
             .buttonStyle(.card)
-            .contextMenu {
-                if episode.available {
-                    Button(action: onPlay) {
-                        Label(isResumable ? "Resume" : "Play", systemImage: "play.fill")
-                    }
-                }
-
-                Button(action: onToggleWatched) {
-                    Label(
-                        isWatched ? "Mark as Unwatched" : "Mark as Watched",
-                        systemImage: isWatched ? "circle" : "checkmark.circle"
-                    )
-                }
-                .disabled(isUpdatingWatched)
-            }
+            .cardMenu(.episode(episode, seriesID: nil))
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(episode.available ? "EPISODE \(episode.episodeNumber)" : "EPISODE \(episode.episodeNumber) • NOT AVAILABLE")
@@ -471,11 +443,15 @@ private struct TVEpisodeCard: View {
 private struct EpisodeRow<Accessory: View>: View {
     let episode: Lumavault_Cinema_V1_Episode
     let isRegularWidth: Bool
-    let isUpdatingWatched: Bool
     let onPlay: () -> Void
-    let onToggleWatched: () -> Void
     // Sits before the row's menu, for the Download control.
     let accessory: Accessory
+    @Environment(CardActionsModel.self) private var actions
+
+    // The More button and a long press on the row open the same menu.
+    private var menu: CardMenuSubject {
+        .episode(episode, seriesID: nil)
+    }
 
     private var stillWidth: CGFloat {
         isRegularWidth ? 168 : 128
@@ -554,13 +530,9 @@ private struct EpisodeRow<Accessory: View>: View {
                 accessory
 
                 Menu {
-                    Button(action: onToggleWatched) {
-                        Label(
-                            isWatched ? "Mark Unwatched" : "Mark Watched",
-                            systemImage: isWatched ? "arrow.uturn.backward" : "checkmark.circle"
-                        )
+                    CardMenuButtons(items: actions.items(for: menu)) { action in
+                        Task { await actions.perform(action) }
                     }
-                    .disabled(isUpdatingWatched)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.subheadline.weight(.semibold))
@@ -586,6 +558,7 @@ private struct EpisodeRow<Accessory: View>: View {
             }
         }
         .padding(.vertical, 14)
+        .cardMenu(menu)
     }
 
     private var thumbnail: some View {

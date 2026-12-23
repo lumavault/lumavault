@@ -414,7 +414,7 @@ function hlsCopyObjectIds(audio: DownloadedAudio): string[] {
   ].filter((id) => id !== null)
 }
 
-/** A stored HLS copy, which must be an MP4 like the ones the ingest tool builds. */
+/** A stored HLS copy. Playback reads MP4 fragments, so any other container is refused. */
 async function inspectHlsCopy(
   ctx: ModuleContext,
   objectId: string,
@@ -1032,6 +1032,9 @@ export const module: ApiModule = {
             downloadedBytes,
             ...(totalBytes === undefined ? {} : { totalBytes }),
             ...(step === null ? {} : { downloaderStep: step }),
+            // An upgrade can wait days for its copies, long enough for a few outages. The
+            // downloader itself gives up copies that keep crashing it.
+            ...(step === 'copying' ? { leaseExpirations: 0 } : {}),
             stalledAt: req.stalled ? new Date() : null,
             leaseExpiresAt: leaseExpiry(),
           })
@@ -1049,7 +1052,7 @@ export const module: ApiModule = {
             live,
           )
         } else {
-          // The fetch, the main conversion, a copy or saving just ended, so the Portal stops showing
+          // The fetch, a conversion step, a copy or saving just ended, so the Portal stops showing
           // it now rather than when the entry expires.
           liveDownloadStats.clearJob(row.id, lease.leaseToken)
         }

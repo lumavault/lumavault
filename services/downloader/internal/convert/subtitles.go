@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
@@ -28,7 +29,7 @@ type Subtitle struct {
 	Forced   bool
 }
 
-// The rest of this file ports the subtitle rules of apps/cinema/ingest/src/ffmpeg.ts and scan.ts.
+// Patterns that read a subtitle's language and kind from its file name or track title.
 var (
 	// A file name token that can be a language, such as en, eng, or pt-br.
 	languageToken = regexp.MustCompile(`(?i)^[a-z]{2,3}(?:-[a-z]{2})?$`)
@@ -47,7 +48,7 @@ var (
 // subtitles are read with OCR as well; other picture subtitles are skipped. A track that fails is left out and its
 // error joined into the returned one, so the caller can keep the tracks that worked.
 func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle, error) {
-	streams, _, err := probe(ctx, c.limits, src)
+	streams, duration, err := probe(ctx, c.limits, src)
 	if err != nil {
 		return nil, err
 	}
@@ -86,16 +87,18 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 	ok := make([]bool, len(all))
 	// One pass reads a large file once for all its tracks. Only when that fails is each track
 	// tried alone, so one bad track does not lose the rest. A stalled pass is not retried,
-	// since each retry would wait out the same stall.
+	// since each retry would wait out the same stall. Only the one pass reports progress.
 	var whole error
 	if len(embedded) > 0 {
-		whole = c.writeVTT(ctx, src, mappings, embedded)
+		progress := newRunsProgress(ctx, duration, 1)
+		whole = c.writeVTT(ctx, src, mappings, embedded, progress.next())
+		progress.end()
 	}
 	if errors.Is(whole, ErrStalled) {
 		errs = append(errs, fmt.Errorf("subtitles: %w", whole))
 	} else if whole != nil {
 		for i := range embedded {
-			if err := c.writeVTT(ctx, src, mappings[i:i+1], embedded[i:i+1]); err != nil {
+			if err := c.writeVTT(ctx, src, mappings[i:i+1], embedded[i:i+1], nil); err != nil {
 				errs = append(errs, fmt.Errorf("subtitle %s: %w", mappings[i], err))
 				continue
 			}
@@ -107,7 +110,7 @@ func (c *Converter) Subtitles(ctx context.Context, src, dir string) ([]Subtitle,
 		}
 	}
 	for i, path := range sidecars {
-		if err := c.writeVTT(ctx, path, []string{"0:s:0"}, loose[i:i+1]); err != nil {
+		if err := c.writeVTT(ctx, path, []string{"0:s:0"}, loose[i:i+1], nil); err != nil {
 			errs = append(errs, fmt.Errorf("subtitle file %s: %w", filepath.Base(path), err))
 			continue
 		}
@@ -141,12 +144,13 @@ func streamSubtitle(s Stream) Subtitle {
 
 // writeVTT writes each mapped stream of input to its subtitle's path as WebVTT, in one pass.
 // Progress moves only at each cue, so the whole run gets the deadline sized by the input.
-func (c *Converter) writeVTT(ctx context.Context, input string, mappings []string, subs []Subtitle) error {
+// report, when set, hears how far into the input each cue is.
+func (c *Converter) writeVTT(ctx context.Context, input string, mappings []string, subs []Subtitle, report func(time.Duration)) error {
 	args := []string{"-nostdin", "-v", "error", "-y", "-i", input}
 	for i, m := range mappings {
 		args = append(args, "-map", m, "-c:s", "webvtt", "-f", "webvtt", subs[i].Path)
 	}
-	return runFFmpeg(ctx, c.limits, watch{sizeOf: input}, args)
+	return runFFmpeg(ctx, c.limits, watch{sizeOf: input, report: report}, args)
 }
 
 // IsTextSubtitle reports whether a stream is a subtitle that becomes WebVTT without OCR.

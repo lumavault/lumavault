@@ -5,6 +5,7 @@ import {
   type GetMyListIdsResponse,
   type TmdbTitleRef,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import {
   createConnectQueryKey,
   useQuery,
@@ -32,6 +33,25 @@ const listKey = createConnectQueryKey({
   schema: CinemaService.method.listMyList,
   cardinality: undefined,
 })
+// Reads a save can change, as saving a title outside the library queues it for the viewer.
+const requestKeys = [
+  createConnectQueryKey({
+    schema: CinemaSourcesService.method.getRequestStatuses,
+    cardinality: undefined,
+  }),
+  createConnectQueryKey({
+    schema: CinemaSourcesService.method.listMyRequests,
+    cardinality: undefined,
+  }),
+  createConnectQueryKey({
+    schema: CinemaService.method.getTitle,
+    cardinality: undefined,
+  }),
+  createConnectQueryKey({
+    schema: CinemaService.method.getTitleSeason,
+    cardinality: undefined,
+  }),
+]
 
 function isSaved(ids: GetMyListIdsResponse, title: MyListTitle) {
   const list =
@@ -72,6 +92,14 @@ export function useMyList(title: MyListTitle) {
         ? undefined
         : queryClient.cancelQueries({ queryKey: idsKey }),
     onError: () => toast.error("Couldn't update My List."),
+    onSuccess: (_, { saved }) => {
+      // Not awaited, so the press settles without waiting on the title page.
+      if (saved) {
+        for (const queryKey of requestKeys) {
+          void queryClient.invalidateQueries({ queryKey })
+        }
+      }
+    },
     // Returning the refetch keeps the press pending until fresh IDs arrive, so the state never flickers back.
     onSettled: () =>
       Promise.all([

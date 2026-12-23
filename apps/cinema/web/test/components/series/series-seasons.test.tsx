@@ -474,6 +474,34 @@ describe('Series seasons', () => {
     })
   })
 
+  it('names who cancelled an episode and still offers its season', async () => {
+    renderPage(
+      '/series/s-severance',
+      seriesTitle(partial, { seasons: summaries(1) }),
+      { getTitleSeason: seasonHandler({ 1: [pilot, missing(1, 2)] }) },
+      {
+        getRequestStatuses: (request) =>
+          create(GetRequestStatusesResponseSchema, {
+            titles: request.targets.map((target) => ({
+              target,
+              status: RequestStatus.CANCELLED,
+              cancelledBy: 'Sam',
+            })),
+          }),
+      },
+    )
+
+    expect(
+      (await screen.findAllByText('Cancelled by Sam')).length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText('Unavailable')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Request episode 2 again' }),
+    ).toBeInTheDocument()
+    const season = screen.getByRole('button', { name: 'Request Season 1' })
+    await waitFor(() => expect(season).toBeEnabled())
+  })
+
   it('keeps Request season disabled when no source has the episodes', async () => {
     renderPage(
       '/series/s-severance',

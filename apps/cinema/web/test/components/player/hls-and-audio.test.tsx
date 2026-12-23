@@ -4,6 +4,7 @@ import {
   AudioTrackSchema,
   EpisodeSchema,
   PlaybackSourceSchema,
+  QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import {
@@ -47,6 +48,9 @@ class FakeHls {
 
   static isSupported() {
     return FakeHls.supported
+  }
+  static getMediaSource() {
+    return undefined
   }
 
   listeners = new Map<string, Set<(...args: unknown[]) => void>>()
@@ -572,6 +576,43 @@ describe('HLS playback and audio track selection', () => {
     expect(hls2.audioTrack).toBe(1)
   })
 
+  it('keeps a second track of the same language when the quality changes', async () => {
+    renderPlayer((req) =>
+      playbackResponse({
+        sources: [hlsSource(`http://gw/${req.capabilities?.maxQuality}.m3u8`)],
+        qualityTiers: [
+          QualityTier.QUALITY_TIER_1080P,
+          QualityTier.QUALITY_TIER_720P,
+        ],
+      }),
+    )
+    const tracks = [
+      { id: 0, name: 'English', lang: 'en', default: true },
+      { id: 1, name: 'Commentary', lang: 'en', default: false },
+    ]
+    const listTracks = (hls: FakeHls) => {
+      hls.audioTracks = tracks
+      act(() => {
+        hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, { audioTracks: tracks })
+      })
+    }
+    loadVideo(await findVideo())
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+    const first = FakeHls.instances[0]!
+    listTracks(first)
+    act(() => {
+      first.audioTrack = 1
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Quality' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: '720p' }))
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(2))
+    const second = FakeHls.instances[1]!
+    listTracks(second)
+
+    expect(second.audioTrack).toBe(1)
+  })
+
   it('renders floating audio selector on touch-only non-Safari browsers when hls.js is active', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation(
       (query) =>
@@ -988,6 +1029,24 @@ describe('HLS playback and audio track selection', () => {
       await router.navigate({ to: '/' })
       expect(hls.destroyed).toBe(true)
       expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('offers AirPlay the playlist the server signed for an Apple TV', async () => {
+      playSafari()
+      const airplayUrl = `${masterUrl}?player=apple-tv`
+      renderPlayer(() =>
+        playbackResponse({
+          sources: [hlsSource(masterUrl)],
+          airplaySource: hlsSource(airplayUrl),
+          movie: makeMovie({ id: 'm-air-tv', title: 'Perfect Blue' }),
+        }),
+      )
+
+      const video = await findVideo()
+      expect(FakeHls.instances[0]!.loadedUrl).toBe(masterUrl)
+      expect(video.querySelector('source')!.getAttribute('src')).toBe(
+        airplayUrl,
+      )
     })
 
     it('adds no alternative source where hls.js is the only way to play, even if the browser reports maybe for HLS', async () => {
