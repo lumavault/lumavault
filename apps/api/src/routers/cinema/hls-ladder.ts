@@ -67,9 +67,10 @@ export function videoTier(
  * Picks the ladder for one player and cap from a file's videos, the original first. The H.264
  * ladder holds the standard-range H.264 videos. The original ladder holds an HDR or non-H.264
  * original and its HEVC copies of the same range. It wins at a 4K cap, at a lower cap when it has
- * a copy of that tier, or when there is no H.264 video. On Auto it wins when it has two rungs, or
- * while the player plays the original and the largest H.264 copy is still to come. With nothing
- * the player surely plays, it gets the original to try.
+ * a copy of that tier, or when there is no H.264 video. On Auto it wins when it has two rungs. It
+ * also wins, on Auto or at a cap the original fits under, while the player plays the original and
+ * the largest H.264 copy is still to come. With nothing the player surely plays, it gets the
+ * original to try.
  */
 export function planLadder(
   videos: readonly LadderVideo[],
@@ -92,15 +93,16 @@ export function planLadder(
   const hasCopyAtCap = originalLadder.some(
     (video) => video !== original[0] && videoTier(video.layout) === cap,
   )
-  const winsOnAuto =
-    originalLadder.length > 1 ||
-    (originalLadder[0] === original[0] &&
-      !hasLargestH264Copy(original[0], h264Ladder))
+  const awaitsCopy =
+    originalLadder[0] === original[0] &&
+    !hasLargestH264Copy(original[0], h264Ladder)
   const useOriginal =
     originalLadder.length > 0 &&
     (h264Ladder.length === 0 ||
       cap === '4k' ||
-      (cap === null ? winsOnAuto : hasCopyAtCap))
+      (cap === null
+        ? originalLadder.length > 1 || awaitsCopy
+        : hasCopyAtCap || (awaitsCopy && fitsUnder(original[0]?.layout, cap))))
   return {
     videos: applyCap(useOriginal ? originalLadder : h264Ladder, cap),
     tiers: tiersOf([...h264Ladder, ...originalLadder]),
@@ -168,11 +170,17 @@ function applyCap(
   if (cap === null) {
     return sorted
   }
-  const within = sorted.filter(({ layout }) => {
-    const tier = videoTier(layout)
-    return tier !== null && TIERS.indexOf(tier) >= TIERS.indexOf(cap)
-  })
+  const within = sorted.filter(({ layout }) => fitsUnder(layout, cap))
   return within.length > 0 ? within : sorted.slice(-1)
+}
+
+// True when the video's tier is known and no higher than the cap.
+function fitsUnder(
+  layout: ObjectLayout | undefined,
+  cap: QualityTier,
+): boolean {
+  const tier = videoTier(layout)
+  return tier !== null && TIERS.indexOf(tier) >= TIERS.indexOf(cap)
 }
 
 function pixels(layout: ObjectLayout | undefined): number {

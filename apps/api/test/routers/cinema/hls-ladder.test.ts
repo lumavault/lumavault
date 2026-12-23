@@ -178,6 +178,26 @@ describe('planLadder', () => {
     expect(rungs(av1, CHROME_SDR, null)).toEqual(['h264_480p'])
   })
 
+  it('plays the original at a cap it fits under until its largest H.264 copy exists', () => {
+    const film = videos('hevc_1080p', 'h264_480p')
+    expect(rungs(film, APPLE_TV, '1080p')).toEqual(['hevc_1080p'])
+    expect(rungs(film, APPLE_TV, '720p')).toEqual(['h264_480p'])
+    expect(rungs(film, APPLE_TV, '480p')).toEqual(['h264_480p'])
+
+    const small = videos('hevc_720p_hdr', 'h264_480p')
+    expect(rungs(small, APPLE_TV, '1080p')).toEqual(['hevc_720p_hdr'])
+
+    const copied = videos('hevc_1080p', 'h264_1080p', 'h264_480p')
+    expect(rungs(copied, APPLE_TV, '1080p')).toEqual([
+      'h264_1080p',
+      'h264_480p',
+    ])
+
+    // A device that cannot play the original still gets the copy there is.
+    const h264Only = { ...APPLE_TV, videoCodecs: ['h264'] }
+    expect(rungs(film, h264Only, '1080p')).toEqual(['h264_480p'])
+  })
+
   it('keeps a copy of another range out of the original ladder', () => {
     const stored = videos('hevc_4k_hdr', 'hevc_1080p')
     expect(rungs(stored, APPLE_TV, null)).toEqual(['hevc_4k_hdr'])
