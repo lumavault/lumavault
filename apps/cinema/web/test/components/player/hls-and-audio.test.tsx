@@ -4,6 +4,7 @@ import {
   AudioTrackSchema,
   EpisodeSchema,
   PlaybackSourceSchema,
+  QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import {
@@ -560,6 +561,43 @@ describe('HLS playback and audio track selection', () => {
       })
     })
     expect(hls2.audioTrack).toBe(1)
+  })
+
+  it('keeps a second track of the same language when the quality changes', async () => {
+    renderPlayer((req) =>
+      playbackResponse({
+        sources: [hlsSource(`http://gw/${req.capabilities?.maxQuality}.m3u8`)],
+        qualityTiers: [
+          QualityTier.QUALITY_TIER_1080P,
+          QualityTier.QUALITY_TIER_720P,
+        ],
+      }),
+    )
+    const tracks = [
+      { id: 0, name: 'English', lang: 'en', default: true },
+      { id: 1, name: 'Commentary', lang: 'en', default: false },
+    ]
+    const listTracks = (hls: FakeHls) => {
+      hls.audioTracks = tracks
+      act(() => {
+        hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, { audioTracks: tracks })
+      })
+    }
+    loadVideo(await findVideo())
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+    const first = FakeHls.instances[0]!
+    listTracks(first)
+    act(() => {
+      first.audioTrack = 1
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Quality' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: '720p' }))
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(2))
+    const second = FakeHls.instances[1]!
+    listTracks(second)
+
+    expect(second.audioTrack).toBe(1)
   })
 
   it('renders floating audio selector on touch-only non-Safari browsers when hls.js is active', async () => {

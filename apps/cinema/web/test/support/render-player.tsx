@@ -11,6 +11,7 @@ import {
   type GetPlaybackRequest,
   type Movie,
   type PlaybackSource,
+  type QualityTier,
   type ReportProgressRequest,
   type SeriesSummary,
   type SubtitleTrack,
@@ -73,6 +74,7 @@ export function playbackResponse(
     nextEpisode?: Episode
     subtitles?: Array<MessageInitShape<typeof SubtitleTrackSchema>>
     mediaFileId?: string
+    qualityTiers?: QualityTier[]
   } = {},
 ) {
   const { url, sources, expiresInMs, resumeMs, ...rest } = options

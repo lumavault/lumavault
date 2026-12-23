@@ -6,6 +6,7 @@ import {
   CinemaService,
   type GetPlaybackResponse,
   type PlayableRef,
+  type QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
@@ -80,7 +81,6 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   const transport = useTransport()
   const client = createClient(CinemaSourcesService, transport)
   const cinema = createClient(CinemaService, transport)
-  const [capabilities] = React.useState(detectPlaybackCapabilities)
   // The relay stops answering once the job is stored, so the library title is kept from its replies.
   const libraryTargetRef = React.useRef<PlayableRef | undefined>(undefined)
   const storedRef = React.useRef(false)
@@ -149,7 +149,9 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
 
   libraryTargetRef.current ??= playback.data.libraryTarget
 
-  const refreshPlayback = async (): Promise<RefreshedPlayback> => {
+  const refreshPlayback = async (
+    maxQuality: QualityTier,
+  ): Promise<RefreshedPlayback> => {
     if (!storedRef.current) {
       try {
         const response = await client.getRelayPlayback({ target })
@@ -170,7 +172,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
     }
     const response = await cinema.getPlayback({
       target: libraryTargetRef.current,
-      capabilities,
+      capabilities: { ...detectPlaybackCapabilities(), maxQuality },
     })
     const fresh = toRefreshedPlayback(response)
     storedRef.current = true

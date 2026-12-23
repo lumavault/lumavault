@@ -1,4 +1,3 @@
-import { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { detectPlaybackCapabilities } from '#/components/player/capabilities'
 import Hls from 'hls.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -70,12 +69,5 @@ describe('detectPlaybackCapabilities', () => {
     browser([], false)
     vi.spyOn(Hls, 'getMediaSource').mockReturnValue(undefined)
     expect(detectPlaybackCapabilities().videoCodecs).toContain('hevc')
-  })
-
-  it('caps at 4K until there is a quality menu', () => {
-    browser(['avc1'], false)
-    expect(detectPlaybackCapabilities().maxQuality).toBe(
-      QualityTier.QUALITY_TIER_4K,
-    )
   })
 })

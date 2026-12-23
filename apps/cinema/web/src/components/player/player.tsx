@@ -2,6 +2,7 @@ import * as React from 'react'
 import type {
   AudioTrack,
   Episode,
+  QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { cn } from '@lumavault/ui/lib/utils'
@@ -29,6 +30,8 @@ import {
   type NowPlaying,
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
+import { QualityMenu, type QualityChoice } from './quality-menu'
+import { loadQualityCap, saveQualityCap } from './quality-prefs'
 import {
   fileAudioLanguage,
   isForeignAudio,
@@ -64,6 +67,8 @@ export interface RefreshedPlayback {
   sources: PlayerSource[]
   // Audio tracks of the stored file, when the link points at one.
   audioTracks?: AudioTrack[]
+  // Qualities the viewer can pick from, highest first; unset while a title is still downloading.
+  qualityTiers?: QualityTier[]
   // The stored file the link points at; unset for a link to a title still downloading.
   fileId?: string
 }
@@ -71,14 +76,15 @@ export interface RefreshedPlayback {
 interface PlayerProps {
   initialSources: PlayerSource[]
   initialAudioTracks?: AudioTrack[]
+  initialQualityTiers?: QualityTier[]
   // ISO 639-1 code of the title's original language, empty when unknown.
   originalLanguage?: string
   // Movie or series an audio switch is remembered for; empty remembers nothing.
   titleKey?: string
   resumePositionMs: bigint
   onReportProgress: (report: ProgressReport) => void
-  // Asks the server for fresh stream links, rejecting when none is available.
-  onRefreshPlayback: () => Promise<RefreshedPlayback>
+  // Asks the server for fresh stream links up to a quality, rejecting when none is available.
+  onRefreshPlayback: (maxQuality: QualityTier) => Promise<RefreshedPlayback>
   nowPlaying?: NowPlaying
   nextEpisode?: Episode
   onPlayNext?: () => void
@@ -119,6 +125,7 @@ function hasExpired(source: PlayerSource): boolean {
 export function Player({
   initialSources,
   initialAudioTracks,
+  initialQualityTiers,
   originalLanguage = '',
   titleKey = '',
   resumePositionMs,
@@ -152,17 +159,24 @@ export function Player({
     initialAudioTracks ?? [],
   )
   const fileIdRef = React.useRef(fileId)
-  const [upgraded, setUpgraded] = React.useState(false)
+  const [qualityTiers, setQualityTiers] = React.useState(
+    initialQualityTiers ?? [],
+  )
+  const [qualityCap, setQualityCap] = React.useState(loadQualityCap)
+  // The cap the current stream was asked for, which a failed change goes back to.
+  const playingCapRef = React.useRef(qualityCap)
+  // The cap remembered on this device, which follows only once a stream shows a frame. A quality
+  // that cannot play is then not asked for again on every visit.
+  const savedCapRef = React.useRef(qualityCap)
+  const qualityPickRef = React.useRef(0)
+  const [notice, setNotice] = React.useState<string | null>(null)
   React.useEffect(() => {
-    if (!upgraded) {
+    if (notice === null) {
       return
     }
-    const timeout = window.setTimeout(
-      () => setUpgraded(false),
-      QUALITY_NOTICE_MS,
-    )
+    const timeout = window.setTimeout(() => setNotice(null), QUALITY_NOTICE_MS)
     return () => window.clearTimeout(timeout)
-  }, [upgraded])
+  }, [notice])
 
   // Where playback continues once the current stream's metadata loads.
   const startAtSecondsRef = React.useRef(Number(resumePositionMs) / 1000)
@@ -238,22 +252,24 @@ export function Player({
 
   // Keeps position and viewer settings so the next load picks up where this one stopped.
   const rememberPlayback = () => {
-    readyRef.current = false
     const current = videoRef.current
-    if (current) {
+    // A stream replaced before it loaded still has the browser's defaults, not these settings.
+    if (current && (readyRef.current || !settingsRef.current)) {
       settingsRef.current = {
         volume: current.volume,
         muted: current.muted,
         rate: current.playbackRate,
       }
     }
+    readyRef.current = false
     if (positionRef.current) {
       startAtSecondsRef.current = positionRef.current.positionMs / 1000
     }
   }
 
   // Loads fresh links. Moving from one stored file to another is a better copy swapped in.
-  const applyFresh = (fresh: RefreshedPlayback) => {
+  const applyFresh = (fresh: RefreshedPlayback, cap: QualityTier) => {
+    playingCapRef.current = cap
     const previous = fileIdRef.current
     if (fresh.fileId !== undefined) {
       fileIdRef.current = fresh.fileId
@@ -262,9 +278,12 @@ export function Player({
     if (fresh.audioTracks) {
       setProtoAudioTracks(fresh.audioTracks)
     }
+    if (fresh.qualityTiers) {
+      setQualityTiers(fresh.qualityTiers)
+    }
     setAttempt((value) => value + 1)
     if (previous !== '' && fresh.fileId && fresh.fileId !== previous) {
-      setUpgraded(true)
+      setNotice('Quality upgraded')
     }
   }
 
@@ -273,7 +292,7 @@ export function Player({
     setFailure(null)
     setRecovering(true)
     try {
-      applyFresh(await onRefreshPlayback())
+      applyFresh(await onRefreshPlayback(qualityCap), qualityCap)
     } catch {
       setFailure('failed')
     } finally {
@@ -285,7 +304,7 @@ export function Player({
   const switchFile = async () => {
     let fresh: RefreshedPlayback
     try {
-      fresh = await onRefreshPlayback()
+      fresh = await onRefreshPlayback(qualityCap)
     } catch {
       return
     }
@@ -293,7 +312,36 @@ export function Player({
       return
     }
     rememberPlayback()
-    applyFresh(fresh)
+    applyFresh(fresh, qualityCap)
+  }
+
+  // Reloads at the same position from a playlist for the new cap. The current stream plays on
+  // until the link arrives, and stays if none does. Only the latest pick counts.
+  const changeQuality = async (cap: QualityTier) => {
+    // The menu also reports a click on the choice already made, and one left open during a
+    // reload still takes clicks.
+    if (cap === qualityCap || recovering) {
+      return
+    }
+    qualityPickRef.current += 1
+    const pick = qualityPickRef.current
+    setQualityCap(cap)
+    let fresh: RefreshedPlayback
+    try {
+      fresh = await onRefreshPlayback(cap)
+    } catch {
+      if (pick === qualityPickRef.current) {
+        setQualityCap(playingCapRef.current)
+        setNotice("Couldn't change the quality")
+      }
+      return
+    }
+    if (pick === qualityPickRef.current) {
+      rememberPlayback()
+      // The old stream may have failed for good while the link was on its way.
+      setFailure(null)
+      applyFresh(fresh, cap)
+    }
   }
 
   useFileWatch({
@@ -325,6 +373,13 @@ export function Player({
     }
   }
 
+  const handleLoadedData = () => {
+    if (savedCapRef.current !== playingCapRef.current) {
+      savedCapRef.current = playingCapRef.current
+      saveQualityCap(playingCapRef.current)
+    }
+  }
+
   // Fetches a new link once and resumes at the same time, if the link may be what failed.
   const handleStreamFailure = (failure: PlayerFailure, rejected = false) => {
     if (!refreshedRef.current && (relay || rejected || hasExpired(source))) {
@@ -332,6 +387,8 @@ export function Player({
       void reload()
       return
     }
+    // The error screen removes the video, and a quality picked just before may still load.
+    rememberPlayback()
     setFailure(failure)
   }
 
@@ -359,6 +416,7 @@ export function Player({
       if (hlsFailure === 'subtitles-rejected') {
         refreshExpiredSubtitles()
       } else if (hlsFailure === 'unsupported') {
+        rememberPlayback()
         setFailure('unsupported')
       } else {
         handleStreamFailure('failed', hlsFailure === 'rejected')
@@ -421,6 +479,13 @@ export function Player({
     )
   }
 
+  const quality: QualityChoice = {
+    tiers: qualityTiers,
+    cap: qualityCap,
+    disabled: recovering,
+    onSelect: (cap) => void changeQuality(cap),
+  }
+
   const heading = nowPlaying
     ? [nowPlaying.title, nowPlaying.detail].filter(Boolean).join(' ')
     : 'Player'
@@ -450,6 +515,7 @@ export function Player({
         }
         onDoubleClick={nativeControls ? undefined : toggleFullscreen}
         onLoadedMetadata={handleLoadedMetadata}
+        onLoadedData={handleLoadedData}
         onTimeUpdate={(event) => capture(event.currentTarget)}
         onPlay={() => {
           wantsPlayRef.current = true
@@ -477,12 +543,12 @@ export function Player({
           ) : null}
         </div>
       ) : null}
-      {upgraded ? (
+      {notice !== null ? (
         <p
           role="status"
           className="pointer-events-none absolute top-6 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-4 py-2 text-sm text-white"
         >
-          Quality upgraded
+          {notice}
         </p>
       ) : null}
       {nativeControls ? (
@@ -499,6 +565,12 @@ export function Player({
                 triggerClassName="size-9 bg-black/40 [&_svg:not([class*=size-])]:size-5"
               />
             ) : null}
+            <QualityMenu
+              quality={quality}
+              side="bottom"
+              align="start"
+              triggerClassName="size-9 bg-black/40 [&_svg:not([class*=size-])]:size-5"
+            />
           </div>
           {video && state.airplayAvailable ? (
             <AirPlayButton
@@ -522,6 +594,7 @@ export function Player({
           subtitleTracks={subtitles.tracks}
           activeSubtitleTrackId={subtitles.activeTrackId}
           onSelectSubtitleTrack={subtitles.selectTrack}
+          quality={quality}
         />
       ) : null}
       {next && nextPrompt.show ? (

@@ -1,8 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import {
-  QualityTier,
-  type PlaybackCapabilitiesSchema,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import type { PlaybackCapabilitiesSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import Hls from 'hls.js'
 
 import {
@@ -43,8 +40,5 @@ export function detectPlaybackCapabilities(): PlaybackCapabilitiesInit {
     maxHeight: 0,
     hdr: window.matchMedia(HDR_SCREEN_QUERY).matches,
     dolbyVision: decodes(DOLBY_VISION_PROBE),
-    // Until the player has a quality menu (LUM-425), so an HDR original keeps playing in HDR
-    // where it can. On Auto its standard-range copies would play instead.
-    maxQuality: QualityTier.QUALITY_TIER_4K,
   }
 }

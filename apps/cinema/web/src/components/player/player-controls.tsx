@@ -1,6 +1,5 @@
 import * as React from 'react'
 import type { SubtitleTrack } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { Button } from '@lumavault/ui/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,6 +27,7 @@ import {
 } from 'lucide-react'
 
 import { CONTROLS_HIDE_DELAY_MS, PLAYBACK_RATES } from './constants'
+import { ControlButton } from './control-button'
 import {
   seekBy,
   seekTo,
@@ -38,6 +38,7 @@ import {
   togglePlay,
 } from './media-actions'
 import { PlayerBackButton } from './player-message'
+import { QualityMenu, type QualityChoice } from './quality-menu'
 import { SeekBar } from './seek-bar'
 import { SubtitleMenu } from './subtitle-menu'
 import type { AudioTracksState, SelectableAudioTrack } from './use-audio-tracks'
@@ -75,23 +76,6 @@ export function useControlsVisibility(paused: boolean) {
     setHovering,
     setMenuOpen,
   }
-}
-
-function ControlButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof Button>) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      className={cn(
-        'size-11 text-white hover:bg-white/10 hover:text-white [&_svg:not([class*=size-])]:size-6',
-        className,
-      )}
-      {...props}
-    />
-  )
 }
 
 function SkipButton({
@@ -277,6 +261,7 @@ interface PlayerControlsProps {
   subtitleTracks: readonly SubtitleTrack[]
   activeSubtitleTrackId: string | null
   onSelectSubtitleTrack: (trackId: string | null) => void
+  quality: QualityChoice
 }
 
 // Netflix-style overlay: Back on top, scrubber and buttons along the bottom, fading when idle.
@@ -293,6 +278,7 @@ export function PlayerControls({
   subtitleTracks,
   activeSubtitleTrackId,
   onSelectSubtitleTrack,
+  quality,
 }: PlayerControlsProps) {
   const playing = !state.paused && !state.ended
   return (
@@ -374,6 +360,7 @@ export function PlayerControls({
             rate={state.rate}
             onOpenChange={onMenuOpenChange}
           />
+          <QualityMenu quality={quality} onOpenChange={onMenuOpenChange} />
           {state.airplayAvailable ? (
             <AirPlayButton video={video} active={state.airplaying} />
           ) : null}

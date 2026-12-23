@@ -1,15 +1,22 @@
 import * as React from 'react'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createClient } from '@connectrpc/connect'
+import { createQueryOptions } from '@connectrpc/connect-query'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
   NoPlayableSourceReason,
   type GetPlaybackResponse,
   type PlayableRef,
+  type QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { FullScreenSpinner } from '@lumavault/ui/components/ui/custom/page-states'
-import { useMutation, useQuery, useTransport } from '@lumavault/ui/rpc'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useTransport,
+} from '@lumavault/ui/rpc'
 import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
@@ -23,6 +30,7 @@ import {
 } from './player'
 import type { NowPlaying } from './player-controls'
 import { PlayerMessage } from './player-message'
+import { loadQualityCap } from './quality-prefs'
 
 export type WatchTarget = Exclude<PlayableRef['target'], { case: undefined }>
 
@@ -72,6 +80,7 @@ export function toRefreshedPlayback(
   return {
     sources: toPlayerSources(playback),
     audioTracks: playback.audioTracks,
+    qualityTiers: playback.qualityTiers,
     fileId: playback.mediaFileId,
   }
 }
@@ -95,7 +104,13 @@ function NoSourceMessage({
 // Loads stream links for a movie or episode and plays them, saving progress as it goes.
 export function WatchPlayer({ target }: { target: WatchTarget }) {
   const transport = useTransport()
-  const [capabilities] = React.useState(detectPlaybackCapabilities)
+  const queryClient = useQueryClient()
+  const [capabilities] = React.useState(() => ({
+    ...detectPlaybackCapabilities(),
+    maxQuality: loadQualityCap(),
+  }))
+  // The latest reply the player asked for itself, such as for another quality.
+  const [refreshed, setRefreshed] = React.useState<GetPlaybackResponse>()
   const playback = useQuery(
     CinemaService.method.getPlayback,
     { target: { target }, capabilities },
@@ -128,19 +143,33 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
     )
   }
 
-  const { sources, audioTracks } = playback.data
+  const latest = refreshed ?? playback.data
+  const { sources, audioTracks } = latest
   if (!sources[0]) {
     return <NoSourceMessage />
   }
 
-  const nextEpisode = playback.data.nextEpisode
+  const nextEpisode = latest.nextEpisode
 
-  const refreshPlayback = async (): Promise<RefreshedPlayback> => {
-    const result = await playback.refetch()
-    if (result.isError || !result.data) {
-      throw result.error ?? new Error('no playback source')
-    }
-    return toRefreshedPlayback(result.data)
+  const refreshPlayback = async (
+    maxQuality: QualityTier,
+  ): Promise<RefreshedPlayback> => {
+    // Never kept, so the next visit asks for a fresh resume position.
+    const response = await queryClient.fetchQuery({
+      ...createQueryOptions(
+        CinemaService.method.getPlayback,
+        {
+          target: { target },
+          capabilities: { ...detectPlaybackCapabilities(), maxQuality },
+        },
+        { transport },
+      ),
+      staleTime: 0,
+      gcTime: 0,
+    })
+    const fresh = toRefreshedPlayback(response)
+    setRefreshed(response)
+    return fresh
   }
 
   const checkFile = async () => {
@@ -150,18 +179,19 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
 
   return (
     <Player
-      initialSources={toPlayerSources(playback.data)}
+      initialSources={toPlayerSources(latest)}
       initialAudioTracks={audioTracks}
-      originalLanguage={playback.data.originalLanguage}
-      titleKey={titleKeyOf(playback.data)}
-      resumePositionMs={playback.data.resumePositionMs}
+      initialQualityTiers={latest.qualityTiers}
+      originalLanguage={latest.originalLanguage}
+      titleKey={titleKeyOf(latest)}
+      resumePositionMs={latest.resumePositionMs}
       onReportProgress={(report: ProgressReport) =>
         reportProgress({ target: { target }, ...report })
       }
       onRefreshPlayback={refreshPlayback}
-      fileId={playback.data.mediaFileId}
+      fileId={latest.mediaFileId}
       onCheckFile={checkFile}
-      nowPlaying={nowPlayingOf(playback.data)}
+      nowPlaying={nowPlayingOf(latest)}
       nextEpisode={nextEpisode}
       onPlayNext={
         nextEpisode
