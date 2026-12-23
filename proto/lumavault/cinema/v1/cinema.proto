@@ -694,8 +694,8 @@ enum QualityTier {
 }
 
 // PlaybackCapabilities describes what the client player can decode. GetPlayback offers HLS when
-// containers lists it. GetDownloadOptions and StartDownload refuse a device without HLS or without
-// the codec of any of the title's videos.
+// containers lists it. GetDownloadOptions and StartDownload refuse a device without HLS, or one that
+// decodes none of the title's videos.
 message PlaybackCapabilities {
   // Supported video codec names, for example "h264", "hevc", "av1".
   repeated string video_codecs = 1;

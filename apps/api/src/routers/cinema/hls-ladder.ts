@@ -142,7 +142,8 @@ function videoRange(layout: ObjectLayout | undefined): VideoRangeValue {
   return layout?.videoRange ?? 'sdr'
 }
 
-function isStandardRange(layout: ObjectLayout): boolean {
+/** True for a video with no HDR range, or with none recorded. */
+export function isStandardRange(layout: ObjectLayout): boolean {
   return videoRange(layout) === 'sdr'
 }
 

@@ -59,14 +59,14 @@ export interface ChosenVideo {
 }
 
 export interface MasterLinkOptions {
-  // Without a player, the master lists only the original.
-  player?: MasterPlayer | ChosenVideo
+  // The player to build the ladder for, or the one video to list.
+  player: MasterPlayer | ChosenVideo
   ttlSeconds?: number
 }
 
 export type HlsUrlSigner = (
   mediaFileId: string,
-  options?: MasterLinkOptions,
+  options: MasterLinkOptions,
 ) => SignedMediaUrl
 
 export interface CinemaHlsOptions {
@@ -426,10 +426,7 @@ export function createHlsUrlSigner(
   now: () => number = Date.now,
 ): HlsUrlSigner {
   const { apiUrl, ticketSecret } = ctx.config
-  return (
-    mediaFileId,
-    { player, ttlSeconds = READ_TICKET_TTL_SECONDS } = {},
-  ) => {
+  return (mediaFileId, { player, ttlSeconds = READ_TICKET_TTL_SECONDS }) => {
     const expSeconds = Math.floor(now() / 1000) + ttlSeconds
     return {
       url: signHlsPath(
@@ -437,7 +434,7 @@ export function createHlsUrlSigner(
         ticketSecret,
         `/${mediaFileId}/master.m3u8`,
         expSeconds,
-        player && encodePlayer(player),
+        encodePlayer(player),
       ),
       expiresAt: new Date(expSeconds * 1000),
     }
@@ -503,15 +500,16 @@ export function mountCinemaHlsRoutes(
     if ('status' in verified) {
       return c.body(null, verified.status)
     }
-    const player =
-      playerParam === undefined ? undefined : decodePlayer(playerParam)
+    if (playerParam === undefined) {
+      return c.body(null, 403)
+    }
+    const player = decodePlayer(playerParam)
     const variants = await listVideoVariantsByMediaFileId(ctx.db, mediaFileId)
     const allObjectIds = variants.map((variant) => variant.objectId)
     // Only a player's ladder needs every video. A chosen video that is gone leaves nothing to
     // list, since a download must never switch to another file.
-    const videoObjectIds = !player
-      ? allObjectIds.slice(0, 1)
-      : 'videoObjectId' in player
+    const videoObjectIds =
+      'videoObjectId' in player
         ? allObjectIds.filter((id) => id === player.videoObjectId)
         : allObjectIds
     if (videoObjectIds.length === 0) {
@@ -539,7 +537,7 @@ export function mountCinemaHlsRoutes(
       loadLayouts(audioObjectIds, logUnreadLayout),
     ])
     const videos =
-      player && 'profile' in player
+      'profile' in player
         ? planLadder(stored, player.profile, player.cap).videos
         : stored
     // Copies keep the original's frame rate, so every line names the same one. hls.js never

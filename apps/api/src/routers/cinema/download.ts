@@ -30,7 +30,12 @@ import {
   supportsVideoCodec,
   targetNotFoundError,
 } from './convert.js'
-import { playsVideo, videoTier, type LadderVideo } from './hls-ladder.js'
+import {
+  isStandardRange,
+  playsVideo,
+  videoTier,
+  type LadderVideo,
+} from './hls-ladder.js'
 import {
   createGatewayRangeReader,
   createHlsUrlSigner,
@@ -73,7 +78,7 @@ function downloadChoices(
             tier: videoTier(layout) ?? '480p',
             objectId,
             sizeBytes: layout.sizeBytes,
-            hdr: (layout.videoRange ?? 'sdr') !== 'sdr',
+            hdr: !isStandardRange(layout),
           },
         ]
       : [],
