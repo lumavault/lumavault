@@ -19,6 +19,7 @@ import (
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent/seedtest"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 	"github.com/lumavault/lumavault/services/downloader/internal/fetch"
 	"github.com/lumavault/lumavault/services/downloader/internal/netguard"
 )
@@ -183,6 +184,24 @@ func TestConversionProgressReportsEverySecondUntilItEnds(t *testing.T) {
 				t.Errorf("report at %s carried conversion progress after it ended", r.at)
 			}
 		}
+	})
+}
+
+// The API drops live progress it has not heard about for 5 seconds, and a chunk takes minutes.
+func TestCopyProgressReportsEverySecondWhileNothingMoves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &reportClient{start: time.Now()}
+		w := New(client, nil, nil, copyConverter{}, nil, &fakeTunnel{}, Config{ProgressInterval: 15 * time.Second}, slog.New(slog.DiscardHandler))
+		l := newLease(&cinemav1.DownloadTask{JobId: "job-1", LeaseToken: "lease", LeaseExpiresAt: timestamppb.New(time.Now().Add(time.Minute))})
+		l.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_COPYING)
+		l.copied([]cinemav1.CopyKind{kind720}, convert.CopyStats{Done: time.Minute, Length: time.Hour})
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		go w.keepLease(ctx, cancel, "job-1", l, w.log)
+
+		time.Sleep(3500 * time.Millisecond)
+		synctest.Wait()
+		assertTimes(t, "copying", client.take(), 1*time.Second, 2*time.Second, 3*time.Second)
 	})
 }
 

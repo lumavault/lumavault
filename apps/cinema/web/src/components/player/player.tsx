@@ -59,6 +59,8 @@ export interface PlayerSource {
   // When the link stops working. A missing time counts as already expired.
   expiresAt?: Date
   format: 'file' | 'hls'
+  // The playlist an Apple TV loads when AirPlay starts, if not the same one.
+  airplayUrl?: string
 }
 
 export interface RefreshedPlayback {
@@ -422,6 +424,7 @@ export function Player({
   const { hls, useNative: useNativeHls } = useHls(
     video,
     source.format === 'hls' ? source.url : undefined,
+    source.airplayUrl,
     (hlsFailure: HlsFailure) => {
       if (hlsFailure === 'subtitles-rejected') {
         refreshExpiredSubtitles()

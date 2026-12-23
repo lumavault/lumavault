@@ -189,14 +189,15 @@ async function nextEpisode(
     : null
 }
 
-// Up to count released episodes after the given one, crossing into later seasons, stopping at
-// the first one that is not out yet.
-export async function followingAiredEpisodes(
+// Up to count episodes after the given one, crossing into later seasons. It stops at the first
+// one that is not out yet, keeping that one only when asked to and it has an air date.
+export async function followingEpisodes(
   tmdb: TmdbClient,
   series: TmdbSeriesDetails,
   from: Omit<EpisodeAt, 'episode'>,
   now: Date,
   count: number,
+  { includeUnaired = false } = {},
 ): Promise<EpisodeAt[]> {
   const found: EpisodeAt[] = []
   let at = from
@@ -208,7 +209,13 @@ export async function followingAiredEpisodes(
       at.episodes,
       at.index,
     )
-    if (!next || !isReleased(next.episode.airDate, now)) {
+    if (!next) {
+      break
+    }
+    if (!isReleased(next.episode.airDate, now)) {
+      if (includeUnaired && next.episode.airDate !== null) {
+        found.push(next)
+      }
       break
     }
     found.push(next)
@@ -288,7 +295,7 @@ export async function planRequest(
       'high',
       mode,
     )
-    const [next] = await followingAiredEpisodes(
+    const [next] = await followingEpisodes(
       tmdb,
       series,
       { seasonNumber: target.seasonNumber, episodes, index },

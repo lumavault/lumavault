@@ -24,11 +24,12 @@ type queuedCopy struct {
 	File string
 }
 
-// copyEntry is one finished job's video waiting for its copies. The exported fields are saved in
-// its folder, so a restart can carry on. Only the queue's runner changes them once it is ready.
+// copyEntry is one job's video waiting for its copies: a new title's, whose job has finished, or an
+// upgrade's, whose job stays open until they are made. The exported fields are saved in its folder,
+// so a restart can carry on. Only the queue's runner changes them once it is ready.
 type copyEntry struct {
 	JobID string
-	// LeaseToken is the one the job finished under, which the copy calls need.
+	// LeaseToken is the one a new title's job finished under, which the copy calls need.
 	LeaseToken string
 	// Name is the file's name in the library, for the logs.
 	Name     string
@@ -41,14 +42,18 @@ type copyEntry struct {
 	// or was killed.
 	Runs   int
 	Errors int
+	// Upgrade is what an upgrade or re-download needs to finish its job, nil for a new title.
+	Upgrade *upgradeJob
 
 	dir string
 	// release gives back the scratch space its copies have yet to fill. Calling it again does
 	// nothing.
 	release func()
-	// ready and state are guarded by the queue's mu. An entry is ready once its job finished.
+	// ready and state are guarded by the queue's mu. An entry is ready while the runner may work on
+	// it: a new title once its job finished, an upgrade until its copies are made or given up.
 	ready bool
 	state copyState
+	upgradeState
 }
 
 // copyState is what a ready entry is doing now.
@@ -83,7 +88,8 @@ func (e *copyEntry) save() error {
 }
 
 // copyQueue holds the titles whose copies are still to be made, in the order they are tried. Each
-// has a folder under dir with its video, its saved entry and the copies made so far.
+// has a folder under dir with its video, its saved entry and the copies made so far. Only new titles
+// count toward budget, so queued upgrades never cost them their copies.
 type copyQueue struct {
 	dir    string
 	budget uint64
@@ -91,12 +97,20 @@ type copyQueue struct {
 
 	mu      sync.Mutex
 	entries []*copyEntry
-	// wake holds a token when an entry became ready.
-	wake chan struct{}
+	// resting is set while the new titles' runner waits before another try.
+	resting bool
+	// changed is closed and replaced whenever a runner may have something new to do.
+	changed chan struct{}
 }
 
 func newCopyQueue(dir string, log *slog.Logger) *copyQueue {
-	return &copyQueue{dir: dir, budget: constants.CopyQueueBudgetBytes, log: log, wake: make(chan struct{}, 1)}
+	return &copyQueue{dir: dir, budget: constants.CopyQueueBudgetBytes, log: log, changed: make(chan struct{})}
+}
+
+// signal wakes everyone waiting on changed. Callers hold mu.
+func (q *copyQueue) signal() {
+	close(q.changed)
+	q.changed = make(chan struct{})
 }
 
 // load reads the entries an earlier run left, oldest first, and deletes the folders it cannot
@@ -117,31 +131,44 @@ func (q *copyQueue) load(disk *tempdisk.Disk) {
 		switch {
 		case err != nil:
 			log.Warn("dropping a queued title that cannot be read", "err", err)
-		case !e.encoded() && e.Runs >= constants.CopyMaxLostRuns:
+		case e.Upgrade == nil && !e.encoded() && e.Runs >= constants.CopyMaxLostRuns:
 			log.Warn("dropping a title's copies, their encode was lost too often", "lost_runs", e.Runs)
 		default:
+			if e.Upgrade != nil {
+				e.loadUpgrade(log)
+			}
 			e.release = disk.Hold(dir, e.Bytes)
 			if e.encoded() {
 				e.release()
 			}
+			q.mu.Lock()
 			q.entries = append(q.entries, e)
+			q.mu.Unlock()
+			if e.Upgrade != nil {
+				q.park(e, constants.CopyMaxAge)
+			}
 			log.Info("copies resumed", "copies", len(e.Copies), "encoded", e.encoded(), "lost_runs", e.Runs, "errors", e.Errors)
 			continue
 		}
 		q.deleteFolder(dir)
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	slices.SortFunc(q.entries, func(a, b *copyEntry) int { return a.QueuedAt.Compare(b.QueuedAt) })
 }
 
-// take moves a finished job's video into the queue and saves e there, or returns false when the
-// budget has no room. An empty queue takes any title. The entry waits until start.
-func (q *copyQueue) take(e *copyEntry, video string, disk *tempdisk.Disk) (bool, error) {
+// take moves a job's video, and the other files it still needs, into the queue and saves e there. It
+// returns false when the budget has no room for a new title, which always fits when no other one is
+// queued. An upgrade always fits. The entry waits until start.
+func (q *copyQueue) take(e *copyEntry, video string, others []string, disk *tempdisk.Disk) (bool, error) {
 	q.mu.Lock()
 	var used uint64
 	for _, other := range q.entries {
-		used += other.Bytes
+		if other.Upgrade == nil {
+			used += other.Bytes
+		}
 	}
-	if len(q.entries) > 0 && used+e.Bytes > q.budget {
+	if e.Upgrade == nil && used > 0 && used+e.Bytes > q.budget {
 		q.mu.Unlock()
 		return false, nil
 	}
@@ -160,6 +187,11 @@ func (q *copyQueue) take(e *copyEntry, video string, disk *tempdisk.Disk) (bool,
 	q.mu.Unlock()
 
 	err = os.Rename(video, e.videoPath())
+	for _, path := range others {
+		if err == nil {
+			err = os.Rename(path, filepath.Join(e.dir, filepath.Base(path)))
+		}
+	}
 	if err == nil {
 		err = e.save()
 	}
@@ -170,15 +202,12 @@ func (q *copyQueue) take(e *copyEntry, video string, disk *tempdisk.Disk) (bool,
 	return true, nil
 }
 
-// start lets the runner work on e, whose job has finished.
+// start lets the runner work on e.
 func (q *copyQueue) start(e *copyEntry) {
 	q.mu.Lock()
+	defer q.mu.Unlock()
 	e.ready = true
-	q.mu.Unlock()
-	select {
-	case q.wake <- struct{}{}:
-	default:
-	}
+	q.signal()
 }
 
 // remove drops e and deletes its files.
@@ -188,6 +217,7 @@ func (q *copyQueue) remove(e *copyEntry) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.entries = slices.DeleteFunc(q.entries, func(other *copyEntry) bool { return other == e })
+	q.signal()
 }
 
 func (q *copyQueue) deleteFolder(dir string) {
@@ -200,32 +230,59 @@ func (q *copyQueue) deleteFolder(dir string) {
 func (q *copyQueue) moveBack(e *copyEntry) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.putLast(e)
+}
+
+// putLast is moveBack for callers that hold mu.
+func (q *copyQueue) putLast(e *copyEntry) {
 	e.state = copyWaiting
 	q.entries = append(slices.DeleteFunc(q.entries, func(other *copyEntry) bool { return other == e }), e)
 }
 
-// next waits for a ready entry and returns the first, or nil once ctx ends.
-func (q *copyQueue) next(ctx context.Context) *copyEntry {
+// next waits for a ready entry, an upgrade or a new title, and returns the first, or nil once ctx
+// ends.
+func (q *copyQueue) next(ctx context.Context, upgrade bool) *copyEntry {
+	var found *copyEntry
+	q.waitUntil(ctx, func() bool {
+		i := slices.IndexFunc(q.entries, func(e *copyEntry) bool { return e.ready && (e.Upgrade != nil) == upgrade })
+		if i >= 0 {
+			found = q.entries[i]
+		}
+		return i >= 0
+	})
+	return found
+}
+
+// waitUntil returns once ok, called with mu held, is true, or with the cause once ctx ends.
+func (q *copyQueue) waitUntil(ctx context.Context, ok func() bool) error {
 	for ctx.Err() == nil {
 		q.mu.Lock()
-		i := slices.IndexFunc(q.entries, func(e *copyEntry) bool { return e.ready })
-		if i >= 0 {
-			defer q.mu.Unlock()
-			return q.entries[i]
-		}
+		done, changed := ok(), q.changed
 		q.mu.Unlock()
+		if done {
+			return nil
+		}
 		select {
-		case <-q.wake:
+		case <-changed:
 		case <-ctx.Done():
 		}
 	}
-	return nil
+	return context.Cause(ctx)
 }
 
 func (q *copyQueue) setState(e *copyEntry, s copyState) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	e.state = s
+	q.signal()
+}
+
+// rest records whether the new titles' runner waits before another try, which lets upgrades go on.
+func (q *copyQueue) rest(on bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.resting = on
+	q.signal()
 }
 
 // waiting counts the titles whose copies wait to be encoded.

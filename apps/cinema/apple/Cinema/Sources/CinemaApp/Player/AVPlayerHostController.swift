@@ -152,8 +152,6 @@ final class AVPlayerHostController {
         let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
         PlaybackFailureLog.recordLoad(url: stream.url, mimeType: stream.mimeType)
         let item = AVPlayerItem(asset: asset)
-        // Keep initial buffering responsive over remote connections and tunnels.
-        item.preferredForwardBufferDuration = 5
         item.externalMetadata = makeExternalMetadata(
             title: stream.title,
             subtitle: stream.subtitle,

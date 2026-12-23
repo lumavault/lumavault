@@ -4,6 +4,7 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CatalogKind,
   CinemaService,
+  type Movie,
   type Series,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
@@ -74,16 +75,19 @@ vi.mock('#/routers/cinema-sources/auto-queue.js', { spy: true })
 const SERIES_TMDB_ID = 1396
 const AIRED = '2008-01-20'
 const UNAIRED = '2999-01-01'
+const UNAIRED_RELEASE = new Date('2998-12-31T00:00:00Z')
 
-// Season 1 has five aired episodes; season 2 has two aired and one unaired.
-const SEASONS: Record<number, string[]> = {
+// Season 1 has five aired episodes; season 2 has two aired and two unaired; season 3 has one
+// with no date.
+const SEASONS: Record<number, (string | null)[]> = {
   1: [AIRED, AIRED, AIRED, AIRED, AIRED],
-  2: [AIRED, AIRED, UNAIRED],
+  2: [AIRED, AIRED, UNAIRED, UNAIRED],
+  3: [null],
 }
 // A show whose first season has one episode, and one with only specials.
 const SHORT_SERIES_TMDB_ID = 2000
 const SPECIALS_SERIES_TMDB_ID = 3000
-const SERIES_SEASONS: Record<number, Record<number, string[]>> = {
+const SERIES_SEASONS: Record<number, Record<number, (string | null)[]>> = {
   [SERIES_TMDB_ID]: SEASONS,
   [SHORT_SERIES_TMDB_ID]: { 1: [AIRED], 2: [AIRED, AIRED, AIRED] },
   [SPECIALS_SERIES_TMDB_ID]: { 0: [AIRED, AIRED] },
@@ -106,7 +110,7 @@ let sourceId: string
 
 function episodes(
   seasonNumber: number,
-  seasons: Record<number, string[]> = SEASONS,
+  seasons: Record<number, (string | null)[]> = SEASONS,
 ): TmdbEpisodeDetails[] {
   return (seasons[seasonNumber] ?? []).map((airDate, i) => ({
     tmdbId: seasonNumber * 100 + i + 1,
@@ -455,20 +459,47 @@ describe('queueing the next episodes on playback', () => {
     ])
   })
 
-  it('crosses into the next season and stops at the first unaired episode', async () => {
+  it('crosses into the next season and counts the unaired episode toward the three', async () => {
     const episodeId = await addEpisodeToLibrary(1, 5)
-    await play(alice, episodeId)
-    const queued = await waitForJobCount(2)
+    const rows = await queueNextEpisodes(ctx, alice.id, episodeId)
     expect(
-      queued.map((j) => [j.seasonNumber, j.episodeNumber, j.priority]).sort(),
+      rows.map((j) => [j.seasonNumber, j.episodeNumber, j.priority]),
     ).toEqual([
       [2, 1, 'medium'],
       [2, 2, 'low'],
+      [2, 3, 'low'],
     ])
+    expect(rows[2]).toMatchObject({
+      status: 'queued',
+      mode: 'when_ready',
+      releaseAt: UNAIRED_RELEASE,
+    })
   })
 
-  it('queues nothing after the last aired episode', async () => {
+  it('queues only the next unaired episode after the last aired one', async () => {
     const episodeId = await addEpisodeToLibrary(2, 2)
+    await play(alice, episodeId)
+
+    expect(await waitForJob(2, 3)).toMatchObject({
+      priority: 'medium',
+      status: 'queued',
+      releaseAt: UNAIRED_RELEASE,
+      nextRankAt: UNAIRED_RELEASE,
+    })
+    await queueNextEpisodes(ctx, alice.id, episodeId)
+    expect(await jobs()).toHaveLength(1)
+    expect(await myAutoQueued(alice)).toEqual({ S2E3: true })
+  })
+
+  it('queues nothing when the next episode has no air date', async () => {
+    const episodeId = await addEpisodeToLibrary(2, 4)
+    await play(alice, episodeId)
+    expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
+    expect(await jobs()).toHaveLength(0)
+  })
+
+  it('queues nothing when TMDB lists no next episode', async () => {
+    const episodeId = await addEpisodeToLibrary(3, 1)
     await play(alice, episodeId)
     expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
     expect(await jobs()).toHaveLength(0)
@@ -487,8 +518,10 @@ describe('queueing the next episodes on playback', () => {
   })
 
   it('queues nothing when the next episodes are all in the library', async () => {
-    const episodeId = await addEpisodeToLibrary(2, 1)
-    await addEpisodeToLibrary(2, 2)
+    const episodeId = await addEpisodeToLibrary(1, 1)
+    await addEpisodeToLibrary(1, 2)
+    await addEpisodeToLibrary(1, 3)
+    await addEpisodeToLibrary(1, 4)
     await play(alice, episodeId)
     expect(await queueNextEpisodes(ctx, alice.id, episodeId)).toEqual([])
     expect(await jobs()).toHaveLength(0)
@@ -870,5 +903,48 @@ describe('queueing a title saved to My List', () => {
     const ids = await cinemaClient(alice).getMyListIds({})
     expect(ids.movieTmdbIds).toEqual([MOVIE_TMDB_ID])
     expect(ids.seriesTmdbIds).toEqual([SHORT_SERIES_TMDB_ID])
+  })
+
+  it('labels a saved movie on its library page until the viewer finishes it', async () => {
+    await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    await save(bob, CatalogKind.MOVIE, MOVIE_TMDB_ID)
+    // Bob asks for it himself, so his request is no longer auto-queued.
+    await sourcesClient(bob).requestTitle({
+      target: { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
+      mode: RequestMode.WHEN_READY,
+    })
+    // The download finishes and the movie reaches the library.
+    await ctx.db.update(cinemaDownloadJobs).set({ status: 'ready' })
+    const [movie] = await ctx.db
+      .insert(cinemaMovies)
+      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix' })
+      .returning()
+    const objectId = `obj-${randomUUID()}`
+    await ctx.db
+      .insert(iamObjectClaims)
+      .values({ objectId, app: 'cinema', bytes: 1024n })
+    await ctx.db.insert(cinemaMediaFiles).values({
+      objectId,
+      filename: 'movie.mp4',
+      container: 'mp4',
+      movieId: movie!.id,
+    })
+
+    const labeled = async (account: TestUser) => {
+      const res = await cinemaClient(account).getTitle({
+        title: {
+          case: 'tmdb',
+          value: { kind: CatalogKind.MOVIE, tmdbId: MOVIE_TMDB_ID },
+        },
+      })
+      return (res.title.value as Movie).autoQueued
+    }
+    expect(await labeled(alice)).toBe(true)
+    expect(await labeled(bob)).toBe(false)
+
+    await ctx.db
+      .insert(cinemaWatchProgress)
+      .values({ userId: alice.id, movieId: movie!.id, finished: true })
+    expect(await labeled(alice)).toBe(false)
   })
 })

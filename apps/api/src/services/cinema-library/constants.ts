@@ -21,18 +21,19 @@ export const TIER_MIN_SIZE: readonly {
   { tier: '720p', width: 1100, height: 650 },
 ]
 
-// Off until the downloader can make it (LUM-541). Turning it on is a copy rule change, so it
-// ships with a migration that clears failed_copy_kinds.
-export const HEVC_4K_COPY_ENABLED = false
+// Covers every HEVC copy kind. Off until the downloader can make them (LUM-541). Turning it on is
+// a copy rule change, so it ships with a migration that clears failed_copy_kinds.
+export const HEVC_COPIES_ENABLED = false
 
-// A 4K original whose video runs above this many bits per second also gets the 4K HEVC copy.
+// A 4K HEVC original whose video runs above this many bits per second also gets the 4K HEVC copy.
 export const HEVC_4K_COPY_MIN_SOURCE_BITRATE = 40_000_000
 
 // Every copy's encoder may hold its peak rate over this many seconds of buffer.
 export const COPY_BUFFER_SECONDS = 2
 
 // The box each copy is fitted into and its rates in bits per second, in the order copies are
-// made. Peaks are 1.5 times the average, as LUM-535 measured them.
+// made. Peaks are 1.5 times the average, as LUM-535 measured them. The 1080p and 720p HEVC rates
+// are estimates until LUM-541 measures them.
 export const COPY_KIND_SPECS: readonly {
   kind: CopyKindValue
   tier: QualityTier
@@ -68,6 +69,24 @@ export const COPY_KIND_SPECS: readonly {
     boxHeight: 480,
     averageBitrate: 1_500_000,
     maxBitrate: 2_250_000,
+  },
+  {
+    kind: 'hevc_1080p',
+    tier: '1080p',
+    codec: 'hevc',
+    boxWidth: 1920,
+    boxHeight: 1080,
+    averageBitrate: 7_000_000,
+    maxBitrate: 10_500_000,
+  },
+  {
+    kind: 'hevc_720p',
+    tier: '720p',
+    codec: 'hevc',
+    boxWidth: 1280,
+    boxHeight: 720,
+    averageBitrate: 3_500_000,
+    maxBitrate: 5_250_000,
   },
   {
     kind: 'hevc_4k',

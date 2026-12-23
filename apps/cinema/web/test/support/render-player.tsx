@@ -62,6 +62,7 @@ export function playbackResponse(
   options: {
     url?: string
     sources?: PlaybackSource[]
+    airplaySource?: PlaybackSource
     audioTracks?: AudioTrack[]
     originalLanguage?: string
     expiresInMs?: number
