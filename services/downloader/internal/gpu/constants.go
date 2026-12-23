@@ -1,6 +1,10 @@
 package gpu
 
-import "time"
+import (
+	"time"
+
+	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+)
 
 // Each check takes about a second on a working GPU. The cap is for a driver that hangs.
 const checkTimeout = 20 * time.Second
@@ -16,7 +20,7 @@ const (
 var (
 	quickSyncH264Args = []string{
 		"-f", "lavfi", "-i", clipSDR,
-		"-c:v", "h264_qsv", "-preset", "veryslow", "-bf", "3", "-profile:v", "high",
+		"-c:v", constants.QuickSyncH264Encoder, "-preset", constants.QuickSyncPreset, "-bf", constants.CopyBFrames, "-profile:v", "high",
 		"-b:v", "3M", "-maxrate", "4500k", "-bufsize", "9M",
 	}
 	quickSyncHEVCArgs = []string{
@@ -27,6 +31,6 @@ var (
 	libplaceboArgs = []string{
 		"-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk",
 		"-f", "lavfi", "-i", clipHDR,
-		"-vf", "libplacebo=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:apply_dolbyvision=0:tonemapping=hable:format=yuv420p",
+		"-vf", "libplacebo=" + constants.LibplaceboToneMap + ":format=yuv420p",
 	}
 )

@@ -97,7 +97,7 @@ func jobStats(m *meter, at time.Time, downloaded, total uint64) *cinemav1.Downlo
 	return s
 }
 
-// conversionProgress is how far a conversion is through a source of known length, with time
+// conversionProgress is how far a conversion step is through work of known length, with time
 // left from the same smoothed speed as downloads, counted in source microseconds.
 func conversionProgress(m *meter, done, length time.Duration) *cinemav1.ConversionProgress {
 	d, total := uint64(min(done, length).Microseconds()), uint64(length.Microseconds())

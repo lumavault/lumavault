@@ -147,7 +147,8 @@ export const TIMED_STEPS = [
   DownloadStep.PREPARING_PLAYBACK,
   DownloadStep.WAITING_FOR_CONVERSION,
   DownloadStep.CONVERTING,
-  DownloadStep.FINISHING_CONVERSION,
+  DownloadStep.CONVERTING_AUDIO,
+  DownloadStep.EXTRACTING_SUBTITLES,
   DownloadStep.SAVING,
   DownloadStep.COPYING,
 ] as const
