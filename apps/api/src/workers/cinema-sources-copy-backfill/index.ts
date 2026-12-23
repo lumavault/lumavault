@@ -60,9 +60,7 @@ function createCopyBackfillWorker(ctx: ModuleContext): CopyBackfillWorker {
 }
 
 /** The worker's run summary for the Portal's Workers page. */
-function formatCopyBackfillSummary(
-  summary: CopyBackfillSummary,
-): string {
+function formatCopyBackfillSummary(summary: CopyBackfillSummary): string {
   if (summary.busy) {
     return 'Waiting for a re-download to finish'
   }
