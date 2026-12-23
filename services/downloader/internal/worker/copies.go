@@ -36,13 +36,9 @@ var ranges = map[string]cinemav1.VideoRange{
 	"arib-std-b67": cinemav1.VideoRange_VIDEO_RANGE_HLG,
 }
 
-// planCopies asks the API which quality copies a new title's converted video gets. Upgrades and
-// re-downloads get none here. A failed call only costs the copies, never the job.
+// planCopies asks the API which quality copies a converted video gets. A failed call only costs the
+// copies, never the job.
 func (w *Worker) planCopies(ctx context.Context, task *cinemav1.DownloadTask, hls convert.HLS, q convert.Quality, lease *lease, log *slog.Logger) []queuedCopy {
-	switch task.GetKind() {
-	case cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_UPGRADE, cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD:
-		return nil
-	}
 	video := &cinemav1.ProbedVideo{
 		Width: uint32(q.DisplayWidth), Height: uint32(q.Height), Codec: videoCodecs[q.Codec],
 		Range:   cinemav1.VideoRange_VIDEO_RANGE_SDR,
@@ -75,6 +71,15 @@ func (w *Worker) planCopies(ctx context.Context, task *cinemav1.DownloadTask, hl
 	return copies
 }
 
+// copyBytes is the most scratch space copies of a video of this length take.
+func copyBytes(copies []queuedCopy, length time.Duration) uint64 {
+	bytes := 0.0
+	for _, c := range copies {
+		bytes += float64(c.Copy.MaxBitrate) / 8 * length.Seconds()
+	}
+	return uint64(math.Ceil(bytes))
+}
+
 // queueCopies moves the uploaded video of a job about to finish to the copy queue and names its
 // copies in finish. It returns nil, and the title finishes without copies, when there are none to
 // make or the queue has no room.
@@ -82,15 +87,11 @@ func (w *Worker) queueCopies(finish *cinemav1.FinishDownloadJobRequest, video st
 	if len(copies) == 0 {
 		return nil
 	}
-	bytes := float64(q.VideoBytes)
-	for _, c := range copies {
-		bytes += float64(c.Copy.MaxBitrate) / 8 * q.Duration.Seconds()
-	}
 	e := &copyEntry{
 		JobID: finish.GetJobId(), LeaseToken: finish.GetLeaseToken(), Name: finish.GetFilename(),
-		QueuedAt: time.Now(), Bytes: uint64(math.Ceil(bytes)), Copies: copies,
+		QueuedAt: time.Now(), Bytes: uint64(q.VideoBytes) + copyBytes(copies, q.Duration), Copies: copies,
 	}
-	ok, err := w.copies.take(e, video, w.disk)
+	ok, err := w.copies.take(e, video, nil, w.disk)
 	switch {
 	case err != nil:
 		log.Warn("could not queue the quality copies; the title gets none", "err", err)
@@ -106,11 +107,11 @@ func (w *Worker) queueCopies(finish *cinemav1.FinishDownloadJobRequest, video st
 	return e
 }
 
-// runCopies makes and adds the queued titles' copies, one title at a time, until ctx ends.
+// runCopies makes and adds the queued new titles' copies, one title at a time, until ctx ends.
 func (w *Worker) runCopies(ctx context.Context) {
 	wait := backoff{min: w.cfg.RetryBackoff, max: w.cfg.RetryBackoffMax}
 	for {
-		e := w.copies.next(ctx)
+		e := w.copies.next(ctx, false)
 		if e == nil {
 			return
 		}
@@ -133,7 +134,10 @@ func (w *Worker) runCopies(ctx context.Context) {
 		w.copies.moveBack(e)
 		delay := wait.failed()
 		log.Warn("copies put back in the queue", "wait", delay, "err", err)
-		if sleepUntil(ctx, time.Now().Add(delay)) != nil {
+		w.copies.rest(true)
+		err = sleepUntil(ctx, time.Now().Add(delay))
+		w.copies.rest(false)
+		if err != nil {
 			return
 		}
 	}
@@ -143,21 +147,13 @@ func (w *Worker) runCopies(ctx context.Context) {
 // title. It returns nil once nothing is left to do for e, and an error when a later try may work.
 func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logger) error {
 	if !e.encoded() {
-		// Counted before the encode, so a run that never comes back stays counted. Any end this
-		// process sees, a clean stop included, takes it off again.
-		e.Runs++
-		w.saveEntry(e, log)
-		err := w.encodeCopies(ctx, e, log)
-		e.Runs--
-		w.saveEntry(e, log)
-		// A full scratch disk is the machine's fault, and the other titles may be the ones to free it.
-		if ctx.Err() != nil || diskFull(err) {
+		failed, err := w.encodeEntry(ctx, e, log)
+		if err != nil {
 			return err
 		}
-		if err != nil {
-			log.Error("quality copies failed", "err", err)
+		if failed != nil {
 			for _, c := range e.Copies {
-				w.skipCopy(ctx, e, c.Kind, cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED, err, log)
+				w.skipCopy(ctx, e, c.Kind, cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED, failed, log)
 			}
 			return nil
 		}
@@ -193,6 +189,24 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 	return nil
 }
 
+// encodeEntry encodes e's copies and counts the run. It returns failed once their tries are used up,
+// and err when a later run may work.
+func (w *Worker) encodeEntry(ctx context.Context, e *copyEntry, log *slog.Logger) (failed, err error) {
+	// Counted before the encode, so a run that never comes back stays counted. Any end this
+	// process sees, a clean stop included, takes it off again.
+	e.Runs++
+	w.saveEntry(e, log)
+	err = w.encodeCopies(ctx, e, log)
+	e.Runs--
+	w.saveEntry(e, log)
+	// A full scratch disk is the machine's fault, and the other titles may be the ones to free it.
+	if err == nil || ctx.Err() != nil || diskFull(err) {
+		return nil, err
+	}
+	log.Error("quality copies failed", "err", err)
+	return err, nil
+}
+
 // encodeCopies makes every copy of e. After an ffmpeg error it tries the same chunk again until e
 // has used its tries up, and returns the last error. A full scratch disk ends the run without
 // using up a try. Each run begins at the start of the film, writing over what the one before left.
@@ -201,17 +215,23 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 	for i, c := range e.Copies {
 		copies[i] = c.Copy
 	}
-	ctx = convert.WithStages(convert.WithPriority(ctx, convert.PriorityNewCopy), func(convert.Stage) {
-		w.copies.setState(e, copyEncoding)
-	})
+	priority := convert.PriorityNewCopy
+	if e.Upgrade != nil {
+		priority = convert.PriorityOtherCopy
+	}
 	var run copyRun
+	ctx = convert.WithStages(convert.WithPriority(ctx, priority), func(convert.Stage) {
+		w.copies.setState(e, copyEncoding)
+		w.copies.progress(e, run.Stats())
+	})
 	for run == nil || !run.Done() {
 		var err error
 		if run == nil {
 			run, err = w.startCopies(ctx, e.videoPath(), e.dir, copies)
-		} else {
+		} else if err = w.copies.waitTurn(ctx, e); err == nil {
 			err = run.EncodeNext(ctx)
 			w.copies.setState(e, copyWaiting)
+			w.copies.progress(e, run.Stats())
 		}
 		switch {
 		case ctx.Err() != nil:
