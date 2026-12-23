@@ -174,8 +174,3 @@ func (j *Copies) level(k Copy) int {
 	}
 	return constants.H264Levels[len(constants.H264Levels)-1].IDC
 }
-
-// encoderRates are the peak rate and buffer that keep copy k under its cap over any 2 seconds.
-func encoderRates(k Copy) (rate, buffer int64) {
-	return int64(constants.CopyPeakShare * float64(k.MaxBitrate)), int64(constants.CopyBufferShare * float64(k.MaxBitrate))
-}

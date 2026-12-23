@@ -7,8 +7,10 @@ import "time"
 const (
 	// A copy is encoded in chunks of at least this much film, so other work can go in between.
 	CopyChunkLength = 5 * time.Minute
-	// The plan caps a copy's rate over any 2 seconds. An encoder may spend its peak rate for those
-	// 2 seconds plus one full buffer, so with these shares of the cap the two add up to exactly it.
+	// The plan caps a copy's rate over any window of this many seconds. An encoder may spend its
+	// peak rate for that long plus one full buffer, so with these shares of the cap the two add up
+	// to exactly it.
+	CopyCapSeconds  = 2
 	CopyPeakShare   = 0.75
 	CopyBufferShare = 0.5
 	// The least buffer room a chunk is told it may start with.

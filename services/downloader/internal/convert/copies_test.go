@@ -301,7 +301,7 @@ func TestAChunkHoldsTheHeavySlotOnlyWhileItRuns(t *testing.T) {
 }
 
 // fakeGPU puts an ffmpeg on PATH that swaps Quick Sync for x264, so a machine with no GPU can run
-// it. Once the file broken exists, every run whose arguments mention feature fails.
+// it. Like Quick Sync, it plans its bits from the one frame rate ffmpeg reports. Once the file broken exists, every run whose arguments mention feature fails.
 func fakeGPU(t *testing.T, broken, feature string) {
 	t.Helper()
 	RequireTools(t)
@@ -310,8 +310,9 @@ func fakeGPU(t *testing.T, broken, feature string) {
 		t.Fatal(err)
 	}
 	fakeTools(t, `exec "`+strings.Replace(real, "ffmpeg", "ffprobe", 1)+`" "$@"`, `if [ -e "`+broken+`" ]; then case "$*" in *`+feature+`*) echo "device failed" >&2; exit 1;; esac; fi
+case "$*" in *h264_qsv*) fixed=1;; *) fixed=0;; esac
 for a; do shift
-case "$a" in h264_qsv) a=libx264;; hevc_qsv) a=libx265;; veryslow) a=ultrafast;; -forced_idr) a=-forced-idr;; esac
+case "$a" in *fixed_frame_rate_flag=0) a="${a%0}$fixed";; h264_qsv) set -- "$@" libx264 -x264-params; a=force-cfr=1;; hevc_qsv) a=libx265;; veryslow) a=ultrafast;; -forced_idr) a=-forced-idr;; esac
 set -- "$@" "$a"; done
 exec "`+real+`" "$@"`)
 }
@@ -346,6 +347,42 @@ func TestCopiesStartOverOnTheCPUWhenTheGPUBreaks(t *testing.T) {
 	checkLinesUp(t, video, j.Paths[0])
 }
 
+func TestCopiesStartOverOnTheCPUWhenTheGPUBreaksTheirCap(t *testing.T) {
+	// Noise takes every bit it is given. The jump from 20 to 60 frames per second comes after the
+	// part ffmpeg takes the frame rate from.
+	video := clip(t, "color=gray:s=640x360:r=60:d=24,noise=alls=60:allf=t", "-vf", "select='gte(t,16)+not(mod(n,3))'", "-fps_mode", "passthrough",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "40", "-pix_fmt", "yuv420p")
+	fakeGPU(t, filepath.Join(t.TempDir(), "broken"), "_qsv")
+	c := New(1).WithGPU(gpu.Support{QuickSyncH264: true}, slog.New(slog.DiscardHandler))
+	c.limits.copyChunk = 6 * time.Second
+	k := Copy{Width: 640, Height: 360, AverageBitrate: 1_000_000, MaxBitrate: 1_500_000}
+	j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{k})
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, startedOver := 0, 0
+	for !j.Done() {
+		if err := j.EncodeNext(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if j.next == 0 {
+			startedOver++
+		} else if startedOver == 0 {
+			made++
+		}
+	}
+	if made == 0 || startedOver != 1 || j.gpu.QuickSyncH264 {
+		t.Errorf("%d chunks, then %d fresh starts, gpu = %+v; want the steady chunks kept, then one fresh start on the CPU", made, startedOver, j.gpu)
+	}
+	if !c.gpuSupport().QuickSyncH264 {
+		t.Error("other videos lost the GPU too")
+	}
+	checkLinesUp(t, video, j.Paths[0])
+	if got := peakRate(t, j.Paths[0]); got > float64(k.MaxBitrate) {
+		t.Errorf("peak = %.0f bits per second, want at most %d", got, k.MaxBitrate)
+	}
+}
+
 func TestCopiesStartOverWhenOnlyTheGPUToneMapBreaks(t *testing.T) {
 	video := clip(t, "testsrc2=s=640x360:r=24:d=2", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p")
 	broken := filepath.Join(t.TempDir(), "broken")
@@ -369,6 +406,28 @@ func TestCopiesStartOverWhenOnlyTheGPUToneMapBreaks(t *testing.T) {
 	args := strings.Join(j.args(j.chunkEnd(), j.Paths), " ")
 	if strings.Contains(args, "vulkan") || !strings.Contains(args, constants.SoftwareToneMap) || !strings.Contains(args, constants.QuickSyncH264Encoder) {
 		t.Errorf("arguments after the start over = %s, want the software tone-map and Quick Sync", args)
+	}
+}
+
+func TestABrokenToneMapDoesNotBringQuickSyncBack(t *testing.T) {
+	video := clip(t, "testsrc2=s=640x360:r=24:d=2", "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p")
+	broken := filepath.Join(t.TempDir(), "broken")
+	if err := os.WriteFile(broken, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeGPU(t, broken, "libplacebo")
+	c := New(1).WithGPU(gpu.Support{QuickSyncH264: true, Libplacebo: true}, slog.New(slog.DiscardHandler))
+	j, err := c.StartCopies(context.Background(), video, t.TempDir(), []Copy{{Width: 320, Height: 180, AverageBitrate: 300_000, MaxBitrate: 450_000, ToneMap: ToneMapPQ}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As after its copies broke their cap.
+	j.gpu.QuickSyncH264 = false
+	if err := j.EncodeNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if j.gpu != (gpu.Support{}) || !c.gpuSupport().QuickSyncH264 {
+		t.Errorf("this video uses %+v and others %+v, want only others on Quick Sync", j.gpu, c.gpuSupport())
 	}
 }
 

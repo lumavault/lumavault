@@ -61,14 +61,6 @@ type Copies struct {
 	next int
 }
 
-// copyOutput is how far one copy's file has got.
-type copyOutput struct {
-	init []byte
-	size int64
-	// room is how many bits the encoder may still spend at once where the file ends.
-	room float64
-}
-
 // StartCopies reads the layout of video, a converted file's video piece, and prepares its copies
 // in dir. copies holds at least one, the largest first, and all share one tone-map, since they
 // share one original. It encodes nothing yet.
@@ -118,8 +110,8 @@ func (j *Copies) Done() bool {
 
 // EncodeNext waits for the heavy lane's slot, encodes the next chunk of every copy in one ffmpeg
 // run and adds it to their files. After an error the same chunk can be tried again. When the GPU
-// turns out to have stopped working, the copies start over on the CPU, since one file cannot mix
-// two encoders.
+// turns out to have stopped working, or breaks a copy's rate cap, the copies start over on the CPU,
+// since one file cannot mix two encoders.
 func (j *Copies) EncodeNext(ctx context.Context) error {
 	if j.Done() {
 		return nil
@@ -134,8 +126,16 @@ func (j *Copies) EncodeNext(ctx context.Context) error {
 		j.next = end
 		return nil
 	}
+	if errors.Is(err, errOverCap) {
+		j.c.log.Warn("the GPU cannot keep this video's copies under their rate caps, starting them over on the CPU", "error", err)
+		j.gpu.QuickSyncH264 = false
+		j.restart()
+		return nil
+	}
 	if ctx.Err() == nil && j.usesGPU() {
 		if works := j.c.recheckGPU(ctx); (j.gpu.QuickSyncH264 && !works.QuickSyncH264) || (j.toneMapsOnGPU() && !works.Libplacebo) {
+			// A video whose copies broke their cap on Quick Sync never goes back to it.
+			works.QuickSyncH264 = works.QuickSyncH264 && j.gpu.QuickSyncH264
 			j.gpu = works
 			j.restart()
 			return nil
@@ -217,6 +217,11 @@ func (j *Copies) encodeChunk(ctx context.Context, end int) error {
 		if done[i], err = j.join(i, chunks[i], end); err != nil {
 			return fmt.Errorf("join %s: %w", filepath.Base(j.Paths[i]), err)
 		}
+		// Quick Sync plans its bits from one frame rate per chunk, so a video whose frame rate
+		// changes can get far too many. x264 goes by the real frame times.
+		if j.gpu.QuickSyncH264 && done[i].overCap(j.copies[i]) {
+			return fmt.Errorf("%w: %s", errOverCap, filepath.Base(j.Paths[i]))
+		}
 	}
 	j.out = done
 	return nil
@@ -283,14 +288,4 @@ func (j *Copies) join(i int, chunk string, end int) (copyOutput, error) {
 		return out, err
 	}
 	return out, dst.Close()
-}
-
-// spend follows the encoder's buffer through the frames of f, so the next chunk starts with only
-// the room this one left and the cap holds across the join.
-func (o *copyOutput) spend(f fragment, k Copy, timescale int64) {
-	rate, buffer := encoderRates(k)
-	for _, s := range f.samples {
-		left := max(0, o.room-float64(s.size)*8)
-		o.room = min(float64(buffer), left+float64(rate)*float64(s.duration)/float64(timescale))
-	}
 }
