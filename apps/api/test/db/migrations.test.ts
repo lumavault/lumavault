@@ -743,6 +743,48 @@ describe('Wait for quality removal migration', () => {
   }, 30_000)
 })
 
+describe('video layout re-read migration', () => {
+  it('deletes only video layouts saved without a frame rate', async () => {
+    const legacy = await createEmptyTestDatabase()
+    try {
+      await migrateBefore(
+        legacy,
+        'cinema',
+        '0049_reread_video_layouts_without_frame_rate',
+      )
+      const layouts = [
+        { objectId: 'video-old', videoRange: 'pq' as const, frameRate: null },
+        { objectId: 'video-new', videoRange: 'pq' as const, frameRate: 24 },
+        { objectId: 'audio', videoRange: null, frameRate: null },
+      ]
+      await legacy.db.insert(iamSchemaTables.iamObjectClaims).values(
+        layouts.map(({ objectId }) => ({
+          objectId,
+          app: 'cinema' as const,
+          bytes: 10n,
+        })),
+      )
+      await legacy.db
+        .insert(cinemaSchemaTables.cinemaObjectLayouts)
+        .values(
+          layouts.map((layout) => ({ ...layout, sizeBytes: 10, fragments: [] })),
+        )
+
+      await migrateAll(legacy.pool)
+
+      const kept = await legacy.db
+        .select({ objectId: cinemaSchemaTables.cinemaObjectLayouts.objectId })
+        .from(cinemaSchemaTables.cinemaObjectLayouts)
+      expect(kept.map((row) => row.objectId).sort()).toEqual([
+        'audio',
+        'video-new',
+      ])
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+})
+
 describe('baselineExistingDatabase', () => {
   it('transitions a db:push database to migrations without losing data', async () => {
     const legacy = await createEmptyTestDatabase()
