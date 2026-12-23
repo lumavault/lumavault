@@ -228,13 +228,20 @@ func TestARestartResumesTheCopyQueue(t *testing.T) {
 	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start, dir: dir})
 	h.waitDone(t, 1)
 	enc.gate <- struct{}{}
+	saved := func() []*copyEntry {
+		q := newCopyQueue(filepath.Join(dir, constants.CopyQueueDirName), slog.New(slog.DiscardHandler))
+		q.load(fakeDisk(1 << 30))
+		return q.entries
+	}
+	// The encode under way is already counted, so a kill now would leave it as a lost run.
+	if q := saved(); len(q) != 1 || q[0].Runs != 1 {
+		t.Fatalf("queue during the encode = %+v, want one title with one run", q)
+	}
 	h.shutdown()
 
 	// The next run makes the copies from the start again, and a clean stop is not a lost run.
-	q := newCopyQueue(filepath.Join(dir, constants.CopyQueueDirName), slog.New(slog.DiscardHandler))
-	q.load(fakeDisk(1 << 30))
-	if len(q.entries) != 1 || q.entries[0].Runs != 0 || q.entries[0].encoded() {
-		t.Fatalf("queue after the stop = %+v, want one title with no lost runs", q.entries)
+	if q := saved(); len(q) != 1 || q[0].Runs != 0 || q[0].encoded() {
+		t.Fatalf("queue after the stop = %+v, want one title with no lost runs", q)
 	}
 	enc = &fakeEncoder{}
 	h = start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start, dir: dir})
@@ -390,6 +397,33 @@ func TestAnOutageKeepsTheEncodedCopies(t *testing.T) {
 	}
 }
 
+func TestATitleTheAPINoLongerWaitsForIsDropped(t *testing.T) {
+	dir := t.TempDir()
+	e := &copyEntry{
+		JobID: "job-1", LeaseToken: "lease-job-1", QueuedAt: time.Now().Add(-constants.CopyMaxAge - time.Hour),
+		Copies: []queuedCopy{{Kind: kind720, File: "copy.1280x720.mp4"}},
+		dir:    filepath.Join(dir, constants.CopyQueueDirName, "job-1"),
+	}
+	if err := os.MkdirAll(e.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, e.Copies[0].File), []byte("copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.save(); err != nil {
+		t.Fatal(err)
+	}
+	api := copyAPI()
+	api.finished["job-1"] = "video"
+	api.addErrs = []error{connect.NewError(connect.CodeUnavailable, "restarting")}
+	h := start(t, api, localFetcher{}, 1, options{dir: dir, retryBackoff: time.Millisecond})
+	waitFor(t, "the queue to empty", h.queueEmpty)
+	h.shutdown()
+	if calls := api.calls(); len(calls) != 0 {
+		t.Errorf("copy calls = %q, want no second try", calls)
+	}
+}
+
 func TestATitleOverTheBudgetFinishesWithoutCopies(t *testing.T) {
 	path, _ := localFile(t, 1000)
 	api := copyAPI(task("job-1", "link"), task("job-2", "link"))
@@ -412,17 +446,20 @@ func TestTitlesThatGetNoCopiesHere(t *testing.T) {
 	redownload := task("job-1", "link")
 	redownload.Kind = cinemav1.DownloadJobKind_DOWNLOAD_JOB_KIND_REDOWNLOAD
 	for name, tt := range map[string]struct {
-		task      *cinemav1.DownloadTask
-		duplicate bool
+		task         *cinemav1.DownloadTask
+		duplicate    bool
+		refuseFinish int
 	}{
 		"upgrade":     {task: upgrade},
 		"re-download": {task: redownload},
 		"duplicate":   {task: task("job-1", "link"), duplicate: true},
+		// The API runs the job again, which then queues its own video.
+		"failed finish": {task: task("job-1", "link"), refuseFinish: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path, _ := localFile(t, 1000)
 			api := copyAPI(tt.task)
-			api.duplicate = tt.duplicate
+			api.duplicate, api.refuseFinish = tt.duplicate, tt.refuseFinish
 			enc := &fakeEncoder{}
 			h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
 			h.waitDone(t, 1)

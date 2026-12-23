@@ -95,7 +95,8 @@ type Relay interface {
 type Config struct {
 	// Jobs is how many jobs run at once.
 	Jobs int
-	// Dir holds one temp folder per running job. Run empties it first.
+	// Dir holds one temp folder per running job and the copy queue. Run empties all but the queue
+	// first.
 	Dir string
 	// DiskFloorBytes is the scratch space running jobs always leave free on Dir's disk.
 	DiskFloorBytes uint64
