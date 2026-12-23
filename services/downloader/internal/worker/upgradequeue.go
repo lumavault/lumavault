@@ -65,13 +65,22 @@ func newUpgradeState() upgradeState {
 	return upgradeState{hold: &sync.Mutex{}, made: make(chan struct{})}
 }
 
-// skip gives every copy left up, for reason.
-func (e *copyEntry) skip(reason cinemav1.CopySkipReason, why string, log *slog.Logger) {
-	for _, c := range e.Copies {
+// skipRun gives up the copies of the next run, for reason.
+func (e *copyEntry) skipRun(reason cinemav1.CopySkipReason, why string, log *slog.Logger) {
+	run := e.nextRun()
+	for _, c := range run {
 		log.Warn("copy skipped", "kind", c.Kind.String(), "reason", reason.String(), "err", why)
 		e.Upgrade.Skipped = append(e.Upgrade.Skipped, queuedSkip{Kind: c.Kind, Reason: reason, Error: why})
 	}
-	e.Copies = nil
+	made := slices.IndexFunc(e.Copies, func(c queuedCopy) bool { return c.File == "" })
+	e.Copies = slices.Delete(e.Copies, made, made+len(run))
+}
+
+// skipUnmade gives up every copy not made yet, for reason.
+func (e *copyEntry) skipUnmade(reason cinemav1.CopySkipReason, why string, log *slog.Logger) {
+	for !e.encoded() {
+		e.skipRun(reason, why, log)
+	}
 }
 
 // loadUpgrade readies an upgrade an earlier run left. Its copies go on being made while the API has
@@ -80,7 +89,7 @@ func (e *copyEntry) loadUpgrade(log *slog.Logger) {
 	e.upgradeState = newUpgradeState()
 	if !e.encoded() && e.Runs >= constants.CopyMaxLostRuns {
 		// No space is the reason that lets the backfill try them again.
-		e.skip(cinemav1.CopySkipReason_COPY_SKIP_REASON_NO_SPACE, "the downloader was killed too often while making the copies", log)
+		e.skipUnmade(cinemav1.CopySkipReason_COPY_SKIP_REASON_NO_SPACE, "the downloader was killed too often while making the copies", log)
 		if err := e.save(); err != nil {
 			log.Warn("could not save a queued title", "err", err)
 		}
@@ -224,12 +233,9 @@ func (q *copyQueue) waitTurn(ctx context.Context, e *copyEntry) error {
 	})
 }
 
-// progress reports how far an upgrade's copies are on its job, now or once that is open.
-func (q *copyQueue) progress(e *copyEntry, s convert.CopyStats) {
-	kinds := make([]cinemav1.CopyKind, len(e.Copies))
-	for i, c := range e.Copies {
-		kinds[i] = c.Kind
-	}
+// progress reports how far the copies of an upgrade's current run are on its job, now or once that is
+// open.
+func (q *copyQueue) progress(e *copyEntry, kinds []cinemav1.CopyKind, s convert.CopyStats) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	e.copied = func(l *lease) { l.copied(kinds, s) }

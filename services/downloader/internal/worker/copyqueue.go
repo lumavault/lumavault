@@ -74,6 +74,24 @@ func (e *copyEntry) encoded() bool {
 	return !slices.ContainsFunc(e.Copies, func(c queuedCopy) bool { return c.File == "" })
 }
 
+// nextRun is the part of Copies the next ffmpeg run makes, empty when every copy is made. All H.264
+// copies share a run, the smaller HEVC copies share another, and the 4K HEVC copy has its own.
+func (e *copyEntry) nextRun() []queuedCopy {
+	start := slices.IndexFunc(e.Copies, func(c queuedCopy) bool { return c.File == "" })
+	if start < 0 {
+		return nil
+	}
+	left := e.Copies[start:]
+	alone := func(c queuedCopy) bool { return c.Kind == cinemav1.CopyKind_COPY_KIND_HEVC_4K }
+	end := slices.IndexFunc(left, func(c queuedCopy) bool {
+		return c.Copy.HEVC != left[0].Copy.HEVC || alone(c) != alone(left[0])
+	})
+	if end < 0 {
+		end = len(left)
+	}
+	return left[:end]
+}
+
 // save writes the entry to its folder, whole or not at all.
 func (e *copyEntry) save() error {
 	raw, err := json.Marshal(e)

@@ -44,7 +44,7 @@ type copyTicket struct {
 	grantedAt time.Time
 }
 
-// copying is how far a job's quality copies are, which are all made at once.
+// copying is how far the quality copies are that a job makes together.
 type copying struct {
 	// kinds are the copies no report named yet, then the last one, which later reports go on under.
 	// Each kind is named once, so the API logs that it started.
@@ -226,7 +226,8 @@ func (l *lease) saved(bytes int64) {
 func (l *lease) copied(kinds []cinemav1.CopyKind, stats convert.CopyStats) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.copying == nil {
+	// The last kind stays once the others were named, so it tells one ffmpeg run from the next.
+	if l.copying == nil || l.copying.kinds[len(l.copying.kinds)-1] != kinds[len(kinds)-1] {
 		l.copying = &copying{kinds: kinds}
 	}
 	l.copying.stats = stats

@@ -59,11 +59,8 @@ func (w *Worker) planCopies(ctx context.Context, task *cinemav1.DownloadTask, hl
 	}
 	var copies []queuedCopy
 	for _, c := range res.GetCopies() {
-		if c.GetCodec() != cinemav1.VideoCodec_VIDEO_CODEC_H264 {
-			continue
-		}
 		copies = append(copies, queuedCopy{Kind: c.GetKind(), Copy: convert.Copy{
-			Width: int(c.GetWidth()), Height: int(c.GetHeight()),
+			Width: int(c.GetWidth()), Height: int(c.GetHeight()), HEVC: c.GetCodec() == cinemav1.VideoCodec_VIDEO_CODEC_HEVC,
 			AverageBitrate: int64(c.GetAverageBitrate()), MaxBitrate: int64(c.GetMaxBitrate()),
 			ToneMap: toneMaps[c.GetToneMap()],
 		}})
@@ -143,25 +140,32 @@ func (w *Worker) runCopies(ctx context.Context) {
 	}
 }
 
-// finishCopies encodes e's copies unless an earlier run did, then uploads each and adds it to the
-// title. It returns nil once nothing is left to do for e, and an error when a later try may work.
+// finishCopies makes e's copies one ffmpeg run at a time, and uploads each run's and adds them to the
+// title before the next. It returns nil once nothing is left to do for e, and an error when a later
+// try may work.
 func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logger) error {
-	if !e.encoded() {
-		failed, err := w.encodeEntry(ctx, e, log)
-		if err != nil {
-			return err
-		}
-		if failed != nil {
-			for _, c := range e.Copies {
-				w.skipCopy(ctx, e, c.Kind, cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED, failed, log)
-			}
-			return nil
-		}
-		e.release()
-	}
-	w.copies.setState(e, copySaving)
 	for len(e.Copies) > 0 {
+		if e.encoded() {
+			e.release()
+		}
 		c := e.Copies[0]
+		if c.File == "" {
+			w.copies.setState(e, copyWaiting)
+			run := e.nextRun()
+			failed, err := w.encodeRun(ctx, e, run, log)
+			if err != nil {
+				return err
+			}
+			if failed != nil {
+				for _, c := range run {
+					w.skipCopy(ctx, e, c.Kind, skipReason(failed), failed, log)
+				}
+				e.Copies = e.Copies[len(run):]
+				w.saveEntry(e, log)
+			}
+			continue
+		}
+		w.copies.setState(e, copySaving)
 		path := filepath.Join(e.dir, c.File)
 		err := w.addCopy(ctx, e, c.Kind, path, log)
 		switch {
@@ -189,31 +193,47 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 	return nil
 }
 
-// encodeEntry encodes e's copies and counts the run. It returns failed once their tries are used up,
-// and err when a later run may work.
-func (w *Worker) encodeEntry(ctx context.Context, e *copyEntry, log *slog.Logger) (failed, err error) {
+// skipReason is what the API hears about copies that will not come because of err. Those that only
+// lack a GPU stay wanted: no space is the reason that lets the backfill make them later.
+func skipReason(err error) cinemav1.CopySkipReason {
+	if errors.Is(err, convert.ErrNeedsGPU) {
+		return cinemav1.CopySkipReason_COPY_SKIP_REASON_NO_SPACE
+	}
+	return cinemav1.CopySkipReason_COPY_SKIP_REASON_FAILED
+}
+
+// encodeRun encodes run, e's next copies, and counts the run. It returns failed when they will not
+// come, and err when a later try may work.
+func (w *Worker) encodeRun(ctx context.Context, e *copyEntry, run []queuedCopy, log *slog.Logger) (failed, err error) {
 	// Counted before the encode, so a run that never comes back stays counted. Any end this
 	// process sees, a clean stop included, takes it off again.
 	e.Runs++
 	w.saveEntry(e, log)
-	err = w.encodeCopies(ctx, e, log)
+	err = w.encodeCopies(ctx, e, run, log)
 	e.Runs--
-	w.saveEntry(e, log)
 	// A full scratch disk is the machine's fault, and the other titles may be the ones to free it.
-	if err == nil || ctx.Err() != nil || diskFull(err) {
+	again := err != nil && (ctx.Err() != nil || diskFull(err))
+	if !again {
+		// The next copies have their own tries.
+		e.Errors = 0
+	}
+	w.saveEntry(e, log)
+	if err == nil || again {
 		return nil, err
 	}
 	log.Error("quality copies failed", "err", err)
 	return err, nil
 }
 
-// encodeCopies makes every copy of e. After an ffmpeg error it tries the same chunk again until e
-// has used its tries up, and returns the last error. A full scratch disk ends the run without
-// using up a try. Each run begins at the start of the film, writing over what the one before left.
-func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, log *slog.Logger) error {
-	copies := make([]convert.Copy, len(e.Copies))
-	for i, c := range e.Copies {
-		copies[i] = c.Copy
+// encodeCopies makes the copies of queued, which is part of e.Copies, together. After an ffmpeg error
+// it tries the same chunk again until e has used its tries up, and returns the last error. A full
+// scratch disk ends the run without using up a try, and a GPU that cannot make the copies ends it at
+// once. Each run begins at the start of the film, writing over what the one before left.
+func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, queued []queuedCopy, log *slog.Logger) error {
+	copies := make([]convert.Copy, len(queued))
+	kinds := make([]cinemav1.CopyKind, len(queued))
+	for i, c := range queued {
+		copies[i], kinds[i] = c.Copy, c.Kind
 	}
 	priority := convert.PriorityNewCopy
 	if e.Upgrade != nil {
@@ -222,7 +242,7 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 	var run copyRun
 	ctx = convert.WithStages(convert.WithPriority(ctx, priority), func(convert.Stage) {
 		w.copies.setState(e, copyEncoding)
-		w.copies.progress(e, run.Stats())
+		w.copies.progress(e, kinds, run.Stats())
 	})
 	for run == nil || !run.Done() {
 		var err error
@@ -231,12 +251,12 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 		} else if err = w.copies.waitTurn(ctx, e); err == nil {
 			err = run.EncodeNext(ctx)
 			w.copies.setState(e, copyWaiting)
-			w.copies.progress(e, run.Stats())
+			w.copies.progress(e, kinds, run.Stats())
 		}
 		switch {
 		case ctx.Err() != nil:
 			return context.Cause(ctx)
-		case diskFull(err):
+		case diskFull(err), errors.Is(err, convert.ErrNeedsGPU):
 			return err
 		case err != nil:
 			e.Errors++
@@ -251,8 +271,8 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 	}
 	s := run.Stats()
 	logCopyStats(log, "copies encoded", s)
-	for i := range e.Copies {
-		c := &e.Copies[i]
+	for i := range queued {
+		c := &queued[i]
 		c.File = convert.CopyFileName(c.Copy)
 		// The entry says these files are whole, so they must be on disk before it does.
 		if err := syncFile(filepath.Join(e.dir, c.File)); err != nil {

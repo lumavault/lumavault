@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -56,7 +57,10 @@ func (j *Copies) args(end int, chunks []string) []string {
 		args = append(args, "-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk")
 	}
 	// A frame shown just before a keyframe can be stored after it, so read one fragment more.
-	args = append(args, "-copyts", "-i", j.input(min(end+1, len(j.original.fragments))), "-filter_complex", j.filters(end))
+	args = append(args, "-copyts", "-i", j.input(min(end+1, len(j.original.fragments))))
+	for _, graph := range j.filters(end) {
+		args = append(args, "-filter_complex", graph)
+	}
 
 	var keyframes []string
 	keyint := constants.CopyMinKeyint
@@ -71,7 +75,7 @@ func (j *Copies) args(end int, chunks []string) []string {
 	for i, k := range j.copies {
 		rate, buffer := encoderRates(k)
 		args = append(args, "-map", fmt.Sprintf("[v%d]", i))
-		if j.gpu.QuickSyncH264 {
+		if j.quickSync() {
 			args = append(args, "-c:v", j.encoder(), "-preset", constants.QuickSyncPreset, "-forced_idr", "1")
 		} else {
 			args = append(args, "-c:v", j.encoder(), "-preset", constants.CopySoftwarePreset, "-forced-idr", "1", "-sc_threshold", "0")
@@ -79,9 +83,17 @@ func (j *Copies) args(end int, chunks []string) []string {
 		// ffmpeg guesses the frame rate from each chunk alone, and the encoders put it and the level
 		// it needs in the file's header, which has to be the same for every chunk.
 		level := j.level(k)
+		if k.HEVC {
+			// Apple players only take HEVC in MP4 under the hvc1 tag. The colour tags and HDR10
+			// metadata come from the original's frames.
+			args = append(args, "-bsf:v", fmt.Sprintf("hevc_metadata=level=%d:tick_rate=%d/1000", level, j.milliFrameRate()),
+				"-profile:v", "main10", "-tag:v", "hvc1")
+		} else {
+			args = append(args, "-level", strconv.Itoa(level), "-bsf:v", fmt.Sprintf("h264_metadata=level=%d:tick_rate=%d:fixed_frame_rate_flag=0", level, 2*j.original.timescale),
+				"-profile:v", "high")
+		}
 		args = append(args,
-			"-level", strconv.Itoa(level), "-bsf:v", fmt.Sprintf("h264_metadata=level=%d:tick_rate=%d:fixed_frame_rate_flag=0", level, 2*j.original.timescale),
-			"-bf", constants.CopyBFrames, "-profile:v", "high", "-flags", "+cgop", "-g", strconv.Itoa(keyint),
+			"-bf", constants.CopyBFrames, "-flags", "+cgop", "-g", strconv.Itoa(keyint),
 			"-b:v", strconv.FormatInt(k.AverageBitrate, 10), "-maxrate", strconv.FormatInt(rate, 10), "-bufsize", strconv.FormatInt(buffer, 10),
 		)
 		if j.next > 0 {
@@ -99,23 +111,34 @@ func (j *Copies) args(end int, chunks []string) []string {
 	return args
 }
 
-// filters returns the filter graph from the original's frames to one output per copy, v0 on. The
-// largest copy is scaled and tone-mapped from the original, and the smaller ones scaled from it.
-func (j *Copies) filters(end int) string {
+// filters returns the filter graphs from the original's frames to one output per copy, v0 on.
+func (j *Copies) filters(end int) []string {
+	trim := fmt.Sprintf("trim=start_pts=%d", j.original.fragments[j.next].showStart())
+	if end < len(j.original.fragments) {
+		trim += fmt.Sprintf(":end_pts=%d", j.original.fragments[end].showStart())
+	}
+	// Only frames marked interlaced are changed, and one frame comes out for each one in.
+	source := fmt.Sprintf("[0:v:0]settb=1/%d,%s,bwdif=mode=send_frame:deint=interlaced,", j.original.timescale, trim)
+	if !j.hevc() {
+		return []string{source + j.standardRange()}
+	}
+	// One graph per copy, since ffmpeg gives the HDR10 metadata of a graph to only one of its outputs.
+	var graphs []string
+	for i, k := range j.copies {
+		graphs = append(graphs, fmt.Sprintf("%sscale=%d:%d,format=p010le,setsar=1[v%d]", source, k.Width, k.Height, i))
+	}
+	return graphs
+}
+
+// standardRange returns the filters to one standard range output per copy. The largest copy is
+// scaled and tone-mapped from the original, and the smaller ones scaled from it.
+func (j *Copies) standardRange() string {
 	format := "yuv420p"
 	if j.gpu.QuickSyncH264 {
 		format = "nv12"
 	}
 	first := j.copies[0]
-	trim := fmt.Sprintf("trim=start_pts=%d", j.original.fragments[j.next].showStart())
-	if end < len(j.original.fragments) {
-		trim += fmt.Sprintf(":end_pts=%d", j.original.fragments[end].showStart())
-	}
-	chain := []string{
-		fmt.Sprintf("[0:v:0]settb=1/%d", j.original.timescale), trim,
-		// Only frames marked interlaced, and one frame out for each one in.
-		"bwdif=mode=send_frame:deint=interlaced",
-	}
+	var chain []string
 	if first.ToneMap == ToneMapNone {
 		scale := fmt.Sprintf("scale=%d:%d:out_color_matrix=bt709:out_range=tv", first.Width, first.Height)
 		if j.matrix != "" {
@@ -156,21 +179,36 @@ func background(args []string) (string, []string) {
 	return "sh", append([]string{"-c", script, constants.FFmpegBinary}, args...)
 }
 
-// level is the lowest H.264 level that fits copy k at the original's fastest fragment.
+// milliFrameRate is the original's average frame rate, in frames per 1000 seconds.
+func (j *Copies) milliFrameRate() int64 {
+	var frames, ticks int64
+	for _, f := range j.original.fragments {
+		frames += int64(len(f.samples))
+		ticks += f.duration()
+	}
+	return max(1, int64(math.Round(1000*float64(frames)*float64(j.original.timescale)/float64(max(1, ticks)))))
+}
+
+// level is the lowest level of copy k's codec that fits it at the original's fastest fragment.
 func (j *Copies) level(k Copy) int {
-	blocks := int64((k.Width+15)/16) * int64((k.Height+15)/16)
+	levels := constants.H264Levels
+	size := int64((k.Width+15)/16) * int64((k.Height+15)/16)
+	if k.HEVC {
+		levels = constants.HEVCLevels
+		size = int64(k.Width) * int64(k.Height)
+	}
 	all := j.original.fragments
 	var perSecond float64
 	for i, f := range all {
 		// The last one can be a single frame, which says nothing about the rate.
 		if d := f.duration(); d > 0 && (i < len(all)-1 || i == 0) {
-			perSecond = max(perSecond, float64(int64(len(f.samples))*blocks*j.original.timescale)/float64(d))
+			perSecond = max(perSecond, float64(int64(len(f.samples))*size*j.original.timescale)/float64(d))
 		}
 	}
-	for _, l := range constants.H264Levels {
-		if blocks <= l.FrameBlocks && perSecond <= float64(l.BlocksPerSecond) {
+	for _, l := range levels {
+		if size <= l.FrameSize && perSecond <= float64(l.SizePerSecond) {
 			return l.IDC
 		}
 	}
-	return constants.H264Levels[len(constants.H264Levels)-1].IDC
+	return levels[len(levels)-1].IDC
 }
