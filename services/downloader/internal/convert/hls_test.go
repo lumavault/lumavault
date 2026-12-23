@@ -3,6 +3,7 @@ package convert
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,6 +195,10 @@ func TestVideoPieceArgsCopyOrEncodeByTheRule(t *testing.T) {
 		codec string
 	}{
 		{"HEVC is copied under hvc1", Stream{Index: 1, Codec: "hevc", PixelFormat: "yuv420p10le"}, "-c:v copy -tag:v hvc1"},
+		{"Dolby Vision 5 is copied under dvh1 with its header", Stream{Index: 1, Codec: "hevc", PixelFormat: "yuv420p10le", DolbyVisionProfile: 5},
+			"-c:v copy -tag:v dvh1 -strict unofficial"},
+		{"Dolby Vision 7 is copied under hvc1", Stream{Index: 1, Codec: "hevc", PixelFormat: "yuv420p10le", DolbyVisionProfile: 7}, "-c:v copy -tag:v hvc1"},
+		{"Dolby Vision 8 is copied under hvc1", Stream{Index: 1, Codec: "hevc", PixelFormat: "yuv420p10le", DolbyVisionProfile: 8}, "-c:v copy -tag:v hvc1"},
 		{"8-bit H.264 is copied", Stream{Index: 1, Codec: "h264", PixelFormat: "yuv420p"}, "-c:v copy"},
 		{"10-bit H.264 is encoded", Stream{Index: 1, Codec: "h264", PixelFormat: "yuv420p10le"},
 			"-c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -force_key_frames expr:gte(t,n_forced*2)"},
@@ -201,6 +206,70 @@ func TestVideoPieceArgsCopyOrEncodeByTheRule(t *testing.T) {
 		want := "-nostdin -v error -y -i in.mkv -map 0:1 -an -sn -dn -map_chapters -1 " + tc.codec + fragments
 		if got := strings.Join(videoPieceArgs("in.mkv", tc.v, "out.mp4"), " "); got != want {
 			t.Errorf("%s: args =\n%s\nwant\n%s", tc.name, got, want)
+		}
+	}
+}
+
+// dolbyVisionSource writes a 1-second HEVC source whose MP4 header claims the Dolby Vision
+// profile given. ffmpeg cannot encode Dolby Vision, so the header box is added by hand.
+func dolbyVisionSource(t *testing.T, profile byte) string {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), "movie.mp4")
+	args := []string{"-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x48:rate=10",
+		"-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx265", "-pix_fmt", "yuv420p10le",
+		"-tag:v", "hvc1", "-c:a", "aac", dst}
+	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
+		t.Fatalf("make sample: %v: %s", err, out)
+	}
+	b, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Version 1.0, then the profile, level 6, and that it has an RPU and a base layer.
+	config := box("dvcC", []byte{1, 0, profile << 1, 0x35}, make([]byte, 20))
+	// The header goes at the end of the video's sample entry, and every box around it grows. The
+	// video is the first track, and the moov box is last, so no frame moves.
+	at, end := 0, 0
+	for _, name := range []string{"moov", "trak", "mdia", "minf", "stbl", "stsd", "hvc1"} {
+		at += bytes.Index(b[at:], []byte(name))
+		size := binary.BigEndian.Uint32(b[at-4:])
+		end = at - 4 + int(size)
+		binary.BigEndian.PutUint32(b[at-4:], size+uint32(len(config)))
+	}
+	if err := os.WriteFile(dst, slices.Insert(b, end, config...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
+func TestConvertKeepsTheDolbyVisionHeaderOfProfile5Only(t *testing.T) {
+	if err := CheckTools(); err != nil {
+		t.Skipf("skipping: %v (install ffmpeg to run conversion tests)", err)
+	}
+	for _, tc := range []struct {
+		profile, stored byte
+		tag             string
+	}{
+		{profile: 5, stored: 5, tag: "dvh1"},
+		{profile: 8, stored: 0, tag: "hvc1"},
+	} {
+		got := convertSample(t, New(1), dolbyVisionSource(t, tc.profile), "")
+		if got.DolbyVisionProfile != int(tc.profile) {
+			t.Fatalf("source profile = %d, want %d", got.DolbyVisionProfile, tc.profile)
+		}
+		streams, err := Probe(context.Background(), got.VideoPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := streams[0].DolbyVisionProfile; p != int(tc.stored) {
+			t.Errorf("profile %d: video piece's header names profile %d, want %d", tc.profile, p, tc.stored)
+		}
+		b, err := os.ReadFile(got.VideoPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(b, []byte(tc.tag)) {
+			t.Errorf("profile %d: video piece is not tagged %s", tc.profile, tc.tag)
 		}
 	}
 }
