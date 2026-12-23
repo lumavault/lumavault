@@ -10,8 +10,10 @@ import type { MyListTitle } from '#/data/cinema/my-list/types.js'
 import { getMyListSeries } from '#/data/cinema/series/get-my-list-series.js'
 import { getStoredSimilarTitleBasics } from '#/data/cinema/similar-title/get-similar-title.js'
 import type { SimilarTitleBasics } from '#/data/cinema/similar-title/types.js'
+import { log } from '#/lib/logger.js'
 import { paged } from '#/lib/paging.js'
 import { TmdbError } from '#/lib/tmdb/index.js'
+import { queueSavedTitle } from '#/routers/cinema-sources/auto-queue.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import { getOutsideTitle } from '#/services/cinema-titles/index.js'
 
@@ -78,7 +80,18 @@ export const module: ApiModule = {
 
     router.rpc(CinemaService.method.addToMyList, async (req, call) => {
       const { viewer } = await requireCinemaAccess(call, ctx)
-      await addToMyList(ctx.db, viewer.userId, myListTitleFromWire(req.title))
+      const title = myListTitleFromWire(req.title)
+      const added = await addToMyList(ctx.db, viewer.userId, title)
+      // Queued before the reply so the title page shows the request at once. A failure is
+      // logged and never costs the viewer their save.
+      if (added) {
+        await queueSavedTitle(ctx, viewer.userId, title).catch((err: unknown) =>
+          log().error(
+            { err, kind: title.kind, tmdb_id: title.tmdbId },
+            'failed to queue a title saved to My List',
+          ),
+        )
+      }
       return {}
     })
 
