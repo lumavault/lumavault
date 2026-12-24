@@ -130,6 +130,8 @@ const AUDIO_PHRASES: ReadonlyArray<readonly string[]> = [
   ['dts', 'hd'],
   ['true', 'hd'],
   ['e', 'ac', '3'],
+  ['e', 'ac3'],
+  ['eac', '3'],
   ['ac', '3'],
   ['dolby', 'digital', 'plus'],
   ['dolby', 'digital'],

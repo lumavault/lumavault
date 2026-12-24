@@ -224,6 +224,8 @@ describe('the year after a movie title', () => {
     'Dune.BluRay.DTS-HD.MA.5.1.1984.1080p',
     'Dune.True-HD.7.1.1984.1080p',
     'Dune.AC-3.5.1.1984.1080p',
+    'Dune.E-AC3.1984.1080p',
+    'Dune.EAC-3.1984.1080p',
     'Dune.H.264.1984.1080p',
   ])('must fit past a release word written in two parts, as in %s', (name) => {
     expect(matchesTitle([name], movie('Dune', 2021))).toBe(false)
@@ -313,6 +315,15 @@ describe('a torrent title that lists several names', () => {
         ],
         movie('Shrek 2', 2004),
       ),
+    ).toBe(false)
+  })
+
+  it("reads the year after TMDB's at the end of a name as it does in a single name", () => {
+    expect(matchesTitle(['M3GAN (2023) / М3ГАН'], movie('M3GAN', 2022))).toBe(
+      true,
+    )
+    expect(
+      matchesTitle(['F1 2026 R04 Miami / Формула 1'], movie('F1', 2025)),
     ).toBe(false)
   })
 

@@ -502,18 +502,17 @@ export function parseSeeders(text: string): number | null {
   return null
 }
 
-// Any name in the list may be the wanted one, so a year anywhere in the line that is not
-// the movie's refuses it. The year often stands after another name, or in brackets.
+// Any name in the list may be the wanted one, so a year in any of them that is not the
+// movie's refuses it. The year often stands after another name, or in brackets.
 function matchesNameList(
   line: string,
   forms: TitleForm[],
   wanted: WantedTitle,
 ): boolean {
+  const names = line.split(NAME_LIST_SEPARATOR)
   return (
-    !namesOtherYear(words(line), forms, wanted) &&
-    line
-      .split(NAME_LIST_SEPARATOR)
-      .some((name) => matchesSegment(name, forms, wanted))
+    !names.some((name) => namesOtherYear(words(name), forms, wanted)) &&
+    names.some((name) => matchesSegment(name, forms, wanted))
   )
 }
 
