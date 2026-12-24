@@ -109,6 +109,8 @@ func (w *Worker) saveUpgrade(ctx context.Context, s *upgradeSave, l *lease, log 
 				continue
 			}
 			if err != nil {
+				// The next try may come much later.
+				l.savingFile(nil)
 				return nil, err
 			}
 			f.objectID, f.storedAt = id, time.Now()

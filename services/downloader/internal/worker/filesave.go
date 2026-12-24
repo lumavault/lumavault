@@ -19,9 +19,10 @@ type fileSave struct {
 
 	mu sync.Mutex
 	// pass is set while the file is hashed or uploaded, and nil while it waits and once it is stored.
-	pass    *saving
+	pass *saving
+	// started is when pass began or went on, zero while it is paused.
 	started time.Time
-	// took is the time spent in the passes that ended.
+	// took is the time spent in passes so far, without the current one since started.
 	took   time.Duration
 	stored bool
 }
@@ -61,10 +62,32 @@ func (f *fileSave) finish() {
 
 // end is wait and finish for callers that hold mu.
 func (f *fileSave) end(stored bool) {
-	if f.pass != nil {
-		f.took += time.Since(f.started)
-	}
+	f.stopClock()
 	f.pass, f.stored = nil, stored
+}
+
+// stopClock counts the time since started. Callers hold mu.
+func (f *fileSave) stopClock() {
+	if !f.started.IsZero() {
+		f.took += time.Since(f.started)
+		f.started = time.Time{}
+	}
+}
+
+// pause shows the file as waiting until resume, and keeps the pass's bytes.
+func (f *fileSave) pause() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopClock()
+}
+
+// resume goes on with a paused pass. Its speed starts over, since the wait would drag it down.
+func (f *fileSave) resume() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pass != nil && f.started.IsZero() {
+		f.pass.meter, f.started = meter{}, time.Now()
+	}
 }
 
 // add counts bytes hashed or stored in the current pass. A negative count takes back those of an
@@ -83,12 +106,12 @@ func (f *fileSave) status() *cinemav1.CopyQueueFile {
 	defer f.mu.Unlock()
 	s := &cinemav1.CopyQueueFile{Kind: f.kind}
 	switch p := f.pass; {
-	case p != nil:
+	case p != nil && !f.started.IsZero():
 		p.meter.add(time.Now(), p.done)
 		s.Progress = savingProgress(&p.meter, p.phase, p.done, p.total)
 	case f.stored:
-		took := uint32(f.took.Round(time.Second).Seconds())
-		s.StoredInSeconds = &took
+		took := uint32(f.took.Milliseconds())
+		s.StoredInMs = &took
 	}
 	return s
 }

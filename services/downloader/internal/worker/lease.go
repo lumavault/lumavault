@@ -317,14 +317,24 @@ func (l *lease) savedBytes() uint64 {
 	return l.saving.done
 }
 
-// rewindSaved sets the current saving pass back to done, so a file sent again after a wait for
-// storage is not counted twice.
+// pauseFile shows the current file as waiting until rewindSaved, while its upload waits for storage.
+func (l *lease) pauseFile() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file != nil {
+		l.file.pause()
+	}
+}
+
+// rewindSaved sets the current saving pass back to done and goes on with a paused file, so a file
+// sent again after a wait for storage is not counted twice.
 func (l *lease) rewindSaved(done uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.saving != nil {
 		if l.file != nil {
 			l.file.add(int64(done) - int64(l.saving.done))
+			l.file.resume()
 		}
 		l.saving.done = done
 	}

@@ -28,7 +28,7 @@ func describeFiles(files []*cinemav1.CopyQueueFile) string {
 			phase := strings.ToLower(strings.TrimPrefix(p.GetPhase().String(), "SAVING_PHASE_"))
 			state = fmt.Sprintf("%s %d/%d", phase, p.GetDoneBytes(), p.GetTotalBytes())
 		}
-		if f.StoredInSeconds != nil {
+		if f.StoredInMs != nil {
 			state = "stored"
 		}
 		name := strings.TrimPrefix(f.GetKind().String(), "COPY_KIND_H264_")
@@ -52,14 +52,14 @@ type watchingUploader struct {
 }
 
 func (u *watchingUploader) note() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	if s := u.files(); s != "" {
 		u.seen = append(u.seen, s)
 	}
 }
 
 func (u *watchingUploader) Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	u.note()
 	id, err := u.Uploader.Upload(ctx, path, plan, ticket)
 	if u.err != nil && err == nil && len(u.seen) > 0 {
@@ -93,6 +93,8 @@ func TestEachFileOfASaveReportsItsProgress(t *testing.T) {
 		{"upgrade whose first upload has no room", upgradeTask("job-1", "link"), upload.ErrNoSpace, []string{
 			"original uploading 0/1027, 720P waiting, 480P waiting",
 			"original uploading 1000/1027, 720P waiting, 480P waiting",
+			// While it waits for room.
+			"original waiting, 720P waiting, 480P waiting",
 			// The same bytes again, not on top of the first try's.
 			"original uploading 0/1027, 720P waiting, 480P waiting",
 			"original uploading 1000/1027, 720P waiting, 480P waiting",
@@ -118,6 +120,7 @@ func TestEachFileOfASaveReportsItsProgress(t *testing.T) {
 					uploads.Uploader = u
 					return uploads
 				}})
+			h.api.onWait = func(string) { uploads.note() }
 			close(ready)
 			h.waitDone(t, 1)
 			waitFor(t, "the queue to empty", h.queueEmpty)
@@ -160,10 +163,23 @@ func TestAFilesProgressHasItsOwnSpeedAndTime(t *testing.T) {
 			t.Errorf("%d bytes done after the upload started again from 500", p.GetDoneBytes())
 		}
 
-		// Only its own two passes count, not the minute in between.
+		l.pauseFile()
+		if got := original.status(); got.Progress != nil || got.StoredInMs != nil {
+			t.Errorf("file = %v while its upload waits for room, want nothing", got)
+		}
+		time.Sleep(time.Hour)
+		l.rewindSaved(0)
+		original.status()
+		time.Sleep(400 * time.Millisecond)
+		l.saved(400)
+		if p := original.status().GetProgress(); p.GetDoneBytes() != 400 || p.GetBytesPerSecond() != 1000 {
+			t.Errorf("progress = %v after the wait, want 400 bytes at 1000 a second", p)
+		}
+
+		// Only its own passes count, not the waits between them.
 		l.fileStored()
-		if got := original.status(); got.GetStoredInSeconds() != 14 || got.Progress != nil {
-			t.Errorf("stored file = %v, want 14 seconds and no progress", got)
+		if got := original.status(); got.GetStoredInMs() != 14_400 || got.Progress != nil {
+			t.Errorf("stored file = %v, want 14.4 seconds and no progress", got)
 		}
 	})
 }

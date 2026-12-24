@@ -77,7 +77,7 @@ function SavingFile({ title, file }: { title: string; file: CopyQueueFile }) {
       ? 'Original'
       : COPY_KIND_LABELS[file.kind]
   const progress = file.progress ? savingProgress(file.progress) : null
-  const stored = file.storedInSeconds
+  const stored = file.storedInMs
   return (
     <li aria-label={name} className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground lv-num">
@@ -86,7 +86,7 @@ function SavingFile({ title, file }: { title: string; file: CopyQueueFile }) {
           {' · '}
           {stored === undefined
             ? (progress?.label ?? 'Waiting')
-            : `Stored in ${formatDurationMs(stored * 1000)}`}
+            : `Stored in ${formatDurationMs(stored)}`}
         </span>
         {progress ? <PercentDetail {...progress} /> : null}
       </div>

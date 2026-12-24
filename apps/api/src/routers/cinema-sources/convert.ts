@@ -1395,10 +1395,10 @@ export interface LiveJobReport {
 export interface CopyQueueFileValue {
   /** Null for an upgrade's or re-download's original with its audio. */
   kind: CopyKindValue | null
-  /** Null while the file waits for its turn and once it is stored. */
+  /** Null while the file waits and once it is stored. */
   progress: SavingProgressValue | null
   /** How long hashing and uploading took, or null until the file is stored. */
-  storedInSeconds: number | null
+  storedInMs: number | null
 }
 
 /** One title in the downloader's copy queue. */
@@ -1619,7 +1619,7 @@ function copyQueueFileFromWire(file: CopyQueueFile): CopyQueueFileValue {
     kind:
       file.kind === CopyKind.UNSPECIFIED ? null : copyKindFromWire(file.kind),
     progress: savingProgressFromWire(file.progress),
-    storedInSeconds: file.storedInSeconds ?? null,
+    storedInMs: file.storedInMs ?? null,
   }
 }
 
@@ -1733,7 +1733,7 @@ function copyQueueFileToWire(
   return {
     kind: file.kind ? copyKindToWire(file.kind) : undefined,
     progress: file.progress ? savingProgressToWire(file.progress) : undefined,
-    storedInSeconds: file.storedInSeconds ?? undefined,
+    storedInMs: file.storedInMs ?? undefined,
   }
 }
 

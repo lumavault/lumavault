@@ -1435,14 +1435,14 @@ message CopyQueueEntry {
 }
 
 // How far one file of a title is through its save. With neither field set below, it waits for its
-// turn.
+// turn, for storage room, or for another try.
 message CopyQueueFile {
   // Unset for an upgrade's or re-download's original, which counts its audio too.
   CopyKind kind = 1;
   // Set while the file is hashed or uploaded, each counted from 0.
   SavingProgress progress = 2;
-  // How long hashing and uploading it took. Set once it is stored.
-  optional uint32 stored_in_seconds = 3;
+  // How long hashing and uploading it took, without those waits. Set once it is stored.
+  optional uint32 stored_in_ms = 3;
 }
 
 // A job's average speed per 5 seconds over the last 10 minutes.

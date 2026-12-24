@@ -891,7 +891,7 @@ describe('Live download stats', () => {
             step: CopyQueueStep.SAVING,
             kinds: h264,
             files: [
-              { storedInSeconds: 252 },
+              { storedInMs: 252_000 },
               {
                 kind: CopyKind.H264_1080P,
                 progress: {

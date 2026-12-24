@@ -186,11 +186,11 @@ function savingFilesAt(
     if (passes.some((pass, i) => i > now && pass.file === file)) {
       return { kind }
     }
-    const storedInSeconds = lengths.reduce(
+    const took = lengths.reduce(
       (sum, length, i) => (passes[i]!.file === file ? sum + length : sum),
       0,
     )
-    return { kind, storedInSeconds }
+    return { kind, storedInMs: took * 1000 }
   })
 }
 

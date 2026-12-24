@@ -2872,7 +2872,7 @@ describe('live stats', () => {
       secondsLeft: 12,
     }
     const files = [
-      { kind: CopyKind.UNSPECIFIED, storedInSeconds: 95 },
+      { kind: CopyKind.UNSPECIFIED, storedInMs: 95_400 },
       { kind: CopyKind.H264_1080P, progress },
       { kind: CopyKind.H264_720P },
     ]

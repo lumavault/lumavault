@@ -769,6 +769,7 @@ func (w *Worker) upload(ctx context.Context, jobID, path string, kind cinemav1.C
 		if err == nil || !isNoSpace(err) || ctx.Err() != nil {
 			return objectID, retryable(err)
 		}
+		lease.pauseFile()
 		retryAt, gaveUp, werr := w.waitForStorage(ctx, jobID, lease.token(), kind, err)
 		if werr != nil {
 			return "", retryable(fmt.Errorf("%w; could not report the wait for storage: %w", err, werr))
