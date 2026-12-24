@@ -267,9 +267,14 @@ function verdictToWire(
           ? CandidateOutcome.KEPT_BY_FALLBACK
           : CandidateOutcome.KEPT,
         rank: v.rank - 1,
+        belowSizeFloor: r.belowSizeFloor === true,
       }
     case 'not_stored':
-      return { outcome: CandidateOutcome.NOT_STORED, rank: v.rank - 1 }
+      return {
+        outcome: CandidateOutcome.NOT_STORED,
+        rank: v.rank - 1,
+        belowSizeFloor: r.belowSizeFloor === true,
+      }
     case 'dropped':
       return {
         outcome: CandidateOutcome.DROPPED,

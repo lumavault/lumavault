@@ -549,6 +549,74 @@ describe('rankCandidates by preset', () => {
       labels(rankCandidates(list, byPreset('1080p', { runtimeMinutes: null }))),
     ).toEqual(['huge', 'unknown-size'])
   })
+
+  // Two 4K BluRay HEVC encodes in the strong seeder bucket: 5 and 12 GiB per hour.
+  const small4k = candidate('small-4k', {
+    resolution: '2160p',
+    releaseType: 'bluray',
+    videoCodec: 'hevc',
+    seeders: 576,
+    ...sized(10),
+  })
+  const full4k = candidate('full-4k', {
+    resolution: '2160p',
+    releaseType: 'bluray',
+    videoCodec: 'hevc',
+    seeders: 89,
+    ...sized(24),
+  })
+
+  function belowFloor(ranking: CandidateRanking): string[] {
+    return ranking.candidates
+      .filter((r) => r.belowSizeFloor)
+      .map((r) => r.candidate.label)
+  }
+
+  it('ranks a 4K encode under the size floor after every tier, whatever its seeders', () => {
+    const ranked = rankCandidates(
+      [small4k, full4k, candidate('1080p', { seeders: 60, ...sized(6) })],
+      byPreset('4k'),
+    )
+    expect(labels(ranked)).toEqual(['full-4k', '1080p', 'small-4k'])
+    expect(belowFloor(ranked)).toEqual(['small-4k'])
+  })
+
+  it('keeps a small release in its tier when its size or the runtime is unknown', () => {
+    const noRuntime = rankCandidates(
+      [small4k, full4k],
+      byPreset('4k', { runtimeMinutes: null }),
+    )
+    expect(labels(noRuntime)).toEqual(['small-4k', 'full-4k'])
+    expect(belowFloor(noRuntime)).toEqual([])
+
+    const noSize = rankCandidates(
+      [
+        { ...small4k, label: 'no-size', sizeBytes: null },
+        { ...small4k, label: 'pack-size', sizeScope: 'pack', seeders: 400 },
+        full4k,
+      ],
+      byPreset('4k'),
+    )
+    expect(labels(noSize)).toEqual(['no-size', 'pack-size', 'full-4k'])
+    expect(belowFloor(noSize)).toEqual([])
+  })
+
+  it('marks only releases that a size floor keeps out of a tier', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('1080p-at-floor', sized(3)),
+        candidate('1080p-small', sized(2.5)),
+        candidate('720p-small', { resolution: '720p', ...sized(1.5) }),
+        candidate('1080p-huge', sized(80)),
+        candidate('480p', { resolution: '480p', ...sized(0.2) }),
+        // Above the preset, so no tier of this ranking would take it at any size.
+        candidate('4k-small', { resolution: '2160p', ...sized(4) }),
+      ],
+      byPreset('1080p'),
+    )
+    expect(labels(ranked)[0]).toBe('1080p-at-floor')
+    expect(belowFloor(ranked).sort()).toEqual(['1080p-small', '720p-small'])
+  })
 })
 
 describe('matchPreset', () => {
@@ -559,6 +627,12 @@ describe('matchPreset', () => {
       [{ resolution: '1080p', ...sized(8) }, '1080p'],
       [{ resolution: '720p', ...sized(2) }, '720p'],
       [{ resolution: '720p', ...sized(20) }, null],
+      [{ resolution: '2160p', videoCodec: 'hevc', ...sized(12) }, '4k'],
+      [{ resolution: '2160p', videoCodec: 'hevc', ...sized(11) }, null],
+      [{ resolution: '1080p', ...sized(3) }, '1080p'],
+      [{ resolution: '1080p', ...sized(2.9) }, null],
+      [{ resolution: '720p', ...sized(1.6) }, '720p'],
+      [{ resolution: '720p', ...sized(1.5) }, null],
       [{ resolution: '480p' }, null],
       [{ resolution: '2160p', upscaled: true }, null],
       [{ resolution: '1080p', videoCodec: 'xvid' }, null],
@@ -566,6 +640,22 @@ describe('matchPreset', () => {
     ]
     for (const [overrides, expected] of cases) {
       expect(matchPreset(candidate('c', overrides), 120)).toBe(expected)
+    }
+  })
+
+  it('matches a release under full size only where small releases count, down to the minimum', () => {
+    const cases: Array<[Partial<AddonCandidate>, string | null]> = [
+      [{ resolution: '2160p', videoCodec: 'hevc', ...sized(11) }, '4k'],
+      [{ resolution: '2160p', videoCodec: 'hevc', ...sized(7.9) }, null],
+      [{ resolution: '1080p', ...sized(1.6) }, '1080p'],
+      [{ resolution: '1080p', ...sized(1.5) }, null],
+      [{ resolution: '720p', ...sized(0.8) }, '720p'],
+      [{ resolution: '720p', ...sized(0.7) }, null],
+    ]
+    for (const [overrides, expected] of cases) {
+      const small = candidate('c', overrides)
+      expect(matchPreset(small, 120, { smallCounts: true })).toBe(expected)
+      expect(matchPreset(small, 120)).toBeNull()
     }
   })
 })
@@ -717,6 +807,20 @@ describe('rankCandidates verdicts', () => {
       ['direct-720p', { kind: 'stored', rank: 3 }, 'few_seeders'],
       ['cam', { kind: 'dropped', reason: 'release_type' }, undefined],
     ])
+  })
+
+  it('keeps a small release in its tier in the fallback, and does not mark it', () => {
+    // 1.2 and 0.9 GiB per hour, and neither has the seeders to be watchable.
+    const ranking = rankCandidates(
+      [
+        torrent('720p', { resolution: '720p', seeders: 1, ...sized(1.8) }),
+        torrent('small-1080p', { seeders: 1, ...sized(2.4) }),
+      ],
+      asap(),
+    )
+    expect(ranking.usedFallback).toBe(true)
+    expect(labels(ranking)).toEqual(['small-1080p', '720p'])
+    expect(ranking.candidates.some((r) => r.belowSizeFloor)).toBe(false)
   })
 
   it('does not fall back when every candidate fails a rule for every preset', () => {
