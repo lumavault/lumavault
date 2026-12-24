@@ -1,11 +1,13 @@
 // Reads quality, release, and language hints from the free text add-ons put in stream names.
 import { FLAG_LANGUAGES, WORD_LANGUAGES } from './constants.js'
 import {
+  namesOtherYear,
   namesTitle,
   titleForms,
   withoutTitle,
   words,
   type TitleForm,
+  type WantedTitle,
 } from './title-match.js'
 import type {
   AddonAudioCodec,
@@ -115,6 +117,8 @@ const SITE_RE =
   /\b(?:www\.)?[a-z0-9-]+\.(?:com|net|org|info|xyz|to|mx|wf|cc|io|tv|pw|club|site|top|lol)\b/gi
 const FILE_EXTENSION_RE = /\.[a-z0-9]{2,4}$/i
 const BRACKETED_RE = /\[[^\]]*\]/g
+// Rutracker and similar sites list a release's names in one torrent title, split like this.
+const NAME_LIST_SEPARATOR = ' / '
 const FLAG_RE = /\p{Regional_Indicator}{2}/gu
 const REGIONAL_INDICATOR_A = 0x1f1e6
 const MULTI_AUDIO_RE = /\b(?:multi(?! subs?\b)|dual audio|dualaudio)\b/
@@ -387,39 +391,29 @@ export function isMultiAudio(text: string): boolean {
 }
 
 /**
- * True when any line names the requested title followed by a year, episode, quality word,
+ * True when any line names the wanted title followed by a year, an episode, a release word,
  * or nothing. So "The.Matrix.Reloaded.2003" does not match a request for The Matrix. The
- * name may spell the title another way, as Fantastic Four does for The Fantastic 4. With a
- * movie's release year, a different year after the title is refused too, so "F1.2026.Miami"
- * does not match the 2025 film F1. For season or series pack paths whose file basename omits
- * the series name (such as Show.Name.S01.1080p/01 - Pilot.mkv), parent folders are checked too.
+ * name may spell the title another way, as Fantastic Four does for The Fantastic 4. For a
+ * movie with a release year, a different year after the title is refused too, so
+ * "F1.2026.Miami" does not match the 2025 film F1. For season or series pack paths whose file
+ * basename omits the series name (such as Show.Name.S01.1080p/01 - Pilot.mkv), parent folders
+ * are checked too. A torrent title that lists several names split by slashes has each name
+ * checked by itself. The file name is a path and is never read as such a list.
  */
 export function matchesTitle(
   lines: string[],
-  title: string,
-  year: number | null = null,
+  wanted: WantedTitle,
+  fileName: string | null = null,
 ): boolean {
-  const forms = titleForms(title)
+  const forms = titleForms(wanted.title)
   if (forms.length === 0) {
     return true
   }
-  return lines.some((line) => {
-    const segments = line.split('/')
-    const base = segments[segments.length - 1] ?? line
-    if (matchesSegment(base, forms, year)) {
-      return true
-    }
-    if (segments.length <= 1) {
-      return false
-    }
-    const parents = segments.slice(0, -1)
-    const isPackPath =
-      hasEpisodeMarker(base) || parents.some((parent) => hasPackMarker(parent))
-    return (
-      isPackPath &&
-      parents.some((parent) => matchesSegment(parent, forms, year))
-    )
-  })
+  return lines.some((line) =>
+    line !== fileName && line.includes(NAME_LIST_SEPARATOR)
+      ? matchesNameList(line, forms, wanted)
+      : matchesPath(line, forms, wanted),
+  )
 }
 
 /**
@@ -508,13 +502,50 @@ export function parseSeeders(text: string): number | null {
   return null
 }
 
+// Any name in the list may be the wanted one, so a year anywhere in the line that is not
+// the movie's refuses it. The year often stands after another name, or in brackets.
+function matchesNameList(
+  line: string,
+  forms: TitleForm[],
+  wanted: WantedTitle,
+): boolean {
+  return (
+    !namesOtherYear(words(line), forms, wanted) &&
+    line
+      .split(NAME_LIST_SEPARATOR)
+      .some((name) => matchesSegment(name, forms, wanted))
+  )
+}
+
+function matchesPath(
+  line: string,
+  forms: TitleForm[],
+  wanted: WantedTitle,
+): boolean {
+  const segments = line.split('/')
+  const base = segments[segments.length - 1] ?? line
+  if (matchesSegment(base, forms, wanted)) {
+    return true
+  }
+  if (segments.length <= 1) {
+    return false
+  }
+  const parents = segments.slice(0, -1)
+  const isPackPath =
+    hasEpisodeMarker(base) || parents.some((parent) => hasPackMarker(parent))
+  return (
+    isPackPath &&
+    parents.some((parent) => matchesSegment(parent, forms, wanted))
+  )
+}
+
 function matchesSegment(
   segment: string,
   forms: TitleForm[],
-  year: number | null,
+  wanted: WantedTitle,
 ): boolean {
   const name = segment.replace(BRACKETED_RE, ' ').replace(FILE_EXTENSION_RE, '')
-  return namesTitle(words(name), forms, year)
+  return namesTitle(words(name), forms, wanted)
 }
 
 function isSeriesPackTitle(text: string): boolean {

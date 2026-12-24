@@ -1,4 +1,5 @@
 import { normalizeStreams } from '#/lib/addons/normalize.js'
+import { movie, show } from '#test/support/wanted-title.js'
 import { describe, expect, it } from 'vitest'
 
 const HASH_A = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
@@ -33,8 +34,7 @@ describe('normalizeStreams pack and release metadata', () => {
           },
         ],
       },
-      'The Bear',
-      null,
+      show('The Bear'),
     )
 
     expect(candidates).toHaveLength(2)
@@ -78,8 +78,7 @@ describe('normalizeStreams pack and release metadata', () => {
           },
         ],
       },
-      'Breaking Bad',
-      null,
+      show('Breaking Bad'),
     )
 
     expect(named).toMatchObject({
@@ -125,8 +124,7 @@ describe('normalizeStreams pack and release metadata', () => {
           },
         ],
       },
-      'Breaking Bad',
-      null,
+      show('Breaking Bad'),
     )
 
     expect(x264).toMatchObject({
@@ -158,8 +156,7 @@ describe('normalizeStreams pack and release metadata', () => {
           },
         ],
       },
-      'The Bear',
-      null,
+      show('The Bear'),
     )
 
     expect(candidate).toMatchObject({
@@ -187,10 +184,47 @@ describe('normalizeStreams pack and release metadata', () => {
         },
       ],
     }
-    const [other, wanted] = normalizeStreams(streams, '21', 2008)
+    const [other, wanted] = normalizeStreams(streams, movie('21', 2008))
 
     expect(other).toMatchObject({ titleMatch: false, seeders: 21 })
     expect(wanted).toMatchObject({ titleMatch: true, seeders: 63 })
+  })
+
+  it('checks each name of a torrent title that lists several, for a stream with no file name', () => {
+    const streams = {
+      streams: [
+        {
+          name: 'Torrentio\n1080p',
+          title:
+            'Обитель зла / Resident Evil [2002 HDDVDRemux 1080p]\n👤 12 💾 14.34 GB ⚙️ Rutracker\n🇬🇧 / 🇷🇺',
+          infoHash: HASH_A,
+        },
+      ],
+    }
+    const [sameFilm] = normalizeStreams(streams, movie('Resident Evil', 2002))
+    const [otherFilm] = normalizeStreams(streams, movie('Resident Evil', 2026))
+
+    expect(sameFilm).toMatchObject({ titleMatch: true, filename: null })
+    expect(otherFilm).toMatchObject({ titleMatch: false })
+  })
+
+  it('checks only the file name of a single file, not the names its torrent title lists', () => {
+    const [candidate] = normalizeStreams(
+      {
+        streams: [
+          {
+            name: 'Torrentio\n1080p',
+            title:
+              'Обитель зла / Resident Evil (2002) BDRip 1080p от msltel\n👤 0 💾 11.8 GB ⚙️ Rutor',
+            infoHash: HASH_A,
+            behaviorHints: { filename: 'Obitel.zla.2002.x264.BDRip.1080p.mkv' },
+          },
+        ],
+      },
+      movie('Resident Evil', 2002),
+    )
+
+    expect(candidate).toMatchObject({ titleMatch: false })
   })
 
   it('returns null packScope for non-torrent streams and null sizeScope when size is absent', () => {
@@ -213,8 +247,7 @@ describe('normalizeStreams pack and release metadata', () => {
           },
         ],
       },
-      'Frieren',
-      null,
+      show('Frieren'),
     )
 
     expect(direct).toMatchObject({
