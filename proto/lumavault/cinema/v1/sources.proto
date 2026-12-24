@@ -364,6 +364,9 @@ message CandidateVerdict {
   optional uint32 rank = 2;
   // Set only when the outcome is dropped.
   CandidateDropReason drop_reason = 3;
+  // True for a ranked offer that is too small per hour of runtime for the quality its
+  // resolution names, so it counts for no quality tier and ranks after all of them.
+  bool below_size_floor = 4;
 }
 
 // One offered stream with what ranking did with it.

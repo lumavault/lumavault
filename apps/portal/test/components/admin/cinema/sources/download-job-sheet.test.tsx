@@ -32,7 +32,7 @@ type EventInit = MessageInitShape<typeof DownloadJobEventSchema>
 const T0 = Date.UTC(2026, 11, 3, 20, 0, 0)
 const VIEWER = { userId: 'user-ada', userName: 'Ada' }
 
-function offer(title: string, rank?: number) {
+function offer(title: string, rank?: number, belowSizeFloor = false) {
   return {
     candidate: {
       sourceId: 'src-alpha',
@@ -49,7 +49,7 @@ function offer(title: string, rank?: number) {
             outcome: CandidateOutcome.DROPPED,
             dropReason: CandidateDropReason.RELEASE_TYPE,
           }
-        : { outcome: CandidateOutcome.KEPT, rank },
+        : { outcome: CandidateOutcome.KEPT, rank, belowSizeFloor },
   }
 }
 
@@ -222,7 +222,11 @@ function renderJob(kind = DownloadJobKind.REQUEST) {
       listCandidates: (req) => {
         calls.candidates.push(req)
         return create(ListCandidatesResponseSchema, {
-          candidates: [offer('Arrival D', 0), offer('Arrival TS')],
+          candidates: [
+            offer('Arrival D', 0),
+            offer('Arrival Small', 1, true),
+            offer('Arrival TS'),
+          ],
         })
       },
     },
@@ -364,13 +368,18 @@ describe('Download job sheet', () => {
     )
 
     expect(await within(section).findByText('Arrival D')).toBeInTheDocument()
+    // Only the offer under its tier's size floor says so.
+    const rows = within(section).getAllByRole('row').slice(1)
+    expect(
+      rows.map((row) => /Small for its quality/.test(row.textContent)),
+    ).toEqual([false, true])
     expect(calls.candidates[0]).toMatchObject({
       jobId: 'job-arrival',
       kind: DownloadJobKind.REQUEST,
       mode: RequestMode.ASAP,
     })
     fireEvent.click(
-      within(section).getByRole('button', { name: 'Show all 2 offers' }),
+      within(section).getByRole('button', { name: 'Show all 3 offers' }),
     )
     expect(within(section).getByText('Arrival TS')).toBeInTheDocument()
 

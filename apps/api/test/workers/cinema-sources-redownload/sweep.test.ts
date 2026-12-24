@@ -419,6 +419,30 @@ describe('redownloadOldFiles', () => {
     expect(await redownloadsFor(file.tmdbId)).toHaveLength(1)
   })
 
+  it('takes a release small for the stored quality only after the full-size ones', async () => {
+    // 5 GiB per hour of the stored copy, under the full size of a 4K encode.
+    const small = candidate('movie-4k-small', {
+      sizeBytes: 10 * GIB,
+      seeders: 900,
+    })
+    offered = [small]
+    const alone = await addMovieFile({ preset: '4k' })
+    expect(await redownloadOldFiles(ctx)).toMatchObject({ queued: 1 })
+    const [lastResort] = await redownloadsFor(alone.tmdbId)
+    expect(lastResort!.candidates!.map((c) => c.streamTitle)).toEqual([
+      'movie-4k-small',
+    ])
+
+    offered = [small, releases.web4k()]
+    const both = await addMovieFile({ preset: '4k' })
+    expect(await redownloadOldFiles(ctx)).toMatchObject({ queued: 1 })
+    const [job] = await redownloadsFor(both.tmdbId)
+    expect(job!.candidates!.map((c) => c.streamTitle)).toEqual([
+      'movie-4k-web',
+      'movie-4k-small',
+    ])
+  })
+
   it('leaves a file with no release at its preset for later while a source is down', async () => {
     await createSource(ctx.db, { manifestUrl: DOWN_SOURCE_URL, name: 'Down' })
     offered = [releases.web1080p()]

@@ -221,8 +221,9 @@ async function searchFile(
         (c) =>
           offersMissingAudio(c, context, missing) &&
           !isKnownToLack(c, context, wanted[missing]) &&
+          // Ranked after the full-size ones, a small release is the last resort.
           meetsPreset(
-            matchPreset(c, runtimeMinutes) ?? 'play_now',
+            matchPreset(c, runtimeMinutes, { smallCounts: true }) ?? 'play_now',
             MISSING_AUDIO_MIN_PRESET,
           ),
       )
