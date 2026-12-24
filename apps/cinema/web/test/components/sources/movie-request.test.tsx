@@ -6,7 +6,6 @@ import {
   CheckRequestableResponseSchema,
   GetRequestStatusesResponseSchema,
   ListMyRequestsResponseSchema,
-  MissingAudio,
   MyRequestSchema,
   RequestMode,
   RequestStatus,
@@ -15,7 +14,11 @@ import {
   type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { confirmAudio } from '#test/support/audio-language'
+import {
+  confirmAudio,
+  findAudioDialog,
+  mainAudioSelect,
+} from '#test/support/audio-language'
 import { makeMovie } from '#test/support/cinema-catalog'
 import { movieTitle, outsideTitle } from '#test/support/cinema-title'
 import { renderCinema } from '#test/support/render-cinema'
@@ -29,8 +32,9 @@ const FORBIDDEN_WORDS =
 // A fake server for one movie outside the library, whose statuses the test sets by hand.
 function renderMovie() {
   const statuses = new Map<string, RequestStatus>()
-  // Audio language of the movie's job. A request that joins a job keeps the job's language.
-  const audio = new Map<string, string>()
+  // The movie's audio languages, as every viewer's status carries them. An English original never
+  // asks about audio.
+  const audio = { originalLanguage: 'en', mainAudioLanguage: '' }
   // Who cancelled the movie's job, for a test that sets its status to cancelled.
   const cancelledBy = new Map<string, string>()
   const requests: RequestTitleRequest[] = []
@@ -82,19 +86,12 @@ function renderMovie() {
       },
       getRequestStatuses: (req) =>
         create(GetRequestStatusesResponseSchema, {
-          titles: req.targets.flatMap((target) => {
-            const status = statuses.get(KEY)
-            return status === undefined
-              ? []
-              : [
-                  {
-                    target,
-                    status,
-                    audioLanguage: audio.get(KEY),
-                    cancelledBy: cancelledBy.get(KEY),
-                  },
-                ]
-          }),
+          titles: req.targets.map((target) => ({
+            target,
+            status: statuses.get(KEY) ?? RequestStatus.NOT_REQUESTED,
+            cancelledBy: cancelledBy.get(KEY),
+            ...audio,
+          })),
         }),
       requestTitle: (req) => {
         requests.push(req)
@@ -107,9 +104,7 @@ function renderMovie() {
         statuses.set(KEY, RequestStatus.REQUESTED)
         // Requesting it makes the viewer's request their own.
         mine.request = { autoQueued: false }
-        if (!audio.has(KEY)) {
-          audio.set(KEY, req.audioLanguage)
-        }
+        audio.mainAudioLanguage ||= req.audioLanguage
         return create(RequestTitleResponseSchema)
       },
     },
@@ -135,61 +130,92 @@ async function findEnabled(name: string) {
 }
 
 describe('Requesting a movie from its title page', () => {
-  it('requests a movie in Hindi that stops when no copy has Hindi audio', async () => {
+  it.each([
+    ['Request', RequestMode.WHEN_READY],
+    ['Play now', RequestMode.ASAP],
+  ])('sends an English movie at once with %s', async (name, mode) => {
     const { requests } = renderMovie()
 
-    fireEvent.click(await findEnabled('Request'))
-    await confirmAudio({ language: 'Hindi', whenMissing: 'Stop' })
+    fireEvent.click(await findEnabled(name))
 
     await waitFor(() => expect(requests).toHaveLength(1))
-    expect(requests[0]?.mode).toBe(RequestMode.WHEN_READY)
-    expect(requests[0]?.audioLanguage).toBe('hi')
-    expect(requests[0]?.whenAudioMissing).toBe(MissingAudio.STOP)
-    expect(await screen.findByTestId('request-audio')).toHaveTextContent(
-      'Hindi audio',
-    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(requests[0]).toMatchObject({ mode, audioLanguage: '' })
   })
 
-  it('sends the chosen language with Play now', async () => {
-    const { requests } = renderMovie()
+  it('sends a movie whose main audio someone already chose at once', async () => {
+    const { audio, requests } = renderMovie()
+    Object.assign(audio, { originalLanguage: 'te', mainAudioLanguage: 'hi' })
 
-    fireEvent.click(await findEnabled('Play now'))
-    await confirmAudio({ language: 'Korean' })
+    fireEvent.click(await findEnabled('Request'))
 
     await waitFor(() => expect(requests).toHaveLength(1))
-    expect(requests[0]?.mode).toBe(RequestMode.ASAP)
-    expect(requests[0]?.audioLanguage).toBe('ko')
-    expect(requests[0]?.whenAudioMissing).toBe(
-      MissingAudio.FALL_BACK_TO_ENGLISH,
-    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(requests[0]?.audioLanguage).toBe('')
+  })
+
+  it('starts on the original language by name and sends it', async () => {
+    const { audio, requests } = renderMovie()
+    // Not one of the usual choices, so it is listed only because it is the original.
+    audio.originalLanguage = 'sv'
+
+    fireEvent.click(await findEnabled('Request'))
+    const dialog = await findAudioDialog()
+    expect(mainAudioSelect(dialog)).toHaveTextContent('Swedish')
+    expect(
+      within(dialog).getByText('Everyone gets this movie in this language.'),
+    ).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Request' }))
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]).toMatchObject({
+      mode: RequestMode.WHEN_READY,
+      audioLanguage: 'sv',
+    })
+  })
+
+  it('sends the picked language with Play now', async () => {
+    const { audio, requests } = renderMovie()
+    audio.originalLanguage = 'te'
+
+    fireEvent.click(await findEnabled('Play now'))
+    await confirmAudio('Hindi')
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]).toMatchObject({
+      mode: RequestMode.ASAP,
+      audioLanguage: 'hi',
+    })
+  })
+
+  it('waits for a pick when the original language is unknown', async () => {
+    const { audio, requests } = renderMovie()
+    audio.originalLanguage = ''
+
+    fireEvent.click(await findEnabled('Request'))
+    const dialog = await findAudioDialog()
+    expect(mainAudioSelect(dialog)).toHaveTextContent('Pick a language')
+    expect(
+      within(dialog).getByRole('button', { name: 'Request' }),
+    ).toBeDisabled()
+    await confirmAudio('Tamil')
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.audioLanguage).toBe('ta')
   })
 
   it('sends nothing when the viewer cancels the language choice', async () => {
-    const { requests } = renderMovie()
+    const { audio, requests } = renderMovie()
+    audio.originalLanguage = 'ja'
 
     fireEvent.click(await findEnabled('Request'))
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Request in which language?',
-    })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(
+      within(await findAudioDialog()).getByRole('button', { name: 'Cancel' }),
+    )
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(requests).toHaveLength(0)
     expect(screen.getByRole('button', { name: 'Request' })).toBeEnabled()
-  })
-
-  it('shows the language of a download the viewer joined, not the one they picked', async () => {
-    const { audio, requests } = renderMovie()
-    // Another household already asked for the movie in Japanese.
-    audio.set(KEY, 'ja')
-
-    fireEvent.click(await findEnabled('Request'))
-    await confirmAudio({ language: 'Hindi' })
-
-    await waitFor(() => expect(requests).toHaveLength(1))
-    expect(await screen.findByTestId('request-audio')).toHaveTextContent(
-      'Japanese audio',
-    )
   })
 
   it('says Cinema is full when a request is refused, and Request still works later', async () => {
@@ -197,7 +223,6 @@ describe('Requesting a movie from its title page', () => {
     cinema.full = true
 
     fireEvent.click(await findEnabled('Request'))
-    await confirmAudio()
 
     expect(
       await screen.findByText('Cinema is full right now. Try again later.'),
@@ -207,7 +232,6 @@ describe('Requesting a movie from its title page', () => {
 
     cinema.full = false
     fireEvent.click(screen.getByRole('button', { name: 'Request' }))
-    await confirmAudio()
     expect(
       await screen.findByText('Downloading to library'),
     ).toBeInTheDocument()
@@ -220,7 +244,6 @@ describe('Requesting a movie from its title page', () => {
 
     expect(await screen.findByText('Unavailable')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Request again' }))
-    await confirmAudio()
 
     expect(
       await screen.findByText('Downloading to library'),
@@ -237,7 +260,6 @@ describe('Requesting a movie from its title page', () => {
     expect(screen.queryByText('Unavailable')).not.toBeInTheDocument()
     expect(await findEnabled('Play now')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Request again' }))
-    await confirmAudio()
 
     expect(
       await screen.findByText('Downloading to library'),
@@ -258,7 +280,6 @@ describe('Requesting a movie from its title page', () => {
     library.movieId = 'm-2'
 
     fireEvent.click(request)
-    await confirmAudio()
 
     await waitFor(() =>
       expect(router.state.location.pathname).toBe('/movie/m-2'),

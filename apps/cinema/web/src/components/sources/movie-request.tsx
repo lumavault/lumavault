@@ -105,6 +105,8 @@ export function MovieRequest({
     <>
       <RequestControl
         status={status}
+        kind="movie"
+        audio={statuses.audioOf(target)}
         progress={statuses.progressOf(target)}
         disabled={
           isPending || (action !== 'requested' && requestable !== 'yes')
@@ -112,13 +114,13 @@ export function MovieRequest({
         requestText={action === 'evicted' ? 'Request again' : undefined}
         autoQueued={autoQueued}
         onCancel={requestId ? () => setConfirming(true) : undefined}
-        onRequest={(audio) =>
-          request({ case: 'tmdbMovieId', value: tmdbId }, audio)
+        onRequest={(audioLanguage) =>
+          request({ case: 'tmdbMovieId', value: tmdbId }, audioLanguage)
         }
-        onWatch={(audio) =>
+        onWatch={(audioLanguage) =>
           watch(
             { case: 'tmdbMovieId', value: tmdbId },
-            audio,
+            audioLanguage,
             () =>
               void navigate({
                 to: '/title/watch/movie/$tmdbId',

@@ -83,6 +83,8 @@ export function EpisodeRequest({
       <RequestControl
         size={size}
         status={status}
+        kind="series"
+        audio={statuses.audioOf(sourceTarget)}
         progress={statuses.progressOf(sourceTarget)}
         disabled={
           isPending || (action !== 'requested' && requestable !== 'yes')
@@ -94,11 +96,11 @@ export function EpisodeRequest({
         onCancel={
           autoQueued && requestId ? () => setConfirming(true) : undefined
         }
-        onRequest={(audio) => request(target, audio)}
-        onWatch={(audio) =>
+        onRequest={(audioLanguage) => request(target, audioLanguage)}
+        onWatch={(audioLanguage) =>
           watch(
             target,
-            audio,
+            audioLanguage,
             () =>
               void navigate({
                 to: '/title/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',

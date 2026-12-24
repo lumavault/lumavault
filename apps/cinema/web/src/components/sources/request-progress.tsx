@@ -6,7 +6,6 @@ import {
 import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { cn } from '@lumavault/ui/lib/utils'
-import { languageName } from '#/components/sources/audio-language-dialog'
 import { DownloadStats } from '#/components/sources/download-stats'
 import {
   isActiveStep,
@@ -23,8 +22,6 @@ export interface JobProgress {
   placeInLine?: number
   // Set only while downloading, from the live stats stream.
   live?: TitleLiveStats
-  // The job's audio language as an ISO 639-1 code, so a viewer who joined sees what they get.
-  audioLanguage?: string
   // Who cancelled the job, for a title whose status is cancelled.
   cancelledBy?: string
 }
@@ -69,13 +66,6 @@ export function RequestProgress({
       )}
     >
       <TruncatedText>{text}</TruncatedText>
-      <span className="h-4 truncate text-xs font-normal">
-        {progress?.audioLanguage ? (
-          <span data-testid="request-audio">
-            {languageName(progress.audioLanguage)} audio
-          </span>
-        ) : null}
-      </span>
       <Progress
         value={overallProgress(step, progress?.percent)}
         aria-label="Downloading to library"

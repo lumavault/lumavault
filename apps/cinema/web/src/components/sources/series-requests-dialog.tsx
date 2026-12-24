@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@lumavault/ui/components/ui/select'
+import type { TitleAudio } from '#/components/sources/audio-language-dialog'
 import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import {
   seriesCountLabel,
@@ -33,6 +34,7 @@ import { seasonLabel } from '#/lib/series'
 
 interface SeriesRequestsDialogProps {
   series: SeriesRequestGroup | undefined
+  audio: TitleAudio | undefined
   pendingId: string | undefined
   onClose: () => void
   onCancel: (request: MyRequest, label: string) => void
@@ -88,12 +90,14 @@ function SeasonPicker({
 
 function CompactEpisodeRow({
   request,
+  audio,
   seriesTitle,
   pendingId,
   onCancel,
   onDismiss,
 }: {
   request: MyRequest
+  audio: TitleAudio | undefined
   seriesTitle: string
   pendingId: string | undefined
   onCancel: (request: MyRequest, label: string) => void
@@ -138,6 +142,7 @@ function CompactEpisodeRow({
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         <RowActions
           request={request}
+          audio={audio}
           label={label}
           compact
           busy={pendingId === request.id}
@@ -152,6 +157,7 @@ function CompactEpisodeRow({
 // Compact season picker and episode list for one requested series.
 export function SeriesRequestsDialog({
   series,
+  audio,
   pendingId,
   onClose,
   onCancel,
@@ -219,6 +225,7 @@ export function SeriesRequestsDialog({
                 <CompactEpisodeRow
                   key={request.id}
                   request={request}
+                  audio={audio}
                   seriesTitle={series.seriesTitle}
                   pendingId={pendingId}
                   onCancel={onCancel}

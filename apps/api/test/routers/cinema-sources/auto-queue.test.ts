@@ -9,7 +9,6 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
-  MissingAudio,
   RequestMode,
   RequestStatus,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -405,12 +404,10 @@ describe('queueing the next episodes on playback', () => {
     await sourcesClient(alice).requestTitle({
       target: episodeTarget(1, 1),
       audioLanguage: 'hi',
-      whenAudioMissing: MissingAudio.STOP,
     })
     const episodeId = await addEpisodeToLibrary(1, 4)
 
     await play(bob, episodeId)
-    // Only the language belongs to the show. Alice's choice to stop stays with her request.
     expect(await waitForJob(1, 5)).toMatchObject({
       audioLanguage: 'hi',
       whenAudioMissing: 'fall_back_to_english',

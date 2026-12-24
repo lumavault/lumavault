@@ -91,15 +91,16 @@ export function renderCinema(options: RenderCinemaOptions = {}) {
   })
   const router = createCinemaRouter(history)
   const authClient = createFakeAuthClient()
+  const queryClient = createQueryClient()
 
   const rendered = render(
     <CinemaApp
       transport={transport}
-      queryClient={createQueryClient()}
+      queryClient={queryClient}
       authClient={authClient}
       router={router}
     />,
   )
 
-  return { ...rendered, router, history, authClient }
+  return { ...rendered, router, history, authClient, queryClient }
 }
