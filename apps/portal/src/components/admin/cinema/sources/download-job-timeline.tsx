@@ -7,6 +7,11 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@lumavault/ui/components/ui/collapsible'
+import {
   Table,
   TableBody,
   TableCell,
@@ -29,6 +34,7 @@ import {
   STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import { formatDateTime, formatDurationMs } from '#/lib/format'
+import { ChevronRightIcon } from 'lucide-react'
 
 function who(event: DownloadJobEvent): string {
   return event.userName || (event.userId ? 'a deleted account' : 'someone')
@@ -252,7 +258,7 @@ function formatPosition(seconds: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
-/** Everything recorded about a job, oldest first. */
+/** Everything recorded about a job, oldest first. An event's details stay folded until asked for. */
 export function DownloadJobTimeline({
   events,
 }: {
@@ -263,18 +269,31 @@ export function DownloadJobTimeline({
   }
   const refs = offerRefs(events)
   return (
-    <ol aria-label="Timeline" className="flex flex-col gap-3 border-l pl-4">
+    <ol aria-label="Timeline" className="flex flex-col gap-2 border-l pl-4">
       {events.map((event) => {
         const { title, body } = describe(event, refs.get(event.id))
+        const time = (
+          <time className="text-muted-foreground lv-num">
+            {formatDateTime(event.occurredAt)}
+          </time>
+        )
         return (
-          <li key={event.id} className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-baseline gap-x-2">
-              <time className="text-muted-foreground lv-num">
-                {formatDateTime(event.occurredAt)}
-              </time>
-              <span className="font-medium">{title}</span>
-            </div>
-            {body}
+          <li key={event.id}>
+            {body ? (
+              <Collapsible className="flex flex-col gap-1">
+                <CollapsibleTrigger className="group/event flex flex-wrap items-baseline gap-x-2 text-left outline-none hover:underline focus-visible:underline">
+                  {time}
+                  <span className="font-medium">{title}</span>
+                  <ChevronRightIcon className="size-3.5 self-center text-muted-foreground transition-transform group-data-[panel-open]/event:rotate-90" />
+                </CollapsibleTrigger>
+                <CollapsibleContent>{body}</CollapsibleContent>
+              </Collapsible>
+            ) : (
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                {time}
+                <span className="font-medium">{title}</span>
+              </div>
+            )}
           </li>
         )
       })}

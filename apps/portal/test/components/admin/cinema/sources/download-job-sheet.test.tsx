@@ -265,8 +265,24 @@ async function pickRules(section: HTMLElement, name: string) {
   )
 }
 
-function offerTimings(sheet: HTMLElement, title: string) {
-  return within(sheet).getByLabelText(title, { selector: 'dl' })
+// Opens one of the sheet's folded sections and returns it.
+async function openSection(sheet: HTMLElement, name: string) {
+  fireEvent.click(await within(sheet).findByRole('button', { name }))
+  return within(sheet).findByRole('region', { name })
+}
+
+// Unfolds an offer's steps. The fold's button carries the offer's wall time.
+async function offerTimings(sheet: HTMLElement, title: string, total: string) {
+  const fold = within(sheet).getByRole('button', {
+    name: new RegExp(`^${title}\\s*${total}$`),
+  })
+  fireEvent.click(fold)
+  return within(sheet).findByLabelText(title, { selector: 'dl' })
+}
+
+// Unfolds the details of a timeline event.
+function openEvent(timeline: HTMLElement, title: RegExp) {
+  fireEvent.click(within(timeline).getByRole('button', { name: title }))
 }
 
 function timing(sheet: HTMLElement, label: string) {
@@ -281,7 +297,7 @@ describe('Download job sheet', () => {
     expect(
       await within(sheet).findByText('Play now, High priority'),
     ).toBeInTheDocument()
-    await within(sheet).findByRole('list', { name: 'Timeline' })
+    await within(sheet).findByRole('region', { name: 'Timings' })
     expect(calls.events[0]?.jobId).toBe('job-arrival')
 
     // The sheet opens on what the job is after and who asked for it.
@@ -296,13 +312,11 @@ describe('Download job sheet', () => {
     expect(timing(sheet, 'Idle')).toBe('3.0 s')
     expect(timing(sheet, 'Waiting in line')).toBe('3.0 s')
     expect(timing(sheet, 'Time to serve')).toBe('10 s')
-    const first = offerTimings(sheet, 'Offer #3, failed')
-    expect(timing(first, 'Offer #3, failed')).toBe('18 s')
+    const first = await offerTimings(sheet, 'Offer #3, failed', '18 s')
     expect(timing(first, 'Connecting')).toBe('4.0 s')
     expect(timing(first, 'Downloading')).toBe('2.0 s')
     expect(timing(first, 'Preparing playback')).toBe('12 s')
-    const second = offerTimings(sheet, 'Offer #1')
-    expect(timing(second, 'Offer #1')).toBe('24 s')
+    const second = await offerTimings(sheet, 'Offer #1', '24 s')
     expect(timing(second, 'Downloading')).toBe('18 s')
     expect(timing(second, 'Saving')).toBe('5.0 s')
     expect(within(second).queryByText('Converting')).not.toBeInTheDocument()
@@ -312,11 +326,20 @@ describe('Download job sheet', () => {
     expect(within(ada).getByText('13 s')).toBeInTheDocument()
     expect(within(ada).getByText('2.0 s in 2 spells')).toBeInTheDocument()
 
-    // The ranked table shows kept offers until asked for all of them.
-    const timeline = within(sheet).getByRole('list', { name: 'Timeline' })
+    // The timeline is folded, and so is each event's table. The ranked table shows kept offers
+    // until asked for all of them.
     expect(
-      within(timeline).getByText('Ranked 4 offers by Play now rules'),
-    ).toBeInTheDocument()
+      within(sheet).queryByRole('list', { name: 'Timeline' }),
+    ).not.toBeInTheDocument()
+    const timeline = within(await openSection(sheet, 'Timeline')).getByRole(
+      'list',
+      { name: 'Timeline' },
+    )
+    expect(
+      within(timeline).queryByRole('table', { name: 'Offered streams' }),
+    ).not.toBeInTheDocument()
+    openEvent(timeline, /Ranked 4 offers by Play now rules/)
+    await within(timeline).findByRole('table', { name: 'Offered streams' })
     expect(within(timeline).queryByText('Arrival CAM')).not.toBeInTheDocument()
     fireEvent.click(
       within(timeline).getByRole('button', { name: 'Show all 4 offers' }),
@@ -329,7 +352,10 @@ describe('Download job sheet', () => {
     expect(
       within(timeline).getByText('Race won by offer #3'),
     ).toBeInTheDocument()
-    const racers = within(timeline).getByRole('table', { name: 'Racers' })
+    openEvent(timeline, /Race won by offer #3/)
+    const racers = await within(timeline).findByRole('table', {
+      name: 'Racers',
+    })
     expect(
       within(racers).getByRole('row', { name: /offer #3\s*Winner/ }),
     ).toBeInTheDocument()
@@ -339,7 +365,10 @@ describe('Download job sheet', () => {
         'Chose a file in offer #3, largest video file',
       ),
     ).toBeInTheDocument()
-    const files = within(timeline).getByRole('table', { name: 'Torrent files' })
+    openEvent(timeline, /Chose a file in offer #3, largest video file/)
+    const files = await within(timeline).findByRole('table', {
+      name: 'Torrent files',
+    })
     expect(
       within(files).getByRole('row', { name: /Arrival\.2016\.mkv\s*Chosen/ }),
     ).toBeInTheDocument()
@@ -373,10 +402,7 @@ describe('Download job sheet', () => {
   it('checks sources by the job class, then by the class the Super-Admin picks', async () => {
     const calls = renderJob()
     const sheet = await openJob()
-    await within(sheet).findByRole('list', { name: 'Timeline' })
-    const section = within(sheet).getByRole('region', {
-      name: 'Check sources',
-    })
+    const section = await openSection(sheet, 'Check sources')
     // The picker starts at the job's own class.
     expect(within(section).getByLabelText('Ranking rules')).toHaveTextContent(
       'Play now',
@@ -424,15 +450,12 @@ describe('Download job sheet', () => {
   it('starts an automatic upgrade on upgrade rules', async () => {
     const calls = renderJob(DownloadJobKind.UPGRADE)
     const sheet = await openJob()
-    await within(sheet).findByRole('list', { name: 'Timeline' })
     // No viewer asked for an automatic job, so its request has no Asked by row.
     const request = within(sheet).getByLabelText('Request')
     expect(request).toHaveTextContent('TypeAutomatic upgrade')
     expect(request).toHaveTextContent('Quality target4K')
     expect(request).not.toHaveTextContent('Asked by')
-    const section = within(sheet).getByRole('region', {
-      name: 'Check sources',
-    })
+    const section = await openSection(sheet, 'Check sources')
     expect(within(section).getByLabelText('Ranking rules')).toHaveTextContent(
       'Automatic upgrade',
     )
