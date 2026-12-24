@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import {
@@ -8,20 +9,29 @@ import {
 } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import {
+  CandidateDropReason,
   CandidateOutcome,
   CinemaSourcesService,
+  DownloadJobKind,
   RequestMode,
   SourceTransport,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
+import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
+import type { NewDownloadJob } from '#/data/cinema/download-job/types.js'
+import type { QualityPresetValue } from '#/data/cinema/media-file/types.js'
+import { updateQualitySettings } from '#/data/cinema/quality-settings/update-quality-settings.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { listSources } from '#/data/cinema/source/get-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
+import { cinemaMediaFiles, cinemaMovies } from '#/db/schemas/cinema.js'
+import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
+import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { createAddonClient } from '#/lib/addons/index.js'
 import {
   createTmdbClient,
@@ -57,6 +67,34 @@ const GOOD_STREAMS = {
       url: STREAM_LINK,
       behaviorHints: { videoSize: 2_000_000_000 },
     },
+  ],
+}
+
+const GIB = 1024 ** 3
+const HOUR_MS = 60 * 60 * 1000
+
+function directStream(title: string, sizeBytes: number) {
+  return {
+    name: 'Direct',
+    title,
+    url: `https://cdn.example/${encodeURIComponent(title)}.mp4`,
+    behaviorHints: { videoSize: sizeBytes },
+  }
+}
+
+// One offer in each quality tier, sized to sit inside its tier for a two hour film.
+const TIER_STREAMS = {
+  streams: [
+    directStream('The Matrix 2160p WEB', 20 * GIB),
+    directStream('The Matrix 1080p WEB', 6 * GIB),
+    directStream('The Matrix 720p WEB', 2 * GIB),
+  ],
+}
+
+const LANGUAGE_STREAMS = {
+  streams: [
+    directStream('The Matrix 1080p WEB Hindi', 6 * GIB),
+    directStream('The Matrix 1080p WEB English', 6 * GIB),
   ],
 }
 
@@ -123,7 +161,8 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body))
 }
 
-// /good answers with one stream, /empty with none, /slow never answers, /broken fails.
+// /good answers with one stream, /tiers with one per quality tier, /langs with one per language,
+// /empty with none, /slow never answers, /broken fails.
 function serveAddons(path: string, res: ServerResponse): void {
   if (path === `/cinemeta/meta/series/${SERIES_IMDB_ID}.json`) {
     sendJson(res, 200, { meta: { videos: cinemetaVideos } })
@@ -132,6 +171,10 @@ function serveAddons(path: string, res: ServerResponse): void {
   requested.push(path)
   if (path.startsWith('/good/')) {
     sendJson(res, 200, GOOD_STREAMS)
+  } else if (path.startsWith('/tiers/')) {
+    sendJson(res, 200, TIER_STREAMS)
+  } else if (path.startsWith('/langs/')) {
+    sendJson(res, 200, LANGUAGE_STREAMS)
   } else if (path.startsWith('/empty/')) {
     sendJson(res, 200, { streams: [] })
   } else if (path.startsWith('/broken/')) {
@@ -160,6 +203,52 @@ function sourcesClient(headers: Headers): Client<typeof CinemaSourcesService> {
       ],
     }),
   )
+}
+
+const MOVIE_TARGET = { kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID } as const
+
+// Queues a job for the movie, a Download request unless overridden. A title has one active job.
+async function addJob(overrides: Partial<NewDownloadJob> = {}) {
+  const job = await createDownloadJobIfNoneActive(ctx.db, {
+    target: MOVIE_TARGET,
+    displayTitle: 'The Matrix',
+    priority: 'medium',
+    mode: 'when_ready',
+    ...overrides,
+  })
+  return job!
+}
+
+// Stores a probed copy of the movie at a preset.
+async function storeCopy(preset: QualityPresetValue, durationMs: number) {
+  const [movie] = await ctx.db
+    .insert(cinemaMovies)
+    .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix' })
+    .returning()
+  const objectId = `obj-${randomUUID()}`
+  await ctx.db
+    .insert(iamObjectClaims)
+    .values({ objectId, app: 'cinema', bytes: 1000n })
+  await ctx.db.insert(cinemaMediaFiles).values({
+    objectId,
+    filename: 'video.mp4',
+    container: 'mp4',
+    movieId: movie!.id,
+    height: 720,
+    videoCodec: 'h264',
+    durationMs: BigInt(durationMs),
+    matchedPreset: preset,
+  })
+}
+
+// The offers' heights in the order the reply lists them: ranked first, by rank.
+async function rankedHeights(
+  request: Parameters<Client<typeof CinemaSourcesService>['listCandidates']>[0],
+) {
+  const { candidates } = await sourcesClient(superAdmin.headers).listCandidates(
+    request,
+  )
+  return candidates.map((c) => c.candidate?.resolutionHeight)
 }
 
 async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
@@ -252,6 +341,13 @@ beforeEach(async () => {
   requested = []
   cinemetaVideos = []
   await database.db.delete(cinemaSources)
+  await database.db.delete(cinemaDownloadJobs)
+  await database.db.delete(cinemaMediaFiles)
+  await database.db.delete(cinemaMovies)
+  await updateQualitySettings(database.db, {
+    whenReadyPreset: '1080p',
+    upgradePreset: '4k',
+  })
 })
 
 describe('CheckRequestable', () => {
@@ -383,15 +479,14 @@ describe('CheckRequestable', () => {
 })
 
 describe('ListCandidates', () => {
-  it('lists every enabled source offer with its source name', async () => {
+  it('lists every enabled source offer for the job title with its source name', async () => {
     const good = await addSource('good')
     await addSource('slow')
+    const job = await addJob()
 
     const { candidates } = await sourcesClient(
       superAdmin.headers,
-    ).listCandidates({
-      target: { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
-    })
+    ).listCandidates({ jobId: job.id })
     expect(candidates).toHaveLength(1)
     expect(candidates[0]?.candidate).toMatchObject({
       sourceId: good.id,
@@ -408,27 +503,116 @@ describe('ListCandidates', () => {
     })
   })
 
-  it('judges the offers by the rules of the mode asked for', async () => {
+  it('judges by the mode asked for, and by the job mode when none is', async () => {
     await addSource('good')
+    const client = sourcesClient(superAdmin.headers)
+    const verdicts = async (
+      request: Parameters<typeof client.listCandidates>[0],
+    ) => (await client.listCandidates(request)).candidates.map((c) => c.verdict)
     // Play now streams torrents only, so the one direct link is kept by the fallback.
-    const { candidates } = await sourcesClient(
-      superAdmin.headers,
-    ).listCandidates({
-      target: { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
-      mode: RequestMode.ASAP,
-    })
-    expect(candidates.map((c) => c.verdict)).toMatchObject([
-      { outcome: CandidateOutcome.KEPT_BY_FALLBACK, rank: 0 },
+    const byFallback = [{ outcome: CandidateOutcome.KEPT_BY_FALLBACK, rank: 0 }]
+    const kept = [{ outcome: CandidateOutcome.KEPT, rank: 0 }]
+
+    const download = await addJob()
+    expect(await verdicts({ jobId: download.id })).toMatchObject(kept)
+    expect(
+      await verdicts({ jobId: download.id, mode: RequestMode.ASAP }),
+    ).toMatchObject(byFallback)
+
+    await database.db.delete(cinemaDownloadJobs)
+    const playNow = await addJob({ mode: 'asap' })
+    expect(await verdicts({ jobId: playNow.id })).toMatchObject(byFallback)
+    expect(
+      await verdicts({ jobId: playNow.id, mode: RequestMode.WHEN_READY }),
+    ).toMatchObject(kept)
+  })
+
+  it('ranks by the upgrade preset under upgrade rules', async () => {
+    await addSource('tiers')
+    const request = await addJob()
+    // A request ranks by the Download preset, 1080p here. An offer above it comes last.
+    expect(await rankedHeights({ jobId: request.id })).toEqual([
+      1080, 720, 2160,
     ])
+    expect(
+      await rankedHeights({ jobId: request.id, kind: DownloadJobKind.UPGRADE }),
+    ).toEqual([2160, 1080, 720])
+
+    await database.db.delete(cinemaDownloadJobs)
+    const upgrade = await addJob({ kind: 'upgrade' })
+    expect(await rankedHeights({ jobId: upgrade.id })).toEqual([
+      2160, 1080, 720,
+    ])
+    // The mode is not read for an upgrade.
+    expect(
+      await rankedHeights({ jobId: upgrade.id, mode: RequestMode.ASAP }),
+    ).toEqual([2160, 1080, 720])
+    expect(
+      await rankedHeights({ jobId: upgrade.id, kind: DownloadJobKind.REQUEST }),
+    ).toEqual([1080, 720, 2160])
+  })
+
+  it('ranks by the stored copy preset under re-download rules', async () => {
+    await addSource('tiers')
+    const job = await addJob({ kind: 'redownload' })
+    // Nothing is stored yet, so it aims at the upgrade preset.
+    expect(await rankedHeights({ jobId: job.id })).toEqual([2160, 1080, 720])
+
+    await storeCopy('720p', 2 * HOUR_MS)
+    expect(await rankedHeights({ jobId: job.id })).toEqual([720, 1080, 2160])
+  })
+
+  it('judges sizes by the stored copy runtime under re-download rules', async () => {
+    await addSource('tiers')
+    // Against a 20 minute copy every offer is too big for its tier, so none ranks as 4K. With
+    // sizes unchecked the 4K offer would come first, as it does when nothing is stored.
+    await storeCopy('4k', HOUR_MS / 3)
+    const job = await addJob({ kind: 'redownload' })
+    expect(await rankedHeights({ jobId: job.id })).toEqual([1080, 720, 2160])
+  })
+
+  it('judges with the audio choice of the job', async () => {
+    await addSource('langs')
+    const client = sourcesClient(superAdmin.headers)
+    const verdictOf = async (jobId: string, language: string) => {
+      const { candidates } = await client.listCandidates({ jobId })
+      return candidates.find((c) => c.candidate?.streamTitle.endsWith(language))
+        ?.verdict
+    }
+    const dropped = {
+      outcome: CandidateOutcome.DROPPED,
+      dropReason: CandidateDropReason.LANGUAGE,
+    }
+
+    const plain = await addJob()
+    expect(await verdictOf(plain.id, 'English')).toMatchObject({ rank: 0 })
+    expect(await verdictOf(plain.id, 'Hindi')).toMatchObject(dropped)
+
+    await database.db.delete(cinemaDownloadJobs)
+    const hindi = await addJob({
+      audioLanguage: 'hi',
+      whenAudioMissing: 'stop',
+    })
+    expect(await verdictOf(hindi.id, 'Hindi')).toMatchObject({ rank: 0 })
+    expect(await verdictOf(hindi.id, 'English')).toMatchObject(dropped)
+  })
+
+  it('rejects a missing or unknown job', async () => {
+    await addSource('good')
+    const client = sourcesClient(superAdmin.headers)
+    expect(await codeOf(client.listCandidates({}))).toBe(Code.InvalidArgument)
+    expect(await codeOf(client.listCandidates({ jobId: randomUUID() }))).toBe(
+      Code.NotFound,
+    )
+    expect(requested).toEqual([])
   })
 
   it('is refused for a viewer', async () => {
     await addSource('good')
+    const job = await addJob()
     expect(
       await codeOf(
-        sourcesClient(viewer.headers).listCandidates({
-          target: { target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } },
-        }),
+        sourcesClient(viewer.headers).listCandidates({ jobId: job.id }),
       ),
     ).toBe(Code.PermissionDenied)
     expect(requested).toEqual([])

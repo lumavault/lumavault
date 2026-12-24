@@ -615,6 +615,19 @@ const JOB_KIND_TO_WIRE: Record<DownloadJobKindValue, DownloadJobKind> = {
   redownload: DownloadJobKind.REDOWNLOAD,
 }
 
+const JOB_KIND_FROM_WIRE = new Map(
+  Object.entries(JOB_KIND_TO_WIRE).map(
+    ([value, wire]) => [wire, value as DownloadJobKindValue] as const,
+  ),
+)
+
+/** The stored kind for a wire DownloadJobKind, or null when it is unspecified. */
+export function jobKindFromWire(
+  kind: DownloadJobKind,
+): DownloadJobKindValue | null {
+  return JOB_KIND_FROM_WIRE.get(kind) ?? null
+}
+
 const JOB_STATUS_FROM_WIRE = new Map(
   Object.entries(JOB_STATUS_TO_WIRE).map(
     ([value, wire]) => [wire, value as DownloadJobStatusValue] as const,

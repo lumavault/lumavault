@@ -65,6 +65,55 @@ export const AUTOMATIC_JOB_LABELS: Record<DownloadJobKind, string> = {
   [DownloadJobKind.REDOWNLOAD]: 'Automatic re-download',
 }
 
+/** A class of job that ranking has its own rules for: a kind and, for a request, a mode. */
+export interface RankingClass {
+  key: 'download' | 'play_now' | 'upgrade' | 'redownload'
+  kind: DownloadJobKind
+  /** Unspecified for the automatic kinds, whose rules have no mode. */
+  mode: RequestMode
+  label: string
+}
+
+/** Every class Check sources can judge by, named as the queue names its jobs. */
+export const RANKING_CLASSES: readonly RankingClass[] = [
+  {
+    key: 'download',
+    kind: DownloadJobKind.REQUEST,
+    mode: RequestMode.WHEN_READY,
+    label: MODE_LABELS[RequestMode.WHEN_READY],
+  },
+  {
+    key: 'play_now',
+    kind: DownloadJobKind.REQUEST,
+    mode: RequestMode.ASAP,
+    label: MODE_LABELS[RequestMode.ASAP],
+  },
+  {
+    key: 'upgrade',
+    kind: DownloadJobKind.UPGRADE,
+    mode: RequestMode.UNSPECIFIED,
+    label: AUTOMATIC_JOB_LABELS[DownloadJobKind.UPGRADE],
+  },
+  {
+    key: 'redownload',
+    kind: DownloadJobKind.REDOWNLOAD,
+    mode: RequestMode.UNSPECIFIED,
+    label: AUTOMATIC_JOB_LABELS[DownloadJobKind.REDOWNLOAD],
+  },
+]
+
+/** The class of a job with this kind and mode. A request with no known mode is a Download. */
+export function rankingClassOf(
+  kind: DownloadJobKind,
+  mode: RequestMode,
+): RankingClass {
+  const [download, playNow, ...automatic] = RANKING_CLASSES
+  return (
+    automatic.find((c) => c.kind === kind) ??
+    (mode === RequestMode.ASAP ? playNow! : download!)
+  )
+}
+
 export const PRIORITY_LABELS: Record<RequestPriority, string> = {
   [RequestPriority.UNSPECIFIED]: '—',
   [RequestPriority.HIGH]: 'High',

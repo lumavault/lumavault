@@ -28,6 +28,7 @@ import {
 import {
   MODE_LABELS,
   PRIORITY_LABELS,
+  rankingClassOf,
   STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import { DownloadJobLive } from '#/components/admin/cinema/sources/download-job-live'
@@ -120,6 +121,7 @@ function JobDetail({
   )
   const events = eventsQuery.data?.events ?? []
   const mode = jobMode(events)
+  const ownClass = rankingClassOf(job.kind, mode)
   // Spans still running end at the time of the latest fetch.
   const now = eventsQuery.dataUpdatedAt || Date.now()
 
@@ -181,11 +183,11 @@ function JobDetail({
         )}
         <Separator />
         <Section title="Check sources">
-          {/* Starts over at the job's mode once its log says what that is. */}
+          {/* Starts over at the job's class once its log says what its mode is. */}
           <CheckSourcesPanel
-            key={mode}
-            target={job.target}
-            initialMode={mode}
+            key={ownClass.key}
+            jobId={job.id}
+            initialClass={ownClass}
           />
         </Section>
       </div>

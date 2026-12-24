@@ -308,10 +308,19 @@ message RemoveSourceRequest {
 
 message RemoveSourceResponse {}
 
+// Asks the sources about a job's title now and judges the offers by one class of job's rules.
+// A class is a kind plus, for a request, a mode. The job's own audio choice is always used.
 message ListCandidatesRequest {
-  SourceTarget target = 1;
-  // Ranking rules to judge the offers by. Unspecified is treated as Download.
+  reserved 1;
+  reserved "target";
+  // The request mode to judge by, read only when the kind is a request. Unspecified is the job's
+  // own mode.
   RequestMode mode = 2;
+  string job_id = 3;
+  // The kind of job whose rules judge the offers. Unspecified is the job's own kind. Upgrade and
+  // re-download rules rank by the preset such a job aims at, and skip the checks those jobs run
+  // against the stored copy after ranking.
+  DownloadJobKind kind = 4;
 }
 
 message ListCandidatesResponse {
