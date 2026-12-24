@@ -44,6 +44,11 @@ public final class CinemaPlayerCoordinator {
     public func replaceTarget(_ nextTarget: PlaybackTarget) {
         target = nextTarget
         startsFromBeginning = false
+        // The router follows too, so a restore from Picture in Picture opens the episode now
+        // playing and not the one the player was started with.
+        #if os(iOS)
+        router?.activePlayback = nextTarget
+        #endif
     }
 
     public func didStartPictureInPicture() {
