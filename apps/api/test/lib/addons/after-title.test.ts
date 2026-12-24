@@ -152,6 +152,15 @@ describe('format words after the title', () => {
       2025,
       'Star.Trek.Section.31.AMZN.WEB-DL.720p.x264.seleZen.mkv',
     ],
+    // Codec and audio names written in two parts, or joined to a channel count.
+    ['Akira', 1988, 'Akira BR Rip 720p AAC- Treez (Kingdom Release)'],
+    ['Snowpiercer', 2013, 'SnowPiercer DTS5.1 1080p BDRemux ГаражДубляж.mkv'],
+    [
+      'Seven Pounds',
+      2008,
+      'Seven Pounds DD5.1 (DVD5)(o.a nl subs) 2008 FULL RETAIL TBS',
+    ],
+    ['Seven Pounds', 2008, 'Seven Pounds[2008]AC-3(5.1)ENG[UKB-RG Xvid]-keltz'],
   ])('matches %s (%i) in %s', (title, year, name) => {
     expect(matchesTitle([name], movie(title, year))).toBe(true)
   })
@@ -205,6 +214,17 @@ describe('the year after a movie title', () => {
         movie('Tomorrowland', 2015),
       ),
     ).toBe(false)
+  })
+
+  it.each([
+    'Dune.WEB-DL.1984.1080p.x264',
+    'Dune.BD.Rip.1984.1080p.x264',
+    'Dune.DTS-HD.MA.1984.1080p.x264',
+    'Dune.DD5.1.1984.1080p.x264',
+    'Dune.H.264.1984.1080p',
+  ])('must fit past a release word written in two parts, as in %s', (name) => {
+    expect(matchesTitle([name], movie('Dune', 2021))).toBe(false)
+    expect(matchesTitle([name], movie('Dune', 1984))).toBe(true)
   })
 
   it('is not checked for a show, or for a movie with no known year', () => {

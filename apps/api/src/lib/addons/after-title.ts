@@ -93,7 +93,8 @@ const RELEASE_WORDS: ReadonlySet<string> = new Set([
 ])
 
 // Release words written as more than one word, read only as the whole phrase. Special alone
-// is not an edition, so Law and Order does not match Law and Order Special Victims Unit.
+// is not an edition, so Law and Order does not match Law and Order Special Victims Unit. A
+// longer phrase stands before a shorter one that starts it.
 const RELEASE_PHRASES: ReadonlyArray<readonly string[]> = [
   ['directors', 'cut'],
   ['theatrical', 'cut'],
@@ -104,8 +105,33 @@ const RELEASE_PHRASES: ReadonlyArray<readonly string[]> = [
   ['limited', 'edition'],
   ['anniversary', 'edition'],
   ['open', 'matte'],
+  // Words above that names also write in two parts, as in WEB-DL, so the walk to the year
+  // does not end at the second part.
   ['blu', 'ray'],
+  ['web', 'dl'],
+  ['web', 'rip'],
+  ['bd', 'rip'],
+  ['br', 'rip'],
+  ['dvd', 'rip'],
+  ['dvd', 'scr'],
+  ['hd', 'rip'],
+  ['hd', 'tv'],
+  ['h', '264'],
+  ['h', '265'],
+  ['x', '264'],
+  ['x', '265'],
+  ['dts', 'hd', 'ma'],
+  ['true', 'hd'],
+  ['e', 'ac', '3'],
+  ['ac', '3'],
+  ['dolby', 'digital', 'plus'],
+  ['dolby', 'digital'],
 ]
+
+// An audio name, alone or joined to the first digit of its channel count as in DD5.1.
+const AUDIO_RE = /^(?:dd|ddp|ac3|eac3|aac|dts|truehd|flac|opus)([1-7])?$/
+const CHANNELS_RE = /^[1-7]$/
+const SUB_CHANNELS_RE = /^[01]$/
 
 // The count before Anniversary, as in 10th Anniversary.
 const ORDINAL_RE = /^\d{1,3}(?:st|nd|rd|th)$/
@@ -172,7 +198,26 @@ function releaseWordLength(got: string[], at: number): number {
   if (phrase) {
     return phrase.length
   }
-  return RELEASE_WORDS.has(word) || PICTURE_SIZE_RE.test(word) ? 1 : 0
+  return (
+    audioLength(got, at) ||
+    (RELEASE_WORDS.has(word) || PICTURE_SIZE_RE.test(word) ? 1 : 0)
+  )
+}
+
+// How many words an audio name and its channel count take: DD5.1, DDP 5.1 and AAC2.0 all
+// name a track, and the count must not end the walk to the year.
+function audioLength(got: string[], at: number): number {
+  const audio = AUDIO_RE.exec(got[at] ?? '')
+  if (!audio) {
+    return 0
+  }
+  if (audio[1]) {
+    return SUB_CHANNELS_RE.test(got[at + 1] ?? '') ? 2 : 1
+  }
+  const hasCount =
+    CHANNELS_RE.test(got[at + 1] ?? '') &&
+    SUB_CHANNELS_RE.test(got[at + 2] ?? '')
+  return hasCount ? 3 : 1
 }
 
 function episodeLength(word: string, wanted: WantedTitle): number {
