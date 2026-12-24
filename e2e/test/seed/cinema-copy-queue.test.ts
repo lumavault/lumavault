@@ -39,7 +39,8 @@ describe('cinema-copy-queue seed scenario', () => {
             signal: AbortSignal.any([stop.signal, AbortSignal.timeout(60_000)]),
           },
         )) {
-          const [film, , upgrade] = downloader?.copyQueue ?? []
+          const [film, saving, , upgrade, savingUpgrade] =
+            downloader?.copyQueue ?? []
           if (!film?.percent) continue
           expect(film).toMatchObject({
             displayTitle: 'Seed Copies Film (2021)',
@@ -49,7 +50,22 @@ describe('cinema-copy-queue seed scenario', () => {
             displayTitle: 'Seed Copies Upgrade (2019)',
             step: CopyQueueStep.WAITING,
           })
-          expect(jobs[0]?.copy?.kind).toBe(CopyKind.H264_1080P)
+          expect(jobs.some((j) => j.copy?.kind === CopyKind.H264_1080P)).toBe(
+            true,
+          )
+          expect(saving?.files.map((file) => file.kind)).toEqual([
+            CopyKind.H264_1080P,
+            CopyKind.H264_720P,
+            CopyKind.H264_480P,
+          ])
+          expect(savingUpgrade?.files.map((file) => file.kind)).toEqual([
+            CopyKind.UNSPECIFIED,
+            CopyKind.H264_1080P,
+            CopyKind.H264_720P,
+          ])
+          for (const { files } of [saving!, savingUpgrade!]) {
+            expect(files.filter((file) => file.progress)).toHaveLength(1)
+          }
           break
         }
       } finally {
@@ -60,12 +76,13 @@ describe('cinema-copy-queue seed scenario', () => {
     const { jobs } = await cinemaSources.listDownloadJobs({
       statuses: [DownloadJobStatus.DOWNLOADING],
     })
-    expect(jobs).toMatchObject([
-      { kind: DownloadJobKind.UPGRADE, step: DownloadStep.WAITING_FOR_COPIES },
-    ])
+    expect(jobs).toHaveLength(2)
+    expect(jobs.every((j) => j.kind === DownloadJobKind.UPGRADE)).toBe(true)
+    const waiting = jobs.find((j) => j.step === DownloadStep.WAITING_FOR_COPIES)
+    expect(jobs.some((j) => j.step === DownloadStep.SAVING)).toBe(true)
     // The second run replaced the first one's history, and its reports added nothing to it.
     const { events } = await cinemaSources.getDownloadJobEvents({
-      jobId: jobs[0]!.id,
+      jobId: waiting!.id,
     })
     expect(events).toHaveLength(8)
   }, 240_000)

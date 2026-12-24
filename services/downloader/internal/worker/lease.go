@@ -33,6 +33,8 @@ type lease struct {
 	conversion *conversion
 	// saving is set at the Saving step once the files to save are known.
 	saving *saving
+	// file is the copy queue's file that the bytes of saving count toward too, nil for none.
+	file *fileSave
 	// copying is set once the job's copies are being made, also while their encode waits.
 	copying *copying
 	// tickets are the upload tickets for the job's quality copies under this lease.
@@ -89,6 +91,7 @@ func (l *lease) reset(task *cinemav1.DownloadTask) {
 	l.swarm = nil
 	l.conversion = nil
 	l.saving = nil
+	l.file = nil
 	l.copying = nil
 	l.tickets = nil
 }
@@ -209,7 +212,40 @@ func (l *lease) converted(done, length time.Duration) {
 func (l *lease) savingPhase(phase cinemav1.SavingPhase, total uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.setFile(nil)
 	l.saving = &saving{phase: phase, total: total}
+}
+
+// savingFile starts f's part of the current saving pass, unless it is on already. The file before it
+// waits again.
+func (l *lease) savingFile(f *fileSave) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.setFile(f)
+}
+
+// setFile is savingFile for callers that hold mu.
+func (l *lease) setFile(f *fileSave) {
+	if f == l.file {
+		return
+	}
+	if l.file != nil {
+		l.file.wait()
+	}
+	if f != nil {
+		f.start(l.saving.phase)
+	}
+	l.file = f
+}
+
+// fileStored ends the current file's part of the pass, once all of it is stored.
+func (l *lease) fileStored() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file != nil {
+		l.file.finish()
+		l.file = nil
+	}
 }
 
 // saved adds bytes hashed or stored to the current saving pass. It is the progress function of
@@ -219,6 +255,9 @@ func (l *lease) saved(bytes int64) {
 	defer l.mu.Unlock()
 	if l.saving != nil && bytes > 0 {
 		l.saving.done += uint64(bytes)
+		if l.file != nil {
+			l.file.add(bytes)
+		}
 	}
 }
 
@@ -284,6 +323,9 @@ func (l *lease) rewindSaved(done uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.saving != nil {
+		if l.file != nil {
+			l.file.add(int64(done) - int64(l.saving.done))
+		}
 		l.saving.done = done
 	}
 }

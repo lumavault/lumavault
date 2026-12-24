@@ -669,7 +669,7 @@ func (w *Worker) store(ctx context.Context, task *cinemav1.DownloadTask, dir, sr
 	}
 
 	lease.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_SAVING)
-	plans, err := planFiles(savedFiles(hls), lease)
+	plans, err := planFiles(savedFiles(hls), nil, lease)
 	if err != nil {
 		return nil, retryable(err)
 	}
@@ -733,8 +733,9 @@ type plannedFiles struct {
 }
 
 // planFiles hashes every file before any upload, since each ticket is bound to its file's
-// manifest, and reports the bytes hashed as the Saving step's hashing pass.
-func planFiles(paths []string, lease *lease) (plannedFiles, error) {
+// manifest, and reports the bytes hashed as the Saving step's hashing pass. files, when set, has the
+// copy queue's file that each path counts toward.
+func planFiles(paths []string, files map[string]*fileSave, lease *lease) (plannedFiles, error) {
 	out := plannedFiles{byPath: make(map[string]upload.Plan, len(paths))}
 	for _, p := range paths {
 		info, err := os.Stat(p)
@@ -745,6 +746,7 @@ func planFiles(paths []string, lease *lease) (plannedFiles, error) {
 	}
 	lease.savingPhase(cinemav1.SavingPhase_SAVING_PHASE_HASHING, out.total)
 	for _, p := range paths {
+		lease.savingFile(files[p])
 		plan, err := upload.PlanFile(p, lease.saved)
 		if err != nil {
 			return plannedFiles{}, err

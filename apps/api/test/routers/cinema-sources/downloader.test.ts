@@ -2864,6 +2864,18 @@ describe('live stats', () => {
       percent: 42,
       secondsLeft: 3_900,
     }
+    const progress = {
+      phase: SavingPhase.UPLOADING,
+      doneBytes: 400n,
+      totalBytes: 1000n,
+      bytesPerSecond: 50n,
+      secondsLeft: 12,
+    }
+    const files = [
+      { kind: CopyKind.UNSPECIFIED, storedInSeconds: 95 },
+      { kind: CopyKind.H264_1080P, progress },
+      { kind: CopyKind.H264_720P },
+    ]
     const report = (
       copyQueue: MessageInitShape<typeof CopyQueueEntrySchema>[],
     ) =>
@@ -2876,7 +2888,13 @@ describe('live stats', () => {
       { ...entry, jobId: '00000000-0000-4000-8000-000000000000' },
       { ...entry, jobId: 'not-a-job' },
       { ...entry, percent: 101 },
+      {
+        jobId,
+        step: CopyQueueStep.SAVING,
+        files: [{ progress: { ...progress, doneBytes: 1001n } }],
+      },
       { jobId, step: CopyQueueStep.WAITING, kinds: [CopyKind.H264_480P] },
+      { jobId, step: CopyQueueStep.SAVING, files },
     ])
     const abort = new AbortController()
     try {
@@ -2892,7 +2910,9 @@ describe('live stats', () => {
           step: CopyQueueStep.WAITING,
           kinds: [CopyKind.H264_480P],
           laterKinds: [],
+          files: [],
         },
+        { jobId, step: CopyQueueStep.SAVING, files },
       ])
     } finally {
       abort.abort()

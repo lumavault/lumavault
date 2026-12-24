@@ -4,7 +4,9 @@ import {
   CopyKind,
   CopyQueueStep,
   DownloadStep,
+  SavingPhase,
   type CopyQueueEntrySchema,
+  type CopyQueueFileSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import pg from 'pg'
 
@@ -16,6 +18,11 @@ const GIB = 1024n ** 3n
 const REPORT_MS = 1_000
 // How long the made-up downloader takes for one encode.
 const ENCODE_SECONDS = 60
+// How much it hashes and uploads a second.
+const SAVE_SPEED = {
+  [SavingPhase.HASHING]: 2n * GIB,
+  [SavingPhase.UPLOADING]: GIB / 2n,
+}
 
 // Fixed IDs, so a second run takes over the same jobs. The TMDB IDs are far above real ones.
 const FILM = {
@@ -33,6 +40,19 @@ const UPGRADE = {
   tmdbId: 990_000_103,
   title: 'Seed Copies Upgrade (2019)',
   leaseToken: '5eed0545-0000-4000-8000-0000000000aa',
+  step: 'waiting_for_copies',
+}
+const SAVING_FILM = {
+  id: '5eed0545-0000-4000-8000-000000000004',
+  tmdbId: 990_000_104,
+  title: 'Seed Copies Saving Film (2020)',
+}
+const SAVING_UPGRADE = {
+  id: '5eed0545-0000-4000-8000-000000000005',
+  tmdbId: 990_000_105,
+  title: 'Seed Copies Saving Upgrade (2017)',
+  leaseToken: '5eed0545-0000-4000-8000-0000000000bb',
+  step: 'saving',
 }
 
 const H264 = [CopyKind.H264_1080P, CopyKind.H264_720P, CopyKind.H264_480P]
@@ -55,7 +75,7 @@ async function addJobs(databaseUrl: string): Promise<void> {
   const db = new pg.Client({ connectionString: databaseUrl })
   await db.connect()
   try {
-    for (const { id, tmdbId, title } of [FILM, SECOND_FILM]) {
+    for (const { id, tmdbId, title } of [FILM, SECOND_FILM, SAVING_FILM]) {
       await db.query(
         `insert into cinema.download_jobs
            (id, tmdb_movie_id, display_title, priority, status, candidates)
@@ -65,33 +85,36 @@ async function addJobs(databaseUrl: string): Promise<void> {
       )
     }
     // An earlier run's lease has expired, so the job may be queued again or given up by now.
-    await db.query(
-      `insert into cinema.download_jobs
-         (id, tmdb_movie_id, display_title, priority, kind, status, candidates,
-          downloader_step, lease_token, lease_expires_at, created_at)
-       values ($1, $2, $3, 'low', 'upgrade', 'downloading', $4, 'waiting_for_copies', $5,
-               now() + interval '1 minute', now() - interval '3 hours')
-       on conflict (id) do update set
-         status = excluded.status, attempts = 0, lease_expirations = 0, error = null,
-         downloader_step = excluded.downloader_step, lease_token = excluded.lease_token,
-         lease_expires_at = excluded.lease_expires_at, created_at = excluded.created_at`,
-      [
-        UPGRADE.id,
-        UPGRADE.tmdbId,
-        UPGRADE.title,
-        JSON.stringify([
-          {
-            sourceId: 'seed',
-            sourceName: 'Seed',
-            streamTitle: 'Seed.Copies.Upgrade.2019.2160p.mkv',
-            transport: 'https',
-            httpsUrl: 'https://seed.invalid/upgrade.mkv',
-            resolutionHeight: 2160,
-          },
-        ]),
-        UPGRADE.leaseToken,
-      ],
-    )
+    for (const upgrade of [UPGRADE, SAVING_UPGRADE]) {
+      await db.query(
+        `insert into cinema.download_jobs
+           (id, tmdb_movie_id, display_title, priority, kind, status, candidates,
+            downloader_step, lease_token, lease_expires_at, created_at)
+         values ($1, $2, $3, 'low', 'upgrade', 'downloading', $4, $5, $6,
+                 now() + interval '1 minute', now() - interval '3 hours')
+         on conflict (id) do update set
+           status = excluded.status, attempts = 0, lease_expirations = 0, error = null,
+           downloader_step = excluded.downloader_step, lease_token = excluded.lease_token,
+           lease_expires_at = excluded.lease_expires_at, created_at = excluded.created_at`,
+        [
+          upgrade.id,
+          upgrade.tmdbId,
+          upgrade.title,
+          JSON.stringify([
+            {
+              sourceId: 'seed',
+              sourceName: 'Seed',
+              streamTitle: 'Seed.Copies.Upgrade.2019.2160p.mkv',
+              transport: 'https',
+              httpsUrl: 'https://seed.invalid/upgrade.mkv',
+              resolutionHeight: 2160,
+            },
+          ]),
+          upgrade.step,
+          upgrade.leaseToken,
+        ],
+      )
+    }
     // Replaces an earlier run's history.
     await db.query('delete from cinema.download_job_events where job_id = $1', [
       UPGRADE.id,
@@ -108,7 +131,73 @@ async function addJobs(databaseUrl: string): Promise<void> {
   }
 }
 
-/** The copy queue after this many seconds: the film's two encodes over and over, with the rest waiting. */
+type SavingPass = SavingPhase.HASHING | SavingPhase.UPLOADING
+
+// What each saving title stores, and its passes in the order the downloader makes them: a new title
+// saves one copy after the other, and an upgrade hashes every file before it uploads any.
+const FILM_FILES = [
+  { kind: CopyKind.H264_1080P, bytes: 8n * GIB },
+  { kind: CopyKind.H264_720P, bytes: 4n * GIB },
+  { kind: CopyKind.H264_480P, bytes: 2n * GIB },
+]
+const FILM_PASSES = FILM_FILES.flatMap((_, file) => [
+  { file, phase: SavingPhase.HASHING as const },
+  { file, phase: SavingPhase.UPLOADING as const },
+])
+const UPGRADE_FILES = [
+  // The original, with its audio.
+  { kind: CopyKind.UNSPECIFIED, bytes: 16n * GIB },
+  { kind: CopyKind.H264_1080P, bytes: 6n * GIB },
+  { kind: CopyKind.H264_720P, bytes: 2n * GIB },
+]
+const UPGRADE_PASSES = (
+  [SavingPhase.HASHING, SavingPhase.UPLOADING] as const
+).flatMap((phase) => UPGRADE_FILES.map((_, file) => ({ file, phase })))
+
+/** A save's files after this many seconds, over and over. */
+function savingFilesAt(
+  seconds: number,
+  files: { kind: CopyKind; bytes: bigint }[],
+  passes: { file: number; phase: SavingPass }[],
+): MessageInitShape<typeof CopyQueueFileSchema>[] {
+  const lengths = passes.map(({ file, phase }) =>
+    Number(files[file]!.bytes / SAVE_SPEED[phase]),
+  )
+  let left = seconds % lengths.reduce((sum, length) => sum + length, 0)
+  const now = lengths.findIndex((length) => {
+    if (left < length) return true
+    left -= length
+    return false
+  })
+  return files.map(({ kind, bytes }, file) => {
+    if (passes[now]!.file === file) {
+      const { phase } = passes[now]!
+      return {
+        kind,
+        progress: {
+          phase,
+          doneBytes: BigInt(left) * SAVE_SPEED[phase],
+          totalBytes: bytes,
+          bytesPerSecond: SAVE_SPEED[phase],
+          secondsLeft: lengths[now]! - left,
+        },
+      }
+    }
+    if (passes.some((pass, i) => i > now && pass.file === file)) {
+      return { kind }
+    }
+    const storedInSeconds = lengths.reduce(
+      (sum, length, i) => (passes[i]!.file === file ? sum + length : sum),
+      0,
+    )
+    return { kind, storedInSeconds }
+  })
+}
+
+/**
+ * The copy queue after this many seconds: the film's two encodes and the saves of two other titles
+ * over and over, with the rest waiting.
+ */
 function copyQueueAt(
   seconds: number,
 ): MessageInitShape<typeof CopyQueueEntrySchema>[] {
@@ -124,6 +213,13 @@ function copyQueueAt(
       // As long as a real film takes, a minute for each second here.
       secondsLeft: left * 60,
     },
+    {
+      jobId: SAVING_FILM.id,
+      step: CopyQueueStep.SAVING,
+      kinds: H264,
+      laterKinds: HEVC,
+      files: savingFilesAt(seconds, FILM_FILES, FILM_PASSES),
+    },
     { jobId: SECOND_FILM.id, step: CopyQueueStep.WAITING, kinds: H264 },
     {
       jobId: UPGRADE.id,
@@ -131,6 +227,12 @@ function copyQueueAt(
       kinds: H264,
       laterKinds: HEVC,
       percent: 35,
+    },
+    {
+      jobId: SAVING_UPGRADE.id,
+      step: CopyQueueStep.SAVING,
+      kinds: [CopyKind.H264_1080P, CopyKind.H264_720P],
+      files: savingFilesAt(seconds, UPGRADE_FILES, UPGRADE_PASSES),
     },
   ]
 }
@@ -149,9 +251,9 @@ const DOWNLOADER = {
 }
 
 /**
- * Stands in for a downloader that makes quality copies: a film being encoded, another waiting, and
- * an upgrade paused behind them. The API forgets a downloader's status after 30 seconds,
- * so this reports every second until Ctrl-C.
+ * Stands in for a downloader that makes quality copies: a film being encoded, another waiting, an
+ * upgrade paused behind them, and a film and an upgrade being saved. The API forgets a downloader's
+ * status after 30 seconds, so this reports every second until Ctrl-C.
  */
 export async function cinemaCopyQueue(ctx: SeedContext): Promise<void> {
   if (!LOOPBACK_HOSTS.has(new URL(ctx.databaseUrl).hostname)) {
@@ -162,17 +264,28 @@ export async function cinemaCopyQueue(ctx: SeedContext): Promise<void> {
   ctx.log(`Reporting copy work to ${ctx.portalUrl}. Press Ctrl-C to stop.`)
 
   for (let seconds = 0; !ctx.signal?.aborted; seconds++) {
-    const { cancelled } = await cinemaSources.reportDownloadProgress({
-      jobId: UPGRADE.id,
-      leaseToken: UPGRADE.leaseToken,
-      downloadedBytes: 24n * GIB,
-      totalBytes: 24n * GIB,
-      step: DownloadStep.WAITING_FOR_COPIES,
-      copy: { kind: CopyKind.H264_1080P, percent: 35 },
-      downloader: { ...DOWNLOADER, copyQueue: copyQueueAt(seconds) },
-    })
-    if (cancelled) {
-      ctx.log('The upgrade was cancelled, so there is nothing left to report')
+    const downloader = { ...DOWNLOADER, copyQueue: copyQueueAt(seconds) }
+    const reports = await Promise.all([
+      cinemaSources.reportDownloadProgress({
+        jobId: UPGRADE.id,
+        leaseToken: UPGRADE.leaseToken,
+        downloadedBytes: 24n * GIB,
+        totalBytes: 24n * GIB,
+        step: DownloadStep.WAITING_FOR_COPIES,
+        copy: { kind: CopyKind.H264_1080P, percent: 35 },
+        downloader,
+      }),
+      cinemaSources.reportDownloadProgress({
+        jobId: SAVING_UPGRADE.id,
+        leaseToken: SAVING_UPGRADE.leaseToken,
+        downloadedBytes: 16n * GIB,
+        totalBytes: 16n * GIB,
+        step: DownloadStep.SAVING,
+        downloader,
+      }),
+    ])
+    if (reports.some(({ cancelled }) => cancelled)) {
+      ctx.log('An upgrade was cancelled, so there is nothing left to report')
       return
     }
     await sleep(REPORT_MS)

@@ -1,0 +1,126 @@
+package worker
+
+import (
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
+	"github.com/lumavault/lumavault/services/downloader/internal/convert"
+)
+
+// fileSave is how far one file of a title in the copy queue is through its save: a quality copy, or
+// an upgrade's original, which counts its video and audio files as one.
+type fileSave struct {
+	// kind is unspecified for an original.
+	kind  cinemav1.CopyKind
+	total uint64
+
+	mu sync.Mutex
+	// pass is set while the file is hashed or uploaded, and nil while it waits and once it is stored.
+	pass    *saving
+	started time.Time
+	// took is the time spent in the passes that ended.
+	took   time.Duration
+	stored bool
+}
+
+func newFileSave(kind cinemav1.CopyKind, paths ...string) *fileSave {
+	f := &fileSave{kind: kind}
+	for _, p := range paths {
+		// A file that cannot be read fails the save itself.
+		if info, err := os.Stat(p); err == nil {
+			f.total += uint64(info.Size())
+		}
+	}
+	return f
+}
+
+// start begins a pass over the file, from zero.
+func (f *fileSave) start(phase cinemav1.SavingPhase) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.end(false)
+	f.pass, f.started = &saving{phase: phase, total: f.total}, time.Now()
+}
+
+// wait ends the current pass, if any, and shows the file as waiting for its turn.
+func (f *fileSave) wait() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.end(false)
+}
+
+// finish ends the current pass and shows the file as stored.
+func (f *fileSave) finish() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.end(true)
+}
+
+// end is wait and finish for callers that hold mu.
+func (f *fileSave) end(stored bool) {
+	if f.pass != nil {
+		f.took += time.Since(f.started)
+	}
+	f.pass, f.stored = nil, stored
+}
+
+// add counts bytes hashed or stored in the current pass. A negative count takes back those of an
+// upload that starts again.
+func (f *fileSave) add(bytes int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pass != nil {
+		f.pass.done = uint64(max(0, int64(f.pass.done)+bytes))
+	}
+}
+
+// status is what the queue's status says of the file. Each call adds a sample to its speed.
+func (f *fileSave) status() *cinemav1.CopyQueueFile {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := &cinemav1.CopyQueueFile{Kind: f.kind}
+	switch p := f.pass; {
+	case p != nil:
+		p.meter.add(time.Now(), p.done)
+		s.Progress = savingProgress(&p.meter, p.phase, p.done, p.total)
+	case f.stored:
+		took := uint32(f.took.Round(time.Second).Seconds())
+		s.StoredInSeconds = &took
+	}
+	return s
+}
+
+// startSaving shows e as storing its finished copies, after the files of an upgrade's original.
+// Copies stored since e last did something else stay listed.
+func (q *copyQueue) startSaving(e *copyEntry, original []string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if e.state != copySaving {
+		e.files = nil
+		if len(original) > 0 {
+			e.files = append(e.files, newFileSave(cinemav1.CopyKind_COPY_KIND_UNSPECIFIED, original...))
+		}
+		for _, c := range e.Copies {
+			if c.File != "" {
+				e.files = append(e.files, newFileSave(c.Kind, e.path(c.File)))
+			}
+		}
+	}
+	e.show(copySaving, convert.CopyStats{})
+	q.signal()
+}
+
+// file is the listed file of this kind.
+func (e *copyEntry) file(kind cinemav1.CopyKind) *fileSave {
+	return e.files[slices.IndexFunc(e.files, func(f *fileSave) bool { return f.kind == kind })]
+}
+
+// dropFile takes a copy that will not be stored off the list.
+func (q *copyQueue) dropFile(e *copyEntry, kind cinemav1.CopyKind) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	e.files = slices.DeleteFunc(e.files, func(f *fileSave) bool { return f.kind == kind })
+}

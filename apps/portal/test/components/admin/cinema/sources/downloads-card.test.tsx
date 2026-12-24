@@ -880,20 +880,8 @@ describe('Live download stats', () => {
     ).toBeInTheDocument()
     expect(screen.getAllByText('Idle')).toHaveLength(5)
 
-    // Its files are stored with the job's own progress.
+    // Each file it stores has a bar of its own.
     calls.stream.message = {
-      jobs: [
-        {
-          jobId: 'job-dune',
-          saving: {
-            phase: SavingPhase.UPLOADING,
-            doneBytes: 3n * GIB,
-            totalBytes: 12n * GIB,
-            bytesPerSecond: 50n * MIB,
-            secondsLeft: 240,
-          },
-        },
-      ],
       downloader: {
         ...DOWNLOADER,
         copyQueue: [
@@ -902,16 +890,42 @@ describe('Live download stats', () => {
             displayTitle: 'Dune (2021)',
             step: CopyQueueStep.SAVING,
             kinds: h264,
+            files: [
+              { storedInSeconds: 252 },
+              {
+                kind: CopyKind.H264_1080P,
+                progress: {
+                  phase: SavingPhase.UPLOADING,
+                  doneBytes: 3n * GIB,
+                  totalBytes: 12n * GIB,
+                  bytesPerSecond: 50n * MIB,
+                  secondsLeft: 240,
+                },
+              },
+              { kind: CopyKind.H264_720P },
+            ],
           },
         ],
       },
     }
     await advance(1_000)
     expect(await within(dune).findByText('Saving')).toBeInTheDocument()
-    expect(
-      within(dune).getByText('Uploading 3 GB of 12 GB'),
-    ).toBeInTheDocument()
-    expect(dune).toHaveTextContent('25% · 50 MB/s · 4 min left')
+    const file = (name: string) =>
+      within(within(dune).getByRole('listitem', { name }))
+    expect(file('Original').getByText(/Stored in 4 min 12 s/)).toBeVisible()
+    expect(file('Original').queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(file('1080p').getByText(/Uploading 3 GB of 12 GB/)).toBeVisible()
+    expect(file('1080p').getByText(/50 MB\/s · 4 min left/)).toBeVisible()
+    expect(file('1080p').getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '25',
+    )
+    // A file that waits for its turn has a bar and no number.
+    expect(file('720p').getByText(/Waiting/)).toBeVisible()
+    expect(file('720p').getByRole('progressbar')).not.toHaveAttribute(
+      'aria-valuenow',
+    )
+    expect(file('720p').queryByText(/%/)).not.toBeInTheDocument()
     expect(heat).not.toBeInTheDocument()
 
     fireEvent.click(

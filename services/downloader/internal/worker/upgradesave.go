@@ -20,6 +20,8 @@ type upgradeFile struct {
 	path string
 	// copyKind is set for a quality copy.
 	copyKind cinemav1.CopyKind
+	// save is the progress the file counts toward. The video and audio files share one.
+	save *fileSave
 	// use puts the stored object into the finish.
 	use func(finish *cinemav1.FinishDownloadJobRequest, objectID string)
 
@@ -48,17 +50,29 @@ func (w *Worker) newUpgradeSave(e *copyEntry, l *lease) (*upgradeSave, error) {
 			files = append(files, &upgradeFile{path: e.path(a.Fallback), use: func(r *cinemav1.FinishDownloadJobRequest, id string) { r.AudioTracks[i].AacFallbackObjectId = id }})
 		}
 	}
+	var original []string
+	for _, f := range files {
+		original = append(original, f.path)
+	}
+	w.copies.startSaving(e, original)
 	for _, c := range e.Copies {
 		files = append(files, &upgradeFile{path: e.path(c.File), copyKind: c.Kind, use: func(r *cinemav1.FinishDownloadJobRequest, id string) {
 			r.Copies = append(r.Copies, &cinemav1.FinishedCopy{Kind: c.Kind, ObjectId: id})
 		}})
 	}
 	paths := make([]string, len(files))
+	saves := make(map[string]*fileSave, len(files))
 	for i, f := range files {
-		paths[i] = f.path
+		f.save = e.file(f.copyKind)
+		paths[i], saves[f.path] = f.path, f.save
 	}
-	plans, err := planFiles(paths, l)
+	plans, err := planFiles(paths, saves, l)
 	return &upgradeSave{entry: e, plans: plans, files: files}, err
+}
+
+// stored reports whether every file that counts toward save is stored.
+func (s *upgradeSave) stored(save *fileSave) bool {
+	return !slices.ContainsFunc(s.files, func(f *upgradeFile) bool { return f.save == save && f.stale() })
 }
 
 // saveUpgrade stores the files not stored lately, then finishes the job with all of them. A file or
@@ -68,8 +82,16 @@ func (w *Worker) saveUpgrade(ctx context.Context, s *upgradeSave, l *lease, log 
 	// Waiting for room can take so long that the first files must be stored again.
 	for slices.ContainsFunc(s.files, (*upgradeFile).stale) {
 		l.savingPhase(cinemav1.SavingPhase_SAVING_PHASE_UPLOADING, s.plans.total)
+		for _, f := range s.files {
+			if f.stale() {
+				f.save.wait()
+			}
+		}
 		for _, f := range slices.Clone(s.files) {
 			plan := s.plans.byPath[f.path]
+			if !s.stored(f.save) {
+				l.savingFile(f.save)
+			}
 			if !f.stale() {
 				l.saved(plan.SizeBytes)
 				continue
@@ -81,6 +103,7 @@ func (w *Worker) saveUpgrade(ctx context.Context, s *upgradeSave, l *lease, log 
 				e.Copies = slices.Delete(e.Copies, i, i+1)
 				e.Upgrade.Skipped = append(e.Upgrade.Skipped, queuedSkip{Kind: f.copyKind, Reason: reason, Error: err.Error()})
 				w.saveEntry(e, log)
+				w.copies.dropFile(e, f.copyKind)
 				log.Warn("copy skipped", "kind", f.copyKind.String(), "reason", reason.String(), "err", err)
 				s.files = slices.DeleteFunc(s.files, func(other *upgradeFile) bool { return other == f })
 				continue
@@ -89,6 +112,9 @@ func (w *Worker) saveUpgrade(ctx context.Context, s *upgradeSave, l *lease, log 
 				return nil, err
 			}
 			f.objectID, f.storedAt = id, time.Now()
+			if s.stored(f.save) {
+				l.fileStored()
+			}
 		}
 	}
 

@@ -1330,11 +1330,11 @@ enum SavingPhase {
   SAVING_PHASE_UPLOADING = 2;
 }
 
-// How far the Saving step is through every file the job stores: the converted file, its HLS
-// video, and each audio piece and fallback. Never sent to viewers.
+// How far the Saving step is through the files it stores: every file of a job together, or one file
+// of a title in the copy queue. Never sent to viewers.
 message SavingProgress {
   SavingPhase phase = 1;
-  // Bytes done in this phase, out of the size of all the files.
+  // Bytes done in this phase, out of the size of those files.
   uint64 done_bytes = 2;
   uint64 total_bytes = 3;
   // Speed over the last few seconds.
@@ -1430,6 +1430,19 @@ message CopyQueueEntry {
   optional uint32 percent = 6;
   // Time left for the current encode only. Unset until its speed is known, and while it waits.
   optional uint32 seconds_left = 7;
+  // Each file of the current save, in the order they are stored. Empty outside the Saving step.
+  repeated CopyQueueFile files = 8;
+}
+
+// How far one file of a title is through its save. With neither field set below, it waits for its
+// turn.
+message CopyQueueFile {
+  // Unset for an upgrade's or re-download's original, which counts its audio too.
+  CopyKind kind = 1;
+  // Set while the file is hashed or uploaded, each counted from 0.
+  SavingProgress progress = 2;
+  // How long hashing and uploading it took. Set once it is stored.
+  optional uint32 stored_in_seconds = 3;
 }
 
 // A job's average speed per 5 seconds over the last 10 minutes.

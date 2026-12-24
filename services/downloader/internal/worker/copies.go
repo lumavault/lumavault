@@ -177,11 +177,16 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 			}
 			continue
 		}
-		w.copies.setState(e, copySaving)
+		w.copies.startSaving(e, nil)
 		path := filepath.Join(e.dir, c.File)
-		err := w.addCopy(ctx, e, c.Kind, path, log)
+		file := e.file(c.Kind)
+		err := w.addCopy(ctx, e, file, path, log)
+		if err != nil {
+			w.copies.dropFile(e, c.Kind)
+		}
 		switch {
 		case err == nil:
+			file.finish()
 			log.Info("copy added", "kind", c.Kind.String())
 		case ctx.Err() != nil:
 			return err
@@ -328,9 +333,12 @@ func logCopyStats(log *slog.Logger, msg string, s convert.CopyStats) {
 		"encoder", s.Encoder, "speed", speed, "started_over", s.StartedOver)
 }
 
-// addCopy uploads one encoded copy and adds it to the file its job stored.
-func (w *Worker) addCopy(ctx context.Context, e *copyEntry, kind cinemav1.CopyKind, path string, log *slog.Logger) error {
-	plan, err := upload.PlanFile(path, nil)
+// addCopy uploads one encoded copy, counting its progress in file, and adds it to the file its job
+// stored.
+func (w *Worker) addCopy(ctx context.Context, e *copyEntry, file *fileSave, path string, log *slog.Logger) error {
+	kind := file.kind
+	file.start(cinemav1.SavingPhase_SAVING_PHASE_HASHING)
+	plan, err := upload.PlanFile(path, file.add)
 	if err != nil {
 		return err
 	}
@@ -342,7 +350,8 @@ func (w *Worker) addCopy(ctx context.Context, e *copyEntry, kind cinemav1.CopyKi
 	if err != nil {
 		return err
 	}
-	objectID, err := w.uploader.Upload(ctx, path, plan, prepared.GetUploadTicket())
+	file.start(cinemav1.SavingPhase_SAVING_PHASE_UPLOADING)
+	objectID, err := w.uploader.Upload(upload.WithProgress(ctx, file.add), path, plan, prepared.GetUploadTicket())
 	if err != nil && !errors.Is(err, upload.ErrNoSpace) {
 		// Drops the Gateway's code, which would read as the API saying the title wants no copy.
 		return fmt.Errorf("upload the copy: %v", err)
