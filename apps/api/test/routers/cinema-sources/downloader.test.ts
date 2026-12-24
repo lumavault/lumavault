@@ -2076,6 +2076,23 @@ describe('swapping in an upgraded copy', () => {
       expect(await lacked()).toEqual([['a', 1, null, ['ja']]])
     })
 
+    it('blames no release when a Play now race ends without a winner', async () => {
+      await queueJob({
+        episode: [1, 1],
+        mode: 'asap',
+        originalLanguage: 'ja',
+        candidates: [PACK, SPARE],
+      })
+      const task = await claim()
+      await sourcesClient(admin.headers).failDownloadJob({
+        jobId: task.jobId,
+        leaseToken: task.leaseToken,
+        error: 'no ja audio',
+        kind: DownloadFailureKind.WRONG_AUDIO,
+      })
+      expect(await lacked()).toEqual([])
+    })
+
     it('remembers the second language a first download lacks', async () => {
       await queueJob({
         episode: [1, 1],
