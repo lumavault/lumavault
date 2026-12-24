@@ -59,7 +59,8 @@ service CinemaSourcesService {
   }
 
   // Saves the main audio language of a movie, or of every episode of a series, for the whole
-  // instance. Replaces a saved one. Changes no download already queued or running.
+  // instance. Replaces a saved one. Queued downloads switch to it. Running ones finish as they
+  // are, and stored copies without it are replaced later, once a release has it.
   rpc SetTitleAudio(SetTitleAudioRequest) returns (SetTitleAudioResponse);
 
   // Lists the seasons of a catalog series with their episodes, so a viewer can request one.
@@ -638,9 +639,9 @@ message RequestTitleRequest {
   RequestTarget target = 1;
   RequestMode mode = 2;
   // Main audio language to save for the movie or whole show as a lowercase ISO 639-1 code, such as
-  // "hi". Ignored once the title has one saved. Empty saves nothing, and downloads in the saved
-  // language or else the original one. A viewer who joins an active download gets that job's
-  // language.
+  // "hi". Ignored once the title has one saved. Saving one also switches the title's queued
+  // downloads to it. Empty saves nothing, and downloads in the saved language or else the original
+  // one. A viewer who joins an active download gets that job's language.
   string audio_language = 3;
 }
 

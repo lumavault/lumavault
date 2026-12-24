@@ -1,5 +1,7 @@
 import {
   audioRefusal,
+  keptSecond,
+  missingAudio,
   wantedAudio,
 } from '#/routers/cinema-sources/replacement-audio.js'
 import { describe, expect, it } from 'vitest'
@@ -91,5 +93,51 @@ describe('audioRefusal', () => {
     const unknown = wantedAudio(null, null)
     expect(audioRefusal(unknown, tracks('ja'), tracks('fr'))).toBeNull()
     expect(audioRefusal(unknown, tracks('en'), tracks('fr'))).not.toBeNull()
+  })
+})
+
+describe('keptSecond', () => {
+  it.each([
+    ['en', ['ja', 'en']],
+    ['en', ['en', null]],
+    [null, ['en']],
+    [null, ['ja']],
+    [null, [null]],
+  ])('is %s for a copy tagged %j', (kept, stored) => {
+    expect(keptSecond(wantedAudio(null, 'ja'), tracks(...stored))).toBe(kept)
+  })
+})
+
+describe('missingAudio', () => {
+  const japanese = wantedAudio(null, 'ja')
+
+  it.each([
+    ['the main audio', ['en'], 'main'],
+    ['the second language', ['ja'], 'second'],
+    ['nothing', ['ja', 'en'], null],
+    ['nothing it can be sure of beside an untagged track', ['en', null], null],
+    ['nothing without any tracks', [], null],
+  ])('finds an episode lacks %s', (_name, stored, missing) => {
+    expect(missingAudio(japanese, tracks(...stored), true)).toBe(missing)
+  })
+
+  it('does not count commentary', () => {
+    expect(
+      missingAudio(japanese, [...tracks('ja'), commentary('en')], true),
+    ).toBe('second')
+  })
+
+  it('looks for the original language when the main audio is English', () => {
+    const wanted = wantedAudio('en', 'ja')
+    expect(missingAudio(wanted, tracks('en'), true)).toBe('second')
+  })
+
+  it('wants only the main audio for a movie', () => {
+    expect(missingAudio(japanese, tracks('ja'), false)).toBeNull()
+    expect(missingAudio(japanese, tracks('en'), false)).toBe('main')
+  })
+
+  it('wants nothing while the main audio is not known', () => {
+    expect(missingAudio(wantedAudio(null, null), tracks('ja'), true)).toBeNull()
   })
 })

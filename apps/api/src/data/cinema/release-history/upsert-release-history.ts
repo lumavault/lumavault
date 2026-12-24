@@ -5,6 +5,7 @@ import { eq, sql } from 'drizzle-orm'
 
 import type {
   RecordReleaseFailureInput,
+  RecordReleaseMissingAudioInput,
   RecordReleaseSuccessInput,
   ReleaseHistoryMetadata,
   ReleaseHistoryRow,
@@ -187,4 +188,29 @@ export async function recordReleaseFailure(
     })
     .returning()
   return row!
+}
+
+/**
+ * Records audio languages a torrent was found to lack, added to any found before. The release is
+ * marked neither good nor bad, since a title set to another language may still want it.
+ */
+export async function recordReleaseMissingAudio(
+  db: DbOrTx,
+  input: RecordReleaseMissingAudioInput,
+): Promise<void> {
+  const conflict = conflictConfig(input.target)
+  await db
+    .insert(t)
+    .values({
+      ...targetColumns(input.target),
+      infoHash: input.infoHash.trim().toLowerCase(),
+      missingAudio: input.languages,
+    })
+    .onConflictDoUpdate({
+      target: conflict.target,
+      targetWhere: conflict.targetWhere,
+      set: {
+        missingAudio: sql`array(select distinct unnest(${t.missingAudio} || excluded.missing_audio))`,
+      },
+    })
 }

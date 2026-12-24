@@ -1014,6 +1014,26 @@ describe('RequestTitle with an audio language', () => {
     })
   })
 
+  it('switches queued episodes to the first language chosen for the show', async () => {
+    await request(alice, seasonTarget(1))
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'downloading' })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 1))
+
+    await requestInLanguage(bob, episodeTarget(2, 1), 'hi')
+    expect(await episodeJobLanguages()).toEqual({
+      S1E1: null,
+      S1E2: 'hi',
+      S1E3: 'hi',
+      S2E1: 'hi',
+      S2E2: 'hi',
+    })
+
+    await requestInLanguage(alice, episodeTarget(2, 1), 'ja')
+    expect((await episodeJobLanguages()).S1E2).toBe('hi')
+  })
+
   it('does not replace the saved language when a later request names another', async () => {
     await requestInLanguage(alice, movieTarget, 'hi')
     await ctx.db.delete(cinemaDownloadJobs)

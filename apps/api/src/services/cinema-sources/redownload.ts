@@ -150,6 +150,7 @@ export async function queueRedownload(
             ),
       episodeTitle: input.episodeTitle,
       kind: 'redownload',
+      redownloadReason: 'conversion_rule',
       priority: REDOWNLOAD_JOB_PRIORITY,
       mode: 'when_ready',
       ...audioChoice,
@@ -166,7 +167,7 @@ export async function queueRedownload(
         results === null
           ? noLookupRedownloadReason
           : noReleaseAtTargetReason(preset)
-      job = (await markDownloadJobUnavailable(tx, job.id, error))!
+      job = (await markDownloadJobUnavailable(tx, job.id, job, error))!
       await createDownloadJobEvents(tx, [
         { jobId: job.id, kind: 'unavailable', details: { error } },
       ])

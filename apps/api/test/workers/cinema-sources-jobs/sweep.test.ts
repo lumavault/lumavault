@@ -9,7 +9,12 @@ import type {
 import {
   claimQueuedDownloadJob,
   lockNextQueuedDownloadJob,
+  setQueuedDownloadJobAudio,
 } from '#/data/cinema/download-job/update-download-job.js'
+import {
+  markDownloadJobUnavailable,
+  setDownloadJobCandidates,
+} from '#/data/cinema/download-job/update-unranked-download-job.js'
 import { updateQualitySettings } from '#/data/cinema/quality-settings/update-quality-settings.js'
 import {
   recordReleaseFailure,
@@ -521,6 +526,31 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(
       (await readJob(after.id)).candidates!.map((c) => c.streamTitle),
     ).toEqual(['torrent-720p', 'torrent-1080p'])
+  })
+
+  it("drops a ranking made for a language the job's title no longer has", async () => {
+    const job = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
+    await setQueuedDownloadJobAudio(database.db, job.id, 'hi', {
+      rankAgain: true,
+    })
+    const store = (audioLanguage: string | null) =>
+      setDownloadJobCandidates(
+        database.db,
+        job.id,
+        { mode: 'when_ready', audioLanguage },
+        [],
+        'ja',
+      )
+    expect(await store(null)).toBeNull()
+    expect(
+      await markDownloadJobUnavailable(
+        database.db,
+        job.id,
+        { mode: 'when_ready', audioLanguage: null },
+        'no release',
+      ),
+    ).toBeNull()
+    expect(await store('hi')).not.toBeNull()
   })
 
   it('gives a Play now job the Download pick when nothing is watchable', async () => {

@@ -1,3 +1,4 @@
+import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { and, asc, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
@@ -6,6 +7,7 @@ import type {
   DownloadJobKindValue,
   DownloadJobRow,
   DownloadTarget,
+  RedownloadReasonValue,
 } from './types.js'
 
 /** Matches jobs for one movie or episode. */
@@ -110,6 +112,42 @@ export async function getLatestDownloadJobs(
       desc(t.createdAt),
       desc(t.id),
     )
+}
+
+/**
+ * Locks a movie's queued job, or those of every episode of a show, in episode order, so the
+ * caller can change them before any is claimed.
+ */
+export async function getQueuedTitleDownloadJobsForUpdate(
+  tx: DbOrTx,
+  title: AudioTitle,
+): Promise<DownloadJobRow[]> {
+  const t = cinemaDownloadJobs
+  return tx
+    .select()
+    .from(t)
+    .where(
+      and(
+        eq(
+          title.kind === 'movie' ? t.tmdbMovieId : t.tmdbSeriesId,
+          title.tmdbId,
+        ),
+        eq(t.status, 'queued'),
+      ),
+    )
+    .orderBy(...episodeOrder())
+    .for('update')
+}
+
+/** How many re-downloads queued for the given reason are queued or downloading. */
+export async function countActiveRedownloads(
+  db: DbOrTx,
+  reason: RedownloadReasonValue,
+): Promise<number> {
+  return db.$count(
+    cinemaDownloadJobs,
+    and(eq(cinemaDownloadJobs.redownloadReason, reason), isActiveJob()),
+  )
 }
 
 /** The show of each queued or downloading job of one kind, null for a movie's job. */

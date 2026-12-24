@@ -1,0 +1,36 @@
+import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { DownloadJobStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { SEED_SHOW } from '#/seed/cinema-missing-language'
+import { scenarios } from '#/seed/index'
+import { signInSuperAdmin } from '#/seed/session'
+import { startSeedStack, type SeedStack } from '#test/support/seed-stack'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+describe('cinema-missing-language seed scenario', () => {
+  let stack: SeedStack
+
+  beforeAll(async () => {
+    stack = await startSeedStack('missinglanguage')
+  }, 180_000)
+
+  afterAll(async () => {
+    await stack?.close()
+  }, 60_000)
+
+  it('adds a queued episode that follows the setting, and a second run changes nothing', async () => {
+    await scenarios['cinema-missing-language'](stack.ctx)
+    await scenarios['cinema-missing-language'](stack.ctx)
+
+    const { cinemaSources } = await signInSuperAdmin(stack.ctx)
+    await cinemaSources.setTitleAudio({
+      title: { kind: CatalogKind.SERIES, tmdbId: SEED_SHOW.tmdbId },
+      audioLanguage: 'hi',
+    })
+    const { jobs } = await cinemaSources.listDownloadJobs({})
+    expect(
+      jobs
+        .filter((job) => job.status === DownloadJobStatus.QUEUED)
+        .map((job) => job.displayTitle),
+    ).toEqual(['Frieren S01E03'])
+  }, 240_000)
+})

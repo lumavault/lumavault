@@ -189,6 +189,11 @@ export interface CandidateContext {
   preferredInfoHashes?: ReadonlySet<string>
   /** Lowercased info hashes that previously failed for this movie or series season. */
   badInfoHashes?: ReadonlySet<string>
+  /**
+   * Languages each release was found to lack, by lowercased info hash. Ranking leaves them alone;
+   * replacing a stored copy skips those releases.
+   */
+  lackedAudio?: ReadonlyMap<string, ReadonlySet<string>>
   /** Proven release layout from earlier good downloads of the same series. */
   preferredLayout?: ShowLayoutPreference | null
   /** True for series episodes, so season and series packs rank ahead of single episodes. */
