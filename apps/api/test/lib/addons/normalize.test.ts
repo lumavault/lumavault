@@ -171,6 +171,28 @@ describe('normalizeStreams pack and release metadata', () => {
     })
   })
 
+  it('does not read the seeders, size and tracker line as title text', () => {
+    const streams = {
+      streams: [
+        {
+          name: 'Torrentio\n1080p',
+          title:
+            'Zootopia 2 2025 1080p Multi READNFO HEVC x265-RMTeam\n👤 21 💾 15.2 GB ⚙️ 1337x',
+          infoHash: HASH_A,
+        },
+        {
+          name: 'Torrentio\n1080p',
+          title: '21 2008 1080p BluRay 👤 63 💾 2.26 GB ⚙️ YTS',
+          infoHash: HASH_B,
+        },
+      ],
+    }
+    const [other, wanted] = normalizeStreams(streams, '21', 2008)
+
+    expect(other).toMatchObject({ titleMatch: false, seeders: 21 })
+    expect(wanted).toMatchObject({ titleMatch: true, seeders: 63 })
+  })
+
   it('returns null packScope for non-torrent streams and null sizeScope when size is absent', () => {
     const [direct, noSize] = normalizeStreams(
       {

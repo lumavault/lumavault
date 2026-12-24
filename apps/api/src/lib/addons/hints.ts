@@ -1,5 +1,12 @@
 // Reads quality, release, and language hints from the free text add-ons put in stream names.
 import { FLAG_LANGUAGES, WORD_LANGUAGES } from './constants.js'
+import {
+  namesTitle,
+  titleForms,
+  withoutTitle,
+  words,
+  type TitleForm,
+} from './title-match.js'
 import type {
   AddonAudioCodec,
   AddonContainer,
@@ -111,15 +118,7 @@ const BRACKETED_RE = /\[[^\]]*\]/g
 const FLAG_RE = /\p{Regional_Indicator}{2}/gu
 const REGIONAL_INDICATOR_A = 0x1f1e6
 const MULTI_AUDIO_RE = /\b(?:multi(?! subs?\b)|dual audio|dualaudio)\b/
-const LEADING_ARTICLES: ReadonlySet<string> = new Set(['the', 'a', 'an'])
 
-// Words that may follow a title in a release name: a year, a pixel count, an episode or
-// season marker, a bare episode number of two or more digits, or a release word. A single
-// digit is left out so Toy Story 2 does not match a request for Toy Story.
-const AFTER_TITLE_RE =
-  /^(?:(?:19|20)\d{2}|\d{3,4}[pi]|[48]k|uhd|s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|ep\d{1,4}|\d{2,4}|seasons?|complete|extended|unrated|remastered|proper|repack|imax|bluray|web|webrip|webdl|hdtv|dvdrip|hdrip|brrip|bdrip|remux|cam|hdcam|ts|hdts|tc|telesync|telecine|dvdscr|multi|dual)$/
-
-const YEAR_RE = /^(?:19|20)\d{2}$/
 const VIDEO_EXTENSION_RE = /\.(?:mkv|mp4|m4v|avi|webm|m2?ts|mov|wmv)$/i
 
 // Multi-season ranges such as S01-S05, S01-05, S01E01-S05E16, or Seasons 1-5.
@@ -356,7 +355,7 @@ export function is3d(text: string): boolean {
 /**
  * Spoken languages (ISO 639-1) from country flags and language words, in order of first
  * appearance. Words that belong to the title itself, such as Italian in The Italian Job,
- * are ignored.
+ * are ignored, however the release spells the title.
  */
 export function parseLanguages(text: string, title: string): string[] {
   const languages = new Set<string>()
@@ -373,7 +372,7 @@ export function parseLanguages(text: string, title: string): string[] {
       languages.add(language)
     }
   }
-  for (const word of withoutTitle(words(text), titleWords(title))) {
+  for (const word of withoutTitle(words(text), titleForms(title))) {
     const language = WORD_LANGUAGES[word]
     if (language) {
       languages.add(language)
@@ -389,7 +388,8 @@ export function isMultiAudio(text: string): boolean {
 
 /**
  * True when any line names the requested title followed by a year, episode, quality word,
- * or nothing. So "The.Matrix.Reloaded.2003" does not match a request for The Matrix. With a
+ * or nothing. So "The.Matrix.Reloaded.2003" does not match a request for The Matrix. The
+ * name may spell the title another way, as Fantastic Four does for The Fantastic 4. With a
  * movie's release year, a different year after the title is refused too, so "F1.2026.Miami"
  * does not match the 2025 film F1. For season or series pack paths whose file basename omits
  * the series name (such as Show.Name.S01.1080p/01 - Pilot.mkv), parent folders are checked too.
@@ -399,14 +399,14 @@ export function matchesTitle(
   title: string,
   year: number | null = null,
 ): boolean {
-  const wanted = titleWords(title)
-  if (wanted.length === 0) {
+  const forms = titleForms(title)
+  if (forms.length === 0) {
     return true
   }
   return lines.some((line) => {
     const segments = line.split('/')
     const base = segments[segments.length - 1] ?? line
-    if (matchesSegment(base, wanted, year)) {
+    if (matchesSegment(base, forms, year)) {
       return true
     }
     if (segments.length <= 1) {
@@ -417,7 +417,7 @@ export function matchesTitle(
       hasEpisodeMarker(base) || parents.some((parent) => hasPackMarker(parent))
     return (
       isPackPath &&
-      parents.some((parent) => matchesSegment(parent, wanted, year))
+      parents.some((parent) => matchesSegment(parent, forms, year))
     )
   })
 }
@@ -508,74 +508,13 @@ export function parseSeeders(text: string): number | null {
   return null
 }
 
-// Lower-case words without accents or apostrophes, so "Amélie's" and "Amelies" compare equal.
-function words(text: string): string[] {
-  return text
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/['’`]/g, '')
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean)
-}
-
-// Release names carry IMDb's year, the first showing anywhere. A festival premiere can put
-// that a year before TMDB's release date, never after it.
-function yearFits(word: string, year: number | null): boolean {
-  if (year === null || !YEAR_RE.test(word)) {
-    return true
-  }
-  const named = Number(word)
-  return named === year || named === year - 1
-}
-
-function titleWords(title: string): string[] {
-  const all = words(title)
-  return all.length > 1 && LEADING_ARTICLES.has(all[0] ?? '')
-    ? all.slice(1)
-    : all
-}
-
-function occurrences(haystack: string[], needle: string[]): number[] {
-  const starts: number[] = []
-  for (let i = 0; i + needle.length <= haystack.length; i++) {
-    if (needle.every((word, j) => haystack[i + j] === word)) {
-      starts.push(i)
-    }
-  }
-  return starts
-}
-
-function withoutTitle(all: string[], title: string[]): string[] {
-  if (title.length === 0) {
-    return all
-  }
-  const skip = new Set<number>()
-  for (const start of occurrences(all, title)) {
-    title.forEach((_, j) => skip.add(start + j))
-  }
-  return all.filter((_, i) => !skip.has(i))
-}
-
 function matchesSegment(
   segment: string,
-  wanted: string[],
+  forms: TitleForm[],
   year: number | null,
 ): boolean {
-  const got = words(
-    segment.replace(BRACKETED_RE, ' ').replace(FILE_EXTENSION_RE, ''),
-  )
-  for (const start of occurrences(got, wanted)) {
-    const next = got[start + wanted.length]
-    if (
-      next === undefined ||
-      (AFTER_TITLE_RE.test(next) && yearFits(next, year))
-    ) {
-      return true
-    }
-  }
-  return false
+  const name = segment.replace(BRACKETED_RE, ' ').replace(FILE_EXTENSION_RE, '')
+  return namesTitle(words(name), forms, year)
 }
 
 function isSeriesPackTitle(text: string): boolean {
