@@ -42,9 +42,10 @@ const APIKeyHeader = "x-api-key"
 // apps/api/src/services/cinema-sources/constants.ts, whenever the rule changes what is stored.
 const ConversionRuleVersion = 1
 
-// Temp disk. A job reserves this many times its source size, since the source, its HLS pieces,
-// and room for one extra copy sit on disk together until conversion ends.
-const ConversionSpaceFactor = 3
+// Temp disk. A job reserves this many times its source size, since the source and its HLS pieces
+// sit on disk together until conversion ends. The video piece is a copy of the source's, or an
+// encode that is rarely larger, and the floor takes what an encode adds beyond that.
+const ConversionSpaceFactor = 2
 
 // How often a job waiting for scratch space checks the disk again, so space freed outside
 // the downloader wakes it.

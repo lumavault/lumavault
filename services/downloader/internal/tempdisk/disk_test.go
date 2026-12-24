@@ -63,16 +63,16 @@ func waits(t *testing.T, reserved <-chan error, why string) {
 func TestTwoJobsCannotTakeTheSameFreeSpace(t *testing.T) {
 	d, _ := newFake(1000, 300, 100)
 	a := d.Space("", nil)
-	if err := a.Reserve(context.Background(), 30); err != nil {
+	if err := a.Reserve(context.Background(), 60); err != nil {
 		t.Fatal(err)
 	}
-	if d.held() != 90 {
-		t.Fatalf("held = %d, want three times the source", d.held())
+	if d.held() != 120 {
+		t.Fatalf("held = %d, want twice the source", d.held())
 	}
 
-	// 200 free above the floor, 90 of it promised to a, so b's 180 must wait.
+	// 200 free above the floor, 120 of it promised to a, so b's 150 must wait.
 	b := d.Space("", nil)
-	reserved := reserveAsync(b, 60)
+	reserved := reserveAsync(b, 75)
 	waits(t, reserved, "free space was already promised")
 
 	a.ReleaseSource()
@@ -90,18 +90,18 @@ func TestTwoJobsCannotTakeTheSameFreeSpace(t *testing.T) {
 func TestWrittenBytesStopCountingAsPromised(t *testing.T) {
 	d, disk := newFake(1000, 300, 100)
 	a := d.Space("", nil)
-	if err := a.Reserve(context.Background(), 40); err != nil {
+	if err := a.Reserve(context.Background(), 70); err != nil {
 		t.Fatal(err)
 	}
-	// 200 free above the floor, 120 of it promised to a, so b's 90 waits.
+	// 200 free above the floor, 140 of it promised to a, so b's 70 waits.
 	b := d.Space("", nil)
-	reserved := reserveAsync(b, 30)
+	reserved := reserveAsync(b, 35)
 	waits(t, reserved, "a's source is not written yet")
 
-	// a writes its whole source: free space drops by 40 and a's promise shrinks by 40, so the
+	// a writes its whole source: free space drops by 70 and a's promise shrinks by 70, so the
 	// room b sees stays the same and b must keep waiting.
-	disk.setFree(260)
-	a.Wrote(40)
+	disk.setFree(230)
+	a.Wrote(70)
 	d.mu.Lock()
 	d.drop()
 	d.mu.Unlock()
@@ -125,7 +125,7 @@ func TestStatusShowsUnwrittenSpace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Status{Usage: Usage{Total: 1000, Free: 280}, Unwritten: 55, Floor: 100}
+	want := Status{Usage: Usage{Total: 1000, Free: 280}, Unwritten: 30, Floor: 100}
 	if got != want {
 		t.Errorf("Status() = %+v, want %+v", got, want)
 	}
@@ -135,7 +135,7 @@ func TestStatusShowsUnwrittenSpace(t *testing.T) {
 func TestWaitingJobStartsWhenSpaceIsFreedOutsideTheDownloader(t *testing.T) {
 	d, disk := newFake(1000, 150, 100)
 	d.recheck = 10 * time.Millisecond
-	reserved := reserveAsync(d.Space("", nil), 25)
+	reserved := reserveAsync(d.Space("", nil), 30)
 	waits(t, reserved, "only 50 is free above the floor")
 	disk.setFree(400)
 	select {
@@ -166,16 +166,16 @@ func TestReserveReportsAnUnreadableDisk(t *testing.T) {
 }
 
 func TestReserveRefusesWhatCanNeverFit(t *testing.T) {
-	// 900 above the floor fits a 300 source and what is converted from it, but not 301, however
+	// 900 above the floor fits a 450 source and what is converted from it, but not 451, however
 	// much is free.
 	d, _ := newFake(1000, 1000, 100)
-	for _, n := range []uint64{301, 1 << 63} {
+	for _, n := range []uint64{451, 1 << 63} {
 		if err := d.Space("", nil).Reserve(context.Background(), n); !errors.Is(err, ErrTooLarge) {
 			t.Errorf("Reserve(%d) = %v, want ErrTooLarge", n, err)
 		}
 	}
-	if err := d.Space("", nil).Reserve(context.Background(), 300); err != nil {
-		t.Errorf("Reserve(300) = %v, want it to fit", err)
+	if err := d.Space("", nil).Reserve(context.Background(), 450); err != nil {
+		t.Errorf("Reserve(450) = %v, want it to fit", err)
 	}
 	small, _ := newFake(50, 50, 100)
 	if err := small.Space("", nil).Reserve(context.Background(), 1); !errors.Is(err, ErrTooLarge) {
