@@ -27,6 +27,7 @@ import {
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import {
   rankCandidates,
+  STORED_CANDIDATE_COUNT,
   type AddonCandidate,
   type CandidateRanking,
 } from '#/lib/addons/index.js'
@@ -266,10 +267,22 @@ export async function chooseCandidatesForJob(
   )
   const ranking = rankCandidates([...sourceOf.keys()], context)
   const ranked = rankedEvent(job, ranking, sourceOf, sourceErrors)
-  const holding = isFreshRelease(job, now) && isHoldingOut(job, now)
+  // The hold looks past the top ranked copies, since a 1080p one may rank below lower ones.
+  // Ranking skips size bands for Download, so the hold reads the runtime itself.
+  const holding =
+    target.kind === 'episode' &&
+    isFreshRelease(job, now) &&
+    isHoldingOut(job, now)
+  const holdRuntime = holding
+    ? ((await currentEpisode(ctx, target))?.runtimeMinutes ?? null)
+    : null
   const stored = ranking.candidates
-    .filter((r) => r.verdict.kind === 'stored')
-    .filter((r) => !holding || meetsHold(r.candidate, context.runtimeMinutes))
+    .filter((r) =>
+      holding
+        ? r.verdict.kind !== 'dropped' && meetsHold(r.candidate, holdRuntime)
+        : r.verdict.kind === 'stored',
+    )
+    .slice(0, STORED_CANDIDATE_COUNT)
     .map((r) => toStoredCandidate(sourceOf.get(r.candidate)!, r.candidate))
   if (stored.length === 0) {
     return storeNothing(ctx, job, now, ranked)

@@ -1327,6 +1327,39 @@ describe("a fresh episode's Download job", () => {
     ])
   })
 
+  it('finds a 1080p copy ranked below the copies it would store', async () => {
+    await updateQualitySettings(ctx.db, {
+      whenReadyPreset: '720p',
+      upgradePreset: '4k',
+    })
+    streams.set(ALPHA_URL, [
+      candidate('720-a', { resolution: '720p' }),
+      candidate('720-b', { resolution: '720p' }),
+      candidate('720-c', { resolution: '720p' }),
+      hd,
+    ])
+    const job = await queueFresh(HOUR_MS)
+
+    expect(await chooseCandidatesForQueuedJobs(ctx)).toMatchObject({
+      ranked: 1,
+    })
+    expect((await readJob(job.id)).candidates).toEqual([
+      expect.objectContaining({ streamTitle: '1080' }),
+    ])
+  })
+
+  it('holds out against a 1080p copy too small for the runtime', async () => {
+    // About 0.37 GiB per hour of the 45-minute episode, below the 1080p band.
+    streams.set(ALPHA_URL, [candidate('thin', { sizeBytes: 300_000_000 })])
+    const job = await queueFresh(HOUR_MS)
+
+    expect(await chooseCandidatesForQueuedJobs(ctx)).toMatchObject({
+      waiting: 1,
+      ranked: 0,
+    })
+    expect((await readJob(job.id)).candidates).toBeNull()
+  })
+
   it('counts the hold from the first offer, not the release', async () => {
     const job = await queueFresh(20 * HOUR_MS)
     const start = new Date()
