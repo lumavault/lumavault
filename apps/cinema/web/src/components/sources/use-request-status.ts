@@ -58,6 +58,8 @@ export interface RequestStatuses {
   statusOf: (target: SourceTarget) => RequestStatus | undefined
   // The mode, step, percent, and live stats of the title's job, undefined when none is known.
   progressOf: (target: SourceTarget) => JobProgress | undefined
+  // The air date (YYYY-MM-DD) the viewer's request waits for, empty unless it waits for release.
+  airDateOf: (target: SourceTarget) => string
   // The title's audio languages, undefined until its status loads.
   audioOf: (target: SourceTarget) => TitleAudio | undefined
   anyReady: boolean
@@ -136,6 +138,7 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
         live: live.live,
       }
     },
+    airDateOf: (target) => byKey.get(targetKey(target))?.airDate ?? '',
     audioOf: (target) => byKey.get(targetKey(target)),
     anyReady: [...byKey.values()].some(
       (title) => title.status === RequestStatus.READY,

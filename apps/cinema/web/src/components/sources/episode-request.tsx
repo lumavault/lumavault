@@ -1,6 +1,9 @@
 import * as React from 'react'
 import { TitleState } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  RequestStatus,
+  ViewerStep,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { useNavigate } from '@tanstack/react-router'
 import { ConfirmCancel } from '#/components/sources/confirm-cancel'
 import { MoreMenu } from '#/components/sources/more-menu'
@@ -14,12 +17,14 @@ import {
 import type { Requestable } from '#/components/sources/use-requestable'
 import { pickActionState } from '#/components/title/action-state'
 import { NotAvailableLabel } from '#/components/title/not-available'
+import { formatCalendarDay, isAfterToday } from '#/lib/format'
 
 // Play now and Request buttons and status for one episode, with statuses
 // loaded once for the whole season. titleState, inLibrary and requestable pick its state by the
 // title page rules: Request again once evicted, a note when no source has it, and disabled buttons
 // when that could not be checked. Left out, the episode is offered as requestable. An auto-queued
-// episode on its way can still be made the viewer's own, and offers Cancel.
+// episode on its way can still be made the viewer's own, and offers Cancel. One that has not aired
+// shows its date and offers no Play now, and its request offers Cancel while it waits.
 export function EpisodeRequest({
   tmdbSeriesId,
   seasonNumber,
@@ -31,6 +36,7 @@ export function EpisodeRequest({
   size = 'sm',
   label = `episode ${episodeNumber}`,
   autoQueued = false,
+  airDate = '',
   menuItems,
 }: {
   tmdbSeriesId: number
@@ -44,6 +50,8 @@ export function EpisodeRequest({
   // What the buttons act on for screen readers, such as S1 E2 where the season is not shown.
   label?: string
   autoQueued?: boolean
+  // The catalog's air date (YYYY-MM-DD), empty when unknown.
+  airDate?: string
   // Items for the episode's menu, such as Mark watched. Left out when there are none.
   menuItems?: React.ReactNode
 }) {
@@ -55,8 +63,14 @@ export function EpisodeRequest({
     value: { tmdbSeriesId, seasonNumber, episodeNumber },
   }
   const liveStatus = statuses.statusOf(sourceTarget)
-  // Only an auto-queued episode offers Cancel here, so only it looks up the request.
-  const requestId = useMyActiveRequestId(sourceTarget, autoQueued)
+  const progress = statuses.progressOf(sourceTarget)
+  // Only an auto-queued or waiting episode offers Cancel here, so only those look up the request.
+  const cancellable =
+    autoQueued || progress?.step === ViewerStep.WAITING_FOR_RELEASE
+  const requestId = useMyActiveRequestId(sourceTarget, cancellable)
+  // The request's own date comes first, since TMDB may have moved it since the catalog read.
+  const airsOn =
+    statuses.airDateOf(sourceTarget) || (isAfterToday(airDate) ? airDate : '')
   const [confirming, setConfirming] = React.useState(false)
   const action = pickActionState({
     state: titleState,
@@ -85,7 +99,8 @@ export function EpisodeRequest({
         status={status}
         kind="series"
         audio={statuses.audioOf(sourceTarget)}
-        progress={statuses.progressOf(sourceTarget)}
+        progress={progress}
+        airs={airsOn ? `Airs ${formatCalendarDay(airsOn)}` : undefined}
         disabled={
           isPending || (action !== 'requested' && requestable !== 'yes')
         }
@@ -94,26 +109,29 @@ export function EpisodeRequest({
         autoQueued={autoQueued}
         menuItems={menuItems}
         onCancel={
-          autoQueued && requestId ? () => setConfirming(true) : undefined
+          cancellable && requestId ? () => setConfirming(true) : undefined
         }
         onRequest={(audioLanguage) => request(target, audioLanguage)}
-        onWatch={(audioLanguage) =>
-          watch(
-            target,
-            audioLanguage,
-            () =>
-              void navigate({
-                to: '/title/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
-                params: {
-                  tmdbSeriesId: String(tmdbSeriesId),
-                  seasonNumber: String(seasonNumber),
-                  episodeNumber: String(episodeNumber),
-                },
-              }),
-          )
+        onWatch={
+          airsOn
+            ? undefined
+            : (audioLanguage) =>
+                watch(
+                  target,
+                  audioLanguage,
+                  () =>
+                    void navigate({
+                      to: '/title/watch/episode/$tmdbSeriesId/$seasonNumber/$episodeNumber',
+                      params: {
+                        tmdbSeriesId: String(tmdbSeriesId),
+                        seasonNumber: String(seasonNumber),
+                        episodeNumber: String(episodeNumber),
+                      },
+                    }),
+                )
         }
       />
-      {autoQueued && requestId ? (
+      {cancellable && requestId ? (
         <ConfirmCancel
           requestId={requestId}
           open={confirming}
