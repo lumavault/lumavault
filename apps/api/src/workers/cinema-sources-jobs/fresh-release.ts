@@ -3,9 +3,12 @@ import { DAY_MS } from '#/data/cinema/download-job/constants.js'
 import { airDateForReleaseTime } from '#/data/cinema/download-job/release.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import {
+  isBadHash,
   isHigherPreset,
+  isKnownToLack,
   matchPreset,
   type AddonCandidate,
+  type CandidateContext,
 } from '#/lib/addons/index.js'
 import { nextTryAfterFailure } from '#/lib/retry.js'
 
@@ -41,6 +44,24 @@ export function meetsHold(
 ): boolean {
   const preset = matchPreset(candidate, runtimeMinutes)
   return preset !== null && !isHigherPreset(FRESH_HOLD_PRESET, preset)
+}
+
+/**
+ * True when the candidate's torrent already failed for the title, or was found to lack the job's
+ * audio. A fresh episode skips such releases rather than try them again every half hour.
+ */
+export function failedBefore(
+  candidate: AddonCandidate,
+  context: CandidateContext,
+): boolean {
+  return (
+    isBadHash(candidate, context) ||
+    isKnownToLack(
+      candidate,
+      context,
+      context.audioLanguage?.toLowerCase() ?? null,
+    )
+  )
 }
 
 /**

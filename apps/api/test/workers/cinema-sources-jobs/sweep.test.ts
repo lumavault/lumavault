@@ -1436,6 +1436,31 @@ describe("a fresh episode's Download job", () => {
     expect(minutes).toBeLessThanOrEqual(1.2 * 64)
   })
 
+  it('skips a release that already failed and waits for a new one', async () => {
+    const dead = torrent('dead', 50)
+    await recordReleaseFailure(database.db, {
+      target: { kind: 'series', tmdbSeriesId: SERIES_TMDB_ID, seasonNumber: 1 },
+      infoHash: 'dead'.padEnd(40, '0'),
+    })
+    streams.set(ALPHA_URL, [dead])
+    const job = await queueFresh(HOUR_MS)
+    const start = new Date()
+
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => start }),
+    ).toMatchObject({ waiting: 1, ranked: 0 })
+    expect((await readJob(job.id)).candidates).toBeNull()
+
+    streams.set(ALPHA_URL, [dead, torrent('fresh', 10)])
+    const later = new Date(start.getTime() + HOUR_MS)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => later }),
+    ).toMatchObject({ ranked: 1 })
+    expect(
+      (await readJob(job.id)).candidates!.map((c) => c.streamTitle),
+    ).toEqual(['fresh'])
+  })
+
   it('ends Unavailable 15 days after its release with no offers', async () => {
     const job = await queueFresh(15 * DAY_MS)
 

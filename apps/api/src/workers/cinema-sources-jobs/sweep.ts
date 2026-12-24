@@ -59,7 +59,12 @@ import {
   NO_AIR_DATE_RECHECK_MS,
   NO_LOOKUP_REASON,
 } from './constants.js'
-import { freshReleaseRetry, isHoldingOut, meetsHold } from './fresh-release.js'
+import {
+  failedBefore,
+  freshReleaseRetry,
+  isHoldingOut,
+  meetsHold,
+} from './fresh-release.js'
 
 export interface CandidateSweepSummary {
   /** Downloading jobs whose lease expired, put back in the queue or failed after too many. */
@@ -271,19 +276,20 @@ export async function chooseCandidatesForJob(
   )
   const ranking = rankCandidates([...sourceOf.keys()], context)
   const ranked = rankedEvent(job, ranking, sourceOf, sourceErrors)
-  // The hold looks past the top ranked copies, since a 1080p one may rank below lower ones.
+  // A fresh episode skips releases that already failed and, during the hold, copies below
+  // 1080p. It looks past the top ranked copies, since the ones it keeps may rank below those.
   // Ranking skips size bands for Download, so the hold reads the runtime itself.
-  const holding =
-    target.kind === 'episode' &&
-    isFreshRelease(job, now) &&
-    isHoldingOut(job, now)
+  const fresh = isFreshRelease(job, now)
+  const holding = target.kind === 'episode' && fresh && isHoldingOut(job, now)
   const holdRuntime = holding
     ? ((episode ?? (await currentEpisode(ctx, target)))?.runtimeMinutes ?? null)
     : null
   const stored = ranking.candidates
     .filter((r) =>
-      holding
-        ? r.verdict.kind !== 'dropped' && meetsHold(r.candidate, holdRuntime)
+      fresh
+        ? r.verdict.kind !== 'dropped' &&
+          !failedBefore(r.candidate, context) &&
+          (!holding || meetsHold(r.candidate, holdRuntime))
         : r.verdict.kind === 'stored',
     )
     .slice(0, STORED_CANDIDATE_COUNT)
