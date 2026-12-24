@@ -371,12 +371,12 @@ describe('upgradeLowCopies for a missing language', () => {
     })
     expect(await sweep()).toMatchObject({ checked: 0, queuedAudio: 0 })
 
-    // Files tie on age, so which episodes got jobs depends on their random IDs.
-    const [done] = await queuedJobs()
+    // The files were added at the same time, so which ones were queued varies.
+    const [job] = await queuedJobs()
     await ctx.db
       .update(cinemaDownloadJobs)
       .set({ status: 'unavailable' })
-      .where(eq(cinemaDownloadJobs.id, done!.id))
+      .where(eq(cinemaDownloadJobs.id, job!.id))
     expect(await sweep()).toMatchObject({ queuedAudio: 1 })
   })
 })

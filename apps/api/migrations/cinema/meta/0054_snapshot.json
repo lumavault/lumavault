@@ -1,5 +1,5 @@
 {
-  "id": "33bb1ddf-0261-4117-bedb-ad36ce1e543e",
+  "id": "77d2d70f-9490-4eb0-8441-c7ffa69fd790",
   "prevId": "03bbd0a7-f70a-4d31-a80d-ac8c815c3a84",
   "version": "7",
   "dialect": "postgresql",
@@ -494,6 +494,13 @@
         "backfill_state": {
           "name": "backfill_state",
           "type": "backfill_state",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backfill_reason": {
+          "name": "backfill_reason",
+          "type": "backfill_reason",
           "typeSchema": "cinema",
           "primaryKey": false,
           "notNull": false
@@ -3439,12 +3446,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "first_offered_at": {
-          "name": "first_offered_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "downloaded_bytes": {
           "name": "downloaded_bytes",
           "type": "bigint",
@@ -4359,6 +4360,14 @@
     }
   },
   "enums": {
+    "cinema.backfill_reason": {
+      "name": "backfill_reason",
+      "schema": "cinema",
+      "values": [
+        "old_rule",
+        "missing_copies"
+      ]
+    },
     "cinema.backfill_state": {
       "name": "backfill_state",
       "schema": "cinema",
@@ -4529,7 +4538,8 @@
       "schema": "cinema",
       "values": [
         "conversion_rule",
-        "missing_audio"
+        "missing_audio",
+        "missing_copies"
       ]
     },
     "cinema.request_mode": {

@@ -58,10 +58,11 @@ export const cinemaDownloadJobKind = cinemaSchema.enum('download_job_kind', [
 ])
 
 // Why a re-download was queued: the stored copy was made by an older conversion rule, or it
-// lacks an audio language its title wants.
+// lacks an audio language its title wants, or it lacks quality copies.
 export const cinemaRedownloadReason = cinemaSchema.enum('redownload_reason', [
   'conversion_rule',
   'missing_audio',
+  'missing_copies',
 ])
 
 // What the downloader last reported doing with a job. Steps the API works out from other
