@@ -46,6 +46,13 @@ func (f *fileSave) start(phase cinemav1.SavingPhase) {
 	f.pass, f.started = &saving{phase: phase, total: f.total}, time.Now()
 }
 
+// tookMs is how long the passes took so far.
+func (f *fileSave) tookMs() uint32 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return uint32(f.took.Milliseconds())
+}
+
 // wait ends the current pass, if any, and shows the file as waiting for its turn.
 func (f *fileSave) wait() {
 	f.mu.Lock()
@@ -105,13 +112,15 @@ func (f *fileSave) status() *cinemav1.CopyQueueFile {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s := &cinemav1.CopyQueueFile{Kind: f.kind}
+	if f.kind != cinemav1.CopyKind_COPY_KIND_UNSPECIFIED {
+		s.State = madeState
+	}
 	switch p := f.pass; {
 	case p != nil && !f.started.IsZero():
 		p.meter.add(time.Now(), p.done)
-		s.Progress = savingProgress(&p.meter, p.phase, p.done, p.total)
+		s.State = &cinemav1.CopyQueueFile_Saving{Saving: savingProgress(&p.meter, p.phase, p.done, p.total)}
 	case f.stored:
-		took := uint32(f.took.Milliseconds())
-		s.StoredInMs = &took
+		s.State = &cinemav1.CopyQueueFile_StoredInMs{StoredInMs: uint32(f.took.Milliseconds())}
 	}
 	return s
 }
@@ -136,14 +145,20 @@ func (q *copyQueue) startSaving(e *copyEntry, original []string) {
 	q.signal()
 }
 
-// file is the listed file of this kind.
+// file is the listed file of this kind, or nil.
 func (e *copyEntry) file(kind cinemav1.CopyKind) *fileSave {
-	return e.files[slices.IndexFunc(e.files, func(f *fileSave) bool { return f.kind == kind })]
+	i := slices.IndexFunc(e.files, func(f *fileSave) bool { return f.kind == kind })
+	if i < 0 {
+		return nil
+	}
+	return e.files[i]
 }
 
-// dropFile takes a copy that will not be stored off the list.
+// dropFile takes a copy that will not be stored off the list. One that gets another try is back at
+// the next show.
 func (q *copyQueue) dropFile(e *copyEntry, kind cinemav1.CopyKind) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	e.files = slices.DeleteFunc(e.files, func(f *fileSave) bool { return f.kind == kind })
+	e.rows = slices.DeleteFunc(e.rows, func(f *cinemav1.CopyQueueFile) bool { return f.GetKind() == kind })
 }

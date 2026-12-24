@@ -17,7 +17,10 @@ import {
   STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import type { CopyQueueRow } from '#/components/admin/cinema/sources/download-queue-model'
-import { savingProgress } from '#/components/admin/cinema/sources/running-job-progress'
+import {
+  savingProgress,
+  type RunningJobProgress,
+} from '#/components/admin/cinema/sources/running-job-progress'
 import { formatDurationMs } from '#/lib/format'
 import { FilmIcon, InfoIcon, XIcon } from 'lucide-react'
 
@@ -66,35 +69,65 @@ export function CopyQueueList({
   )
 }
 
-function kindList(kinds: CopyKind[]): string {
-  return kinds.map((kind) => COPY_KIND_LABELS[kind]).join(', ')
+/** What a file's row says, with a bar unless the file has nothing more to do now. */
+function fileProgress(
+  { state }: CopyQueueFile,
+  step: CopyQueueStep,
+): RunningJobProgress & { bar: boolean } {
+  switch (state.case) {
+    case 'encoding': {
+      const { percent, secondsLeft } = state.value
+      return {
+        // An encode that waits for its turn keeps how far it is.
+        label: step === CopyQueueStep.WAITING ? 'Waiting' : 'Making',
+        percent,
+        detail: secondsLeft === undefined ? null : formatTimeLeft(secondsLeft),
+        bar: true,
+      }
+    }
+    case 'made':
+      return { label: 'Made', percent: null, detail: null, bar: false }
+    case 'saving':
+      return { ...savingProgress(state.value), bar: true }
+    case 'storedInMs':
+      return {
+        label: `Stored in ${formatDurationMs(state.value)}`,
+        percent: null,
+        detail: null,
+        bar: false,
+      }
+    case undefined:
+      return { label: 'Waiting', percent: null, detail: null, bar: true }
+  }
 }
 
-/** One file of a title being saved: its bar until it is stored, then how long it took. */
-function SavingFile({ title, file }: { title: string; file: CopyQueueFile }) {
+/** One copy of a title, or an upgrade's original: how far it is through its encode and its save. */
+function CopyFile({
+  title,
+  step,
+  file,
+}: {
+  title: string
+  step: CopyQueueStep
+  file: CopyQueueFile
+}) {
   const name =
     file.kind === CopyKind.UNSPECIFIED
       ? 'Original'
       : COPY_KIND_LABELS[file.kind]
-  const progress = file.progress ? savingProgress(file.progress) : null
-  const stored = file.storedInMs
+  const { label, percent, detail, bar } = fileProgress(file, step)
   return (
     <li aria-label={name} className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground lv-num">
         <span className="truncate">
           <span className="font-medium text-foreground">{name}</span>
           {' · '}
-          {stored === undefined
-            ? (progress?.label ?? 'Waiting')
-            : `Stored in ${formatDurationMs(stored)}`}
+          {label}
         </span>
-        {progress ? <PercentDetail {...progress} /> : null}
+        <PercentDetail percent={percent} detail={detail} />
       </div>
-      {stored === undefined ? (
-        <Progress
-          value={progress?.percent ?? null}
-          aria-label={`${title} ${name} progress`}
-        />
+      {bar ? (
+        <Progress value={percent} aria-label={`${title} ${name} progress`} />
       ) : null}
     </li>
   )
@@ -130,6 +163,9 @@ function CopyQueueItem({
   const { entry } = row
   const job = row.job?.job
   const title = entry.displayTitle
+  const started =
+    entry.step === CopyQueueStep.SAVING ||
+    entry.files.some(({ state }) => state.case !== undefined)
   return (
     <li aria-label={title} className="flex flex-col gap-1.5 bg-card p-3">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -175,38 +211,22 @@ function CopyQueueItem({
           ) : null}
         </div>
       </div>
-      {entry.files.length > 0 ? (
+      {started ? (
         <ul aria-label={`Files of ${title}`} className="flex flex-col gap-2">
           {entry.files.map((file) => (
-            <SavingFile key={file.kind} title={title} file={file} />
+            <CopyFile
+              key={file.kind}
+              title={title}
+              step={entry.step}
+              file={file}
+            />
           ))}
         </ul>
       ) : (
-        <>
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground lv-num">
-            <span className="truncate">{kindList(entry.kinds)}</span>
-            <PercentDetail
-              percent={entry.percent ?? null}
-              detail={
-                entry.secondsLeft === undefined
-                  ? null
-                  : formatTimeLeft(entry.secondsLeft)
-              }
-            />
-          </div>
-          {entry.percent === undefined ? null : (
-            <Progress
-              value={entry.percent}
-              aria-label={`${title} copies progress`}
-            />
-          )}
-        </>
-      )}
-      {entry.laterKinds.length > 0 ? (
-        <span className="text-xs text-muted-foreground">
-          Then {kindList(entry.laterKinds)}
+        <span className="truncate text-xs text-muted-foreground">
+          {entry.files.map(({ kind }) => COPY_KIND_LABELS[kind]).join(', ')}
         </span>
-      ) : null}
+      )}
     </li>
   )
 }

@@ -187,6 +187,7 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 		switch {
 		case err == nil:
 			log.Info("copy added", "kind", c.Kind.String())
+			e.Stored = append(e.Stored, storedCopy{Kind: c.Kind, TookMs: file.tookMs()})
 		case ctx.Err() != nil:
 			return err
 		case isNoSpace(err):
@@ -251,6 +252,8 @@ func (w *Worker) encodeRun(ctx context.Context, e *copyEntry, run []queuedCopy, 
 		return nil, err
 	}
 	log.Error("quality copies failed", "err", err)
+	// What the run made is deleted next, so it has no progress to show anymore.
+	w.copies.setState(e, copyWaiting)
 	// The space held is only enough for one run's files.
 	for _, c := range run {
 		path := filepath.Join(e.dir, convert.CopyFileName(c.Copy))

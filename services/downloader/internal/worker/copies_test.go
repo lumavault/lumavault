@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	"google.golang.org/protobuf/proto"
 
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
@@ -111,19 +110,7 @@ func (a *fakeAPI) copyQueue() string {
 	defer a.mu.Unlock()
 	var lines []string
 	for _, e := range a.claimStatus.GetCopyQueue() {
-		line := e.GetJobId() + " " + strings.TrimPrefix(e.GetStep().String(), "COPY_QUEUE_STEP_")
-		for _, kind := range e.GetKinds() {
-			line += " " + strings.TrimPrefix(kind.String(), "COPY_KIND_")
-		}
-		if e.Percent != nil {
-			line += fmt.Sprintf(" %d%%", e.GetPercent())
-		}
-		if e.SecondsLeft != nil {
-			line += fmt.Sprintf(" %ds", e.GetSecondsLeft())
-		}
-		if later := e.GetLaterKinds(); len(later) > 0 {
-			line += fmt.Sprintf(" then %d", len(later))
-		}
+		line := e.GetJobId() + " " + strings.TrimPrefix(e.GetStep().String(), "COPY_QUEUE_STEP_") + ": " + describeFiles(e.GetFiles())
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
@@ -320,46 +307,73 @@ func TestTheStatusShowsEachEncodeOfTheCopyQueue(t *testing.T) {
 	h := start(t, api, localFetcher{path}, 1, options{converter: shortConverter{}, startCopies: enc.start})
 	h.waitDone(t, 1)
 
+	hdrWaiting := ", HEVC_1080P waiting, HEVC_720P waiting, HEVC_4K waiting"
+	hdrMaking := "HEVC_1080P making 0%, HEVC_720P making 0%, HEVC_4K making 0%"
 	// The upgrade's encode began first, and its next chunk waits for the new title's copies.
-	api.waitCopyQueue(t, "job-2 ENCODING H264_720P H264_480P 0% then 3", "job-1 ENCODING H264_720P H264_480P 0% then 3")
+	api.waitCopyQueue(t, "job-2 ENCODING: 720P making 0%, 480P making 0%"+hdrWaiting, "job-1 ENCODING: 720P making 0%, 480P making 0%"+hdrWaiting)
 	enc.gate <- struct{}{}
 	enc.gate <- struct{}{}
-	api.waitCopyQueue(t, "job-2 ENCODING H264_720P H264_480P 50% 1s then 3", "job-1 WAITING H264_720P H264_480P 50% then 3")
+	api.waitCopyQueue(t, "job-2 ENCODING: 720P making 50% 1s, 480P making 50% 1s"+hdrWaiting, "job-1 WAITING: 720P making 50%, 480P making 50%"+hdrWaiting)
 	enc.gate <- struct{}{}
 	// The upgrade may go on while the new title stores its first copies, so its own step can differ.
 	waitFor(t, "the new title's HDR copies", func() bool {
-		return strings.HasPrefix(api.copyQueue(), "job-2 ENCODING HEVC_1080P HEVC_720P HEVC_4K 0%\n")
+		return strings.HasPrefix(api.copyQueue(), "job-2 ENCODING: 720P stored, 480P stored, "+hdrMaking+"\n")
 	})
+	// Two for the new title's HDR copies, and one for the upgrade's first run.
+	for range 3 {
+		enc.gate <- struct{}{}
+	}
+	api.waitCopyQueue(t, "job-1 ENCODING: 720P made, 480P made, "+hdrMaking)
 	close(enc.gate)
 	api.waitCopyQueue(t)
 	h.shutdown()
 }
 
-func TestTheStatusShowsStoredCopiesAsSaving(t *testing.T) {
-	h264, hevc := queuedCopy{Kind: kind720, File: "copy.720.mp4"}, queuedCopy{Kind: hdr1080, Copy: convert.Copy{HEVC: true}}
-	made := hevc
-	made.File = "copy.1080.mp4"
-	q := newCopyQueue(t.TempDir(), slog.New(slog.DiscardHandler))
-	title := &copyEntry{JobID: "title", Copies: []queuedCopy{h264, hevc}}
-	upgrade := &copyEntry{JobID: "upgrade", Copies: []queuedCopy{h264, made}, Upgrade: &upgradeJob{}}
+func TestTheStatusKeepsEveryCopyListedWhileSavingAndAfterARestart(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	dir := t.TempDir()
+	q := newCopyQueue(dir, log)
+	made, left := queuedCopy{Kind: kind480, File: "copy.480.mp4"}, queuedCopy{Kind: hdr1080, Copy: convert.Copy{HEVC: true}}
+	title := &copyEntry{JobID: "title", Stored: []storedCopy{{Kind: kind720, TookMs: 90_000}}, Copies: []queuedCopy{made, left}}
+	upgrade := &copyEntry{JobID: "upgrade", QueuedAt: time.Now(), Copies: []queuedCopy{made, left}, Upgrade: &upgradeJob{}}
 	q.entries = []*copyEntry{upgrade, title}
 	for _, e := range q.entries {
-		q.progress(e, copyEncoding, convert.CopyStats{Done: time.Second, Length: time.Second, Took: time.Second})
-		q.setState(e, copySaving)
-	}
-	if got := q.status(); len(got) != 1 || got[0].GetJobId() != "upgrade" {
-		t.Errorf("status = %v, want no title whose job still runs", got)
-	}
-	q.start(title)
-	got := q.status()
-	saving := cinemav1.CopyQueueStep_COPY_QUEUE_STEP_SAVING
-	for i, want := range []*cinemav1.CopyQueueEntry{
-		{JobId: "title", Step: saving, Kinds: []cinemav1.CopyKind{kind720}, LaterKinds: []cinemav1.CopyKind{hdr1080}},
-		{JobId: "upgrade", Step: saving, Kinds: []cinemav1.CopyKind{kind720, hdr1080}},
-	} {
-		if !proto.Equal(got[i], want) {
-			t.Errorf("entry %d = %v, want %v", i, got[i], want)
+		e.dir = filepath.Join(dir, e.JobID)
+		if err := os.Mkdir(e.dir, 0o700); err != nil {
+			t.Fatal(err)
 		}
+		if err := e.save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(q *copyQueue, step cinemav1.CopyQueueStep, want ...string) {
+		t.Helper()
+		got := q.status()
+		if len(got) != len(want) {
+			t.Fatalf("status = %v, want %d titles", got, len(want))
+		}
+		for i, e := range got {
+			if files := e.GetJobId() + ": " + describeFiles(e.GetFiles()); files != want[i] || e.GetStep() != step {
+				t.Errorf("entry %d = %s %s, want %s %s", i, e.GetStep(), files, step, want[i])
+			}
+		}
+	}
+
+	q.startSaving(title, nil)
+	q.startSaving(upgrade, []string{upgrade.videoPath()})
+	saving := cinemav1.CopyQueueStep_COPY_QUEUE_STEP_SAVING
+	// A new title whose job still runs is not listed.
+	upgradeFiles := "480P made, HEVC_1080P waiting"
+	titleFiles := "title: 720P stored, 480P made, HEVC_1080P waiting"
+	check(q, saving, "upgrade: original waiting, "+upgradeFiles)
+	q.start(title)
+	check(q, saving, titleFiles, "upgrade: original waiting, "+upgradeFiles)
+
+	restarted := newCopyQueue(dir, log)
+	restarted.load(fakeDisk(1 << 30))
+	check(restarted, cinemav1.CopyQueueStep_COPY_QUEUE_STEP_WAITING, titleFiles, "upgrade: "+upgradeFiles)
+	if took := restarted.status()[0].GetFiles()[0].GetStoredInMs(); took != 90_000 {
+		t.Errorf("the stored copy took %d ms after a restart, want 90000", took)
 	}
 }
 
@@ -464,6 +478,9 @@ func TestAFailedRunLeavesNoFiles(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(e.path("copy.*")); len(left) > 0 {
 		t.Errorf("files left behind: %q", left)
+	}
+	if got := describeFiles(e.status()); got != "HEVC_720P waiting" {
+		t.Errorf("status after the failed run = %q, want no progress", got)
 	}
 }
 

@@ -1375,14 +1375,16 @@ export interface LiveJobReport {
   saving: SavingProgressValue | null
 }
 
-/** How far one file of a title in the copy queue is through its save. */
+/** How far one file of a title in the copy queue is. */
 export interface CopyQueueFileValue {
   /** Null for an upgrade's or re-download's original with its audio. */
   kind: CopyKindValue | null
-  /** Null while the file waits and once it is stored. */
-  progress: SavingProgressValue | null
-  /** How long hashing and uploading took, or null until the file is stored. */
-  storedInMs: number | null
+  state:
+    | { case: 'waiting' | 'made' }
+    | { case: 'encoding'; percent: number; secondsLeft: number | null }
+    | { case: 'saving'; progress: SavingProgressValue }
+    /** How long hashing and uploading took. */
+    | { case: 'stored'; tookMs: number }
 }
 
 /** One title in the downloader's copy queue. */
@@ -1390,13 +1392,7 @@ export interface CopyQueueEntryValue {
   jobId: string
   displayTitle: string
   step: 'waiting' | 'encoding' | 'saving'
-  /** The copies the step is about. */
-  kinds: CopyKindValue[]
-  laterKinds: CopyKindValue[]
-  /** Whole percent of the current encode done, or null outside one. */
-  percent: number | null
-  secondsLeft: number | null
-  /** The files of the current save, empty outside the Saving step. */
+  /** Every copy of the title, after the original of an upgrade being saved. */
   files: CopyQueueFileValue[]
 }
 
@@ -1528,13 +1524,7 @@ const savingProgressSchema = z
     error: 'saving.done_bytes must not exceed total_bytes',
   })
 
-/** The saving progress on a progress report, or null when the report carries none. */
-export function savingProgressFromWire(
-  saving: SavingProgress | undefined,
-): SavingProgressValue | null {
-  if (!saving) {
-    return null
-  }
+function parseSavingProgress(saving: SavingProgress): SavingProgressValue {
   return parseInput(savingProgressSchema, {
     phase: SAVING_PHASE_FROM_WIRE.get(saving.phase),
     doneBytes: saving.doneBytes,
@@ -1542,6 +1532,13 @@ export function savingProgressFromWire(
     bytesPerSecond: saving.bytesPerSecond,
     secondsLeft: saving.secondsLeft ?? null,
   })
+}
+
+/** The saving progress on a progress report, or null when the report carries none. */
+export function savingProgressFromWire(
+  saving: SavingProgress | undefined,
+): SavingProgressValue | null {
+  return saving ? parseSavingProgress(saving) : null
 }
 
 const copyProgressSchema = z.object({
@@ -1590,20 +1587,36 @@ const copyQueueEntrySchema = z.object({
   step: z.enum(['waiting', 'encoding', 'saving'], {
     error: 'copy_queue.step must be waiting, encoding or saving',
   }),
-  percent: z
-    .number()
-    .int()
-    .max(100, { error: 'copy_queue.percent must not exceed 100' })
-    .nullable(),
-  secondsLeft: z.number().nullable(),
 })
+
+function copyQueueFileStateFromWire({
+  state,
+}: CopyQueueFile): CopyQueueFileValue['state'] {
+  switch (state.case) {
+    case 'encoding':
+      return {
+        case: 'encoding',
+        ...parseInput(copyProgressSchema, {
+          percent: state.value.percent,
+          secondsLeft: state.value.secondsLeft ?? null,
+        }),
+      }
+    case 'made':
+      return { case: 'made' }
+    case 'saving':
+      return { case: 'saving', progress: parseSavingProgress(state.value) }
+    case 'storedInMs':
+      return { case: 'stored', tookMs: state.value }
+    case undefined:
+      return { case: 'waiting' }
+  }
+}
 
 function copyQueueFileFromWire(file: CopyQueueFile): CopyQueueFileValue {
   return {
     kind:
       file.kind === CopyKind.UNSPECIFIED ? null : copyKindFromWire(file.kind),
-    progress: savingProgressFromWire(file.progress),
-    storedInMs: file.storedInMs ?? null,
+    state: copyQueueFileStateFromWire(file),
   }
 }
 
@@ -1615,13 +1628,9 @@ export function copyQueueEntryFromWire(
   return {
     jobId: entry.jobId,
     displayTitle,
-    kinds: entry.kinds.map(copyKindFromWire),
-    laterKinds: entry.laterKinds.map(copyKindFromWire),
     files: entry.files.map(copyQueueFileFromWire),
     ...parseInput(copyQueueEntrySchema, {
       step: COPY_QUEUE_STEP_FROM_WIRE.get(entry.step),
-      percent: entry.percent ?? null,
-      secondsLeft: entry.secondsLeft ?? null,
     }),
   }
 }
@@ -1711,13 +1720,35 @@ export function copyProgressToWire(
   }
 }
 
+function copyQueueFileStateToWire(
+  state: CopyQueueFileValue['state'],
+): MessageInitShape<typeof CopyQueueFileSchema>['state'] {
+  switch (state.case) {
+    case 'encoding':
+      return {
+        case: 'encoding',
+        value: {
+          percent: state.percent,
+          secondsLeft: state.secondsLeft ?? undefined,
+        },
+      }
+    case 'made':
+      return { case: 'made', value: {} }
+    case 'saving':
+      return { case: 'saving', value: savingProgressToWire(state.progress) }
+    case 'stored':
+      return { case: 'storedInMs', value: state.tookMs }
+    case 'waiting':
+      return undefined
+  }
+}
+
 function copyQueueFileToWire(
   file: CopyQueueFileValue,
 ): MessageInitShape<typeof CopyQueueFileSchema> {
   return {
     kind: file.kind ? copyKindToWire(file.kind) : undefined,
-    progress: file.progress ? savingProgressToWire(file.progress) : undefined,
-    storedInMs: file.storedInMs ?? undefined,
+    state: copyQueueFileStateToWire(file.state),
   }
 }
 
@@ -1728,10 +1759,6 @@ function copyQueueEntryToWire(
     jobId: entry.jobId,
     displayTitle: entry.displayTitle,
     step: COPY_QUEUE_STEP_TO_WIRE[entry.step],
-    kinds: entry.kinds.map(copyKindToWire),
-    laterKinds: entry.laterKinds.map(copyKindToWire),
-    percent: entry.percent ?? undefined,
-    secondsLeft: entry.secondsLeft ?? undefined,
     files: entry.files.map(copyQueueFileToWire),
   }
 }

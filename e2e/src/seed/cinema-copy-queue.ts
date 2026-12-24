@@ -54,6 +54,13 @@ const SAVING_UPGRADE = {
   leaseToken: '5eed0545-0000-4000-8000-0000000000bb',
   step: 'saving',
 }
+const SECOND_RUN_UPGRADE = {
+  id: '5eed0545-0000-4000-8000-000000000006',
+  tmdbId: 990_000_106,
+  title: 'Seed Copies Second Run Upgrade (2016)',
+  leaseToken: '5eed0545-0000-4000-8000-0000000000cc',
+  step: 'copying',
+}
 
 const H264 = [CopyKind.H264_1080P, CopyKind.H264_720P, CopyKind.H264_480P]
 const HEVC = [CopyKind.HEVC_1080P, CopyKind.HEVC_720P, CopyKind.HEVC_4K]
@@ -85,7 +92,7 @@ async function addJobs(databaseUrl: string): Promise<void> {
       )
     }
     // An earlier run's lease has expired, so the job may be queued again or given up by now.
-    for (const upgrade of [UPGRADE, SAVING_UPGRADE]) {
+    for (const upgrade of [UPGRADE, SECOND_RUN_UPGRADE, SAVING_UPGRADE]) {
       await db.query(
         `insert into cinema.download_jobs
            (id, tmdb_movie_id, display_title, priority, kind, status, candidates,
@@ -131,6 +138,24 @@ async function addJobs(databaseUrl: string): Promise<void> {
   }
 }
 
+type CopyFile = MessageInitShape<typeof CopyQueueFileSchema>
+
+const waiting = (kinds: CopyKind[]): CopyFile[] =>
+  kinds.map((kind) => ({ kind }))
+const making = (
+  kinds: CopyKind[],
+  percent: number,
+  secondsLeft?: number,
+): CopyFile[] =>
+  kinds.map((kind) => ({
+    kind,
+    state: { case: 'encoding', value: { percent, secondsLeft } },
+  }))
+const made = (kinds: CopyKind[]): CopyFile[] =>
+  kinds.map((kind) => ({ kind, state: { case: 'made', value: {} } }))
+const stored = (kinds: CopyKind[]): CopyFile[] =>
+  kinds.map((kind) => ({ kind, state: { case: 'storedInMs', value: 95_000 } }))
+
 type SavingPass = SavingPhase.HASHING | SavingPhase.UPLOADING
 
 // What each saving title stores, and its passes in the order the downloader makes them: a new title
@@ -159,7 +184,7 @@ function savingFilesAt(
   seconds: number,
   files: { kind: CopyKind; bytes: bigint }[],
   passes: { file: number; phase: SavingPass }[],
-): MessageInitShape<typeof CopyQueueFileSchema>[] {
+): CopyFile[] {
   const lengths = passes.map(({ file, phase }) =>
     Number(files[file]!.bytes / SAVE_SPEED[phase]),
   )
@@ -174,64 +199,78 @@ function savingFilesAt(
       const { phase } = passes[now]!
       return {
         kind,
-        progress: {
-          phase,
-          doneBytes: BigInt(left) * SAVE_SPEED[phase],
-          totalBytes: bytes,
-          bytesPerSecond: SAVE_SPEED[phase],
-          secondsLeft: lengths[now]! - left,
+        state: {
+          case: 'saving',
+          value: {
+            phase,
+            doneBytes: BigInt(left) * SAVE_SPEED[phase],
+            totalBytes: bytes,
+            bytesPerSecond: SAVE_SPEED[phase],
+            secondsLeft: lengths[now]! - left,
+          },
         },
       }
     }
     if (passes.some((pass, i) => i > now && pass.file === file)) {
-      return { kind }
+      return kind === CopyKind.UNSPECIFIED ? { kind } : made([kind])[0]!
     }
     const took = lengths.reduce(
       (sum, length, i) => (passes[i]!.file === file ? sum + length : sum),
       0,
     )
-    return { kind, storedInMs: took * 1000 }
+    return { kind, state: { case: 'storedInMs', value: took * 1000 } }
   })
 }
 
+function encodePercentAt(seconds: number): number {
+  return Math.floor((100 * (seconds % ENCODE_SECONDS)) / ENCODE_SECONDS)
+}
+
 /**
- * The copy queue after this many seconds: the film's two encodes and the saves of two other titles
- * over and over, with the rest waiting.
+ * The copy queue after this many seconds: the film's two encodes, an upgrade's second one and the
+ * saves of two other titles over and over, with the rest waiting.
  */
 function copyQueueAt(
   seconds: number,
 ): MessageInitShape<typeof CopyQueueEntrySchema>[] {
-  const left = ENCODE_SECONDS - (seconds % ENCODE_SECONDS)
-  const hevc = Math.floor(seconds / ENCODE_SECONDS) % 2 === 1
+  const percent = encodePercentAt(seconds)
+  // As long as a real film takes, a minute for each second here.
+  const left = (ENCODE_SECONDS - (seconds % ENCODE_SECONDS)) * 60
+  const secondRun = Math.floor(seconds / ENCODE_SECONDS) % 2 === 1
   return [
     {
       jobId: FILM.id,
       step: CopyQueueStep.ENCODING,
-      kinds: hevc ? HEVC : H264,
-      laterKinds: hevc ? [] : HEVC,
-      percent: Math.floor((100 * (ENCODE_SECONDS - left)) / ENCODE_SECONDS),
-      // As long as a real film takes, a minute for each second here.
-      secondsLeft: left * 60,
+      files: secondRun
+        ? [...stored(H264), ...making(HEVC, percent, left)]
+        : [...making(H264, percent, left), ...waiting(HEVC)],
     },
     {
       jobId: SAVING_FILM.id,
       step: CopyQueueStep.SAVING,
-      kinds: H264,
-      laterKinds: HEVC,
-      files: savingFilesAt(seconds, FILM_FILES, FILM_PASSES),
+      files: [
+        ...savingFilesAt(seconds, FILM_FILES, FILM_PASSES),
+        ...waiting(HEVC),
+      ],
     },
-    { jobId: SECOND_FILM.id, step: CopyQueueStep.WAITING, kinds: H264 },
+    {
+      jobId: SECOND_FILM.id,
+      step: CopyQueueStep.WAITING,
+      files: waiting([...H264, ...HEVC]),
+    },
     {
       jobId: UPGRADE.id,
       step: CopyQueueStep.WAITING,
-      kinds: H264,
-      laterKinds: HEVC,
-      percent: 35,
+      files: [...making(H264, 35), ...waiting(HEVC)],
+    },
+    {
+      jobId: SECOND_RUN_UPGRADE.id,
+      step: CopyQueueStep.ENCODING,
+      files: [...made(H264), ...making(HEVC, percent, left)],
     },
     {
       jobId: SAVING_UPGRADE.id,
       step: CopyQueueStep.SAVING,
-      kinds: [CopyKind.H264_1080P, CopyKind.H264_720P],
       files: savingFilesAt(seconds, UPGRADE_FILES, UPGRADE_PASSES),
     },
   ]
@@ -252,7 +291,7 @@ const DOWNLOADER = {
 
 /**
  * Stands in for a downloader that makes quality copies: a film being encoded, another waiting, an
- * upgrade paused behind them, and a film and an upgrade being saved. The API forgets a downloader's
+ * upgrade paused behind them, one in its second encode, and a film and an upgrade being saved. The API forgets a downloader's
  * status after 30 seconds, so this reports every second until Ctrl-C.
  */
 export async function cinemaCopyQueue(ctx: SeedContext): Promise<void> {
@@ -273,6 +312,15 @@ export async function cinemaCopyQueue(ctx: SeedContext): Promise<void> {
         totalBytes: 24n * GIB,
         step: DownloadStep.WAITING_FOR_COPIES,
         copy: { kind: CopyKind.H264_1080P, percent: 35 },
+        downloader,
+      }),
+      cinemaSources.reportDownloadProgress({
+        jobId: SECOND_RUN_UPGRADE.id,
+        leaseToken: SECOND_RUN_UPGRADE.leaseToken,
+        downloadedBytes: 24n * GIB,
+        totalBytes: 24n * GIB,
+        step: DownloadStep.COPYING,
+        copy: { kind: HEVC[0], percent: encodePercentAt(seconds) },
         downloader,
       }),
       cinemaSources.reportDownloadProgress({

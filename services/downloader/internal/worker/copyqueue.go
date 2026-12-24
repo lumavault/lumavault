@@ -24,6 +24,13 @@ type queuedCopy struct {
 	File string
 }
 
+// storedCopy is a copy a new title already has in the library.
+type storedCopy struct {
+	Kind cinemav1.CopyKind
+	// TookMs is how long hashing and uploading it took.
+	TookMs uint32
+}
+
 // copyEntry is one job's video waiting for its copies: a new title's, whose job has finished, or an
 // upgrade's, whose job stays open until they are made. The exported fields are saved in its folder,
 // so a restart can carry on. Only the queue's runner changes them once it is ready.
@@ -40,6 +47,9 @@ type copyEntry struct {
 	Bytes uint64
 	// Copies are those left, in the order the API planned them.
 	Copies []queuedCopy
+	// Stored are a new title's copies already added, for the status. An upgrade stores all of its
+	// copies together at its finish, so it has none.
+	Stored []storedCopy
 	// Runs counts encodes started and not ended by the downloader itself, which means it crashed
 	// or was killed.
 	Runs   int

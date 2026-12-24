@@ -3026,25 +3026,38 @@ describe('live stats', () => {
   it('names the copy queue by job, without unknown jobs and bad entries', async () => {
     const jobId = await queueJob({})
     const { displayTitle } = await jobRow(jobId)
-    const entry = {
+    const encoding = (percent: number) => ({
+      kind: CopyKind.HEVC_1080P,
+      state: {
+        case: 'encoding' as const,
+        value: { percent, secondsLeft: 3_900 },
+      },
+    })
+    const entry: MessageInitShape<typeof CopyQueueEntrySchema> = {
       jobId,
       step: CopyQueueStep.ENCODING,
-      kinds: [CopyKind.H264_1080P, CopyKind.H264_720P],
-      laterKinds: [CopyKind.HEVC_4K],
-      percent: 42,
-      secondsLeft: 3_900,
+      files: [
+        { kind: CopyKind.H264_720P, state: { case: 'made', value: {} } },
+        encoding(42),
+        { kind: CopyKind.HEVC_4K },
+      ],
     }
     const progress = {
       phase: SavingPhase.UPLOADING,
-      doneBytes: 400n,
       totalBytes: 1000n,
       bytesPerSecond: 50n,
       secondsLeft: 12,
     }
-    const files = [
-      { kind: CopyKind.UNSPECIFIED, storedInMs: 95_400 },
-      { kind: CopyKind.H264_1080P, progress },
-      { kind: CopyKind.H264_720P },
+    const saving = (doneBytes: bigint) => ({
+      kind: CopyKind.H264_1080P,
+      state: { case: 'saving' as const, value: { ...progress, doneBytes } },
+    })
+    const files: typeof entry.files = [
+      {
+        kind: CopyKind.UNSPECIFIED,
+        state: { case: 'storedInMs', value: 95_400 },
+      },
+      saving(400n),
     ]
     const report = (
       copyQueue: MessageInitShape<typeof CopyQueueEntrySchema>[],
@@ -3057,13 +3070,9 @@ describe('live stats', () => {
       entry,
       { ...entry, jobId: '00000000-0000-4000-8000-000000000000' },
       { ...entry, jobId: 'not-a-job' },
-      { ...entry, percent: 101 },
-      {
-        jobId,
-        step: CopyQueueStep.SAVING,
-        files: [{ progress: { ...progress, doneBytes: 1001n } }],
-      },
-      { jobId, step: CopyQueueStep.WAITING, kinds: [CopyKind.H264_480P] },
+      { ...entry, files: [encoding(101)] },
+      { jobId, step: CopyQueueStep.SAVING, files: [saving(1001n)] },
+      { ...entry, step: CopyQueueStep.UNSPECIFIED },
       { jobId, step: CopyQueueStep.SAVING, files },
     ])
     const abort = new AbortController()
@@ -3074,14 +3083,6 @@ describe('live stats', () => {
       const { value } = await stream.next()
       expect(value!.downloader?.copyQueue).toMatchObject([
         { ...entry, displayTitle },
-        {
-          jobId,
-          displayTitle,
-          step: CopyQueueStep.WAITING,
-          kinds: [CopyKind.H264_480P],
-          laterKinds: [],
-          files: [],
-        },
         { jobId, step: CopyQueueStep.SAVING, files },
       ])
     } finally {
