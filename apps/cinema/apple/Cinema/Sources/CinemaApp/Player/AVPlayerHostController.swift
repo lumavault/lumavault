@@ -47,6 +47,7 @@ final class AVPlayerHostController {
     private var isHoldingForSeek = false
     // True while the stock controller mounts, which can pause the player by itself.
     private var isMounting = false
+    private var hasMounted = false
     // The rate the host last gave the player. Any other rate is the viewer's doing.
     private var hostRate: Float = 0
     private var itemStatusObservation: NSKeyValueObservation?
@@ -255,6 +256,10 @@ final class AVPlayerHostController {
 
     func controllerDidMount() {
         isMounting = false
+        // Only the first mount restarts playback. A later one, after Picture in Picture, must
+        // not start a title the system paused.
+        guard !hasMounted else { return }
+        hasMounted = true
         guard !hasTornDown, !isHoldingForSeek, player.currentItem != nil, player.rate == 0 else { return }
         startIfWanted()
     }
@@ -344,7 +349,7 @@ final class AVPlayerHostController {
         let restored = isRestoringFromPiP
         isRestoringFromPiP = false
         if restored {
-            coordinator?.didStopPictureInPicture(restoredUI: true)
+            coordinator?.didRestoreFromPictureInPicture()
         } else {
             close()
         }

@@ -67,11 +67,8 @@ public final class CinemaPlayerCoordinator {
         completion(true)
     }
 
-    public func didStopPictureInPicture(restoredUI: Bool) {
+    public func didRestoreFromPictureInPicture() {
         isPictureInPictureActive = false
-        if !restoredUI && !isFullScreenPresented {
-            endPlayback()
-        }
     }
 
     public func endPlayback() {

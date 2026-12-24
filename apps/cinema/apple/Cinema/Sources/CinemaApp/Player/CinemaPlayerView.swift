@@ -36,13 +36,13 @@ public struct CinemaPlayerView: View {
         self.onDismiss = onDismiss
 
         #if os(iOS)
-        if let existing = coordinator.retainedPlaybackObject as? AVPlayerHostController,
-           existing.model.target == target {
+        // A retained host is always the title to show: starting another title drops it first.
+        // Its model moves to the next episode before the target given here does, so the two
+        // are not compared.
+        if let existing = coordinator.retainedPlaybackObject as? AVPlayerHostController {
             _sessionModel = State(initialValue: existing.model)
             _host = State(initialValue: existing)
         } else {
-            let previous = coordinator.retainedPlaybackObject as? AVPlayerHostController
-            coordinator.retainedPlaybackObject = nil
             let model = CinemaPlayerSessionModel(
                 target: target,
                 client: client,
@@ -52,11 +52,6 @@ public struct CinemaPlayerView: View {
             )
             _sessionModel = State(initialValue: model)
             _host = State(initialValue: nil)
-            if let previous {
-                Task { @MainActor in
-                    previous.close()
-                }
-            }
         }
         #elseif os(tvOS)
         let model = CinemaPlayerSessionModel(
@@ -104,7 +99,7 @@ public struct CinemaPlayerView: View {
             // flush progress and tear down the player cleanly.
             if !coordinator.isPictureInPictureActive {
                 #if os(iOS)
-                host?.close()
+                closePlayer()
                 #else
                 Task {
                     #if os(tvOS)
