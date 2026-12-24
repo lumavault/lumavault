@@ -64,17 +64,20 @@ export function audioLabel(job: DownloadJob): string {
     : downloads
 }
 
-/**
- * One line for a card or a table row: the type, the quality target, the audio language when one
- * was asked for, and who asked.
- */
-export function requestSummary(job: DownloadJob): string {
+/** The quality target, the audio language when one was asked for, and who asked. */
+export function requestDetailLine(job: DownloadJob): string {
   return [
-    requestTypeLabel(job),
     qualityTargetLabel(job),
     asksForLanguage(job) ? audioLabel(job) : '',
     job.requesterNames.join(', '),
   ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/** One line for a card: the type, then the detail line. */
+export function requestSummary(job: DownloadJob): string {
+  return [requestTypeLabel(job), requestDetailLine(job)]
     .filter(Boolean)
     .join(' · ')
 }

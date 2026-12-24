@@ -39,6 +39,7 @@ import {
   JobStatusBadge,
 } from '#/components/admin/cinema/sources/download-jobs-columns'
 import { isDownloadingJob } from '#/components/admin/cinema/sources/download-queue-model'
+import { JobRequestDetails } from '#/components/admin/cinema/sources/job-request-details'
 import { runningJobProgress } from '#/components/admin/cinema/sources/running-job-progress'
 import { rpcErrorMessage } from '#/lib/format'
 
@@ -151,6 +152,10 @@ function JobDetail({
         {job.error ? (
           <StatusAlert variant="destructive" description={job.error} />
         ) : null}
+        <div className="flex flex-col gap-2">
+          <h3 className="text-sm font-medium">Request</h3>
+          <JobRequestDetails job={job} />
+        </div>
         {showLive ? (
           <Section title="Live">
             <DownloadJobLive live={live} />
