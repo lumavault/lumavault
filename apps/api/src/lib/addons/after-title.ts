@@ -120,16 +120,20 @@ const RELEASE_PHRASES: ReadonlyArray<readonly string[]> = [
   ['h', '265'],
   ['x', '264'],
   ['x', '265'],
+]
+
+// An audio name, alone or joined to the first digit of its channel count as in DD5.1.
+const AUDIO_RE = /^(?:dd|ddp|ac3|eac3|aac|dts|truehd|flac|opus)([1-7])?$/
+// Audio names written as more than one word, the longer before the shorter that starts it.
+const AUDIO_PHRASES: ReadonlyArray<readonly string[]> = [
   ['dts', 'hd', 'ma'],
+  ['dts', 'hd'],
   ['true', 'hd'],
   ['e', 'ac', '3'],
   ['ac', '3'],
   ['dolby', 'digital', 'plus'],
   ['dolby', 'digital'],
 ]
-
-// An audio name, alone or joined to the first digit of its channel count as in DD5.1.
-const AUDIO_RE = /^(?:dd|ddp|ac3|eac3|aac|dts|truehd|flac|opus)([1-7])?$/
 const CHANNELS_RE = /^[1-7]$/
 const SUB_CHANNELS_RE = /^[01]$/
 
@@ -192,32 +196,36 @@ function releaseWordLength(got: string[], at: number): number {
   if (ORDINAL_RE.test(word) && got[at + 1] === 'anniversary') {
     return got[at + 2] === 'edition' ? 3 : 2
   }
-  const phrase = RELEASE_PHRASES.find((words) =>
-    words.every((expected, i) => got[at + i] === expected),
-  )
-  if (phrase) {
-    return phrase.length
-  }
   return (
+    phraseLength(RELEASE_PHRASES, got, at) ||
     audioLength(got, at) ||
     (RELEASE_WORDS.has(word) || PICTURE_SIZE_RE.test(word) ? 1 : 0)
   )
 }
 
-// How many words an audio name and its channel count take: DD5.1, DDP 5.1 and AAC2.0 all
-// name a track, and the count must not end the walk to the year.
+function phraseLength(
+  phrases: ReadonlyArray<readonly string[]>,
+  got: string[],
+  at: number,
+): number {
+  const phrase = phrases.find((words) =>
+    words.every((expected, i) => got[at + i] === expected),
+  )
+  return phrase?.length ?? 0
+}
+
+// How many words an audio name and its channel count take: DD5.1, DDP 5.1, AAC2.0 and
+// DTS-HD MA 7.1 all name a track, and the count must not end the walk to the year.
 function audioLength(got: string[], at: number): number {
-  const audio = AUDIO_RE.exec(got[at] ?? '')
-  if (!audio) {
-    return 0
-  }
-  if (audio[1]) {
+  const joined = AUDIO_RE.exec(got[at] ?? '')
+  if (joined?.[1]) {
     return SUB_CHANNELS_RE.test(got[at + 1] ?? '') ? 2 : 1
   }
+  const name = phraseLength(AUDIO_PHRASES, got, at) || (joined ? 1 : 0)
   const hasCount =
-    CHANNELS_RE.test(got[at + 1] ?? '') &&
-    SUB_CHANNELS_RE.test(got[at + 2] ?? '')
-  return hasCount ? 3 : 1
+    CHANNELS_RE.test(got[at + name] ?? '') &&
+    SUB_CHANNELS_RE.test(got[at + name + 1] ?? '')
+  return name > 0 && hasCount ? name + 2 : name
 }
 
 function episodeLength(word: string, wanted: WantedTitle): number {

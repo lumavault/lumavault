@@ -221,6 +221,9 @@ describe('the year after a movie title', () => {
     'Dune.BD.Rip.1984.1080p.x264',
     'Dune.DTS-HD.MA.1984.1080p.x264',
     'Dune.DD5.1.1984.1080p.x264',
+    'Dune.BluRay.DTS-HD.MA.5.1.1984.1080p',
+    'Dune.True-HD.7.1.1984.1080p',
+    'Dune.AC-3.5.1.1984.1080p',
     'Dune.H.264.1984.1080p',
   ])('must fit past a release word written in two parts, as in %s', (name) => {
     expect(matchesTitle([name], movie('Dune', 2021))).toBe(false)
