@@ -60,6 +60,8 @@ function fakeTmdb(
     search: unused,
     getMovie: unused,
     getSeries: unused,
+    getMovieNames: unused,
+    getSeriesNames: unused,
     getSeason: unused,
     getMovieImdbId: unused,
     getSeriesImdbId: unused,

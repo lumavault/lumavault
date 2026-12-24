@@ -19,6 +19,7 @@ import {
   externalIdsSchema,
   movieDetailsSchema,
   movieFullDetailsSchema,
+  movieNamesSchema,
   movieSearchItemSchema,
   originalLanguageSchema,
   searchEnvelopeSchema,
@@ -26,10 +27,12 @@ import {
   seasonSummarySchema,
   seriesDetailsSchema,
   seriesFullDetailsSchema,
+  seriesNamesSchema,
   tvSearchItemSchema,
 } from './schemas.js'
 import {
   TmdbError,
+  type TmdbAlternativeTitle,
   type TmdbCastMember,
   type TmdbGenre,
   type TmdbMediaKind,
@@ -41,6 +44,7 @@ import {
   type TmdbSeriesDetails,
   type TmdbSimilarTitle,
   type TmdbTitleDetails,
+  type TmdbTitleNames,
   type TmdbTrailer,
 } from './types.js'
 
@@ -48,6 +52,7 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const IMDB_ID_RE = /^tt\d+$/
 const YEAR_PREFIX_RE = /^(\d{4})/
 const LANGUAGE_CODE_RE = /^[a-z]{2}$/
+const COUNTRY_CODE_RE = /^[A-Z]{2}$/
 
 export function normalizeSearchResults(
   body: unknown,
@@ -382,6 +387,53 @@ function toSimilarTitles(
     }
   }
   return out
+}
+
+export function normalizeMovieNames(body: unknown): TmdbTitleNames {
+  const movie = parseOrUnavailable(movieNamesSchema, body)
+  return {
+    tmdbId: movie.id,
+    title: movie.title,
+    releaseYear: parseYear(movie.release_date),
+    originalTitle: movie.original_title?.trim() || null,
+    alternativeTitles: toAlternativeTitles(
+      movie.alternative_titles?.titles ?? [],
+    ),
+    originCountries: movie.origin_country.flatMap(parseCountryCode),
+    seasons: [],
+  }
+}
+
+export function normalizeSeriesNames(body: unknown): TmdbTitleNames {
+  const series = parseOrUnavailable(seriesNamesSchema, body)
+  return {
+    tmdbId: series.id,
+    title: series.name,
+    releaseYear: parseYear(series.first_air_date),
+    originalTitle: series.original_name?.trim() || null,
+    alternativeTitles: toAlternativeTitles(
+      series.alternative_titles?.results ?? [],
+    ),
+    originCountries: series.origin_country.flatMap(parseCountryCode),
+    seasons: series.seasons.map(toSeasonSummary),
+  }
+}
+
+// An alternative title with no name or no country cannot be matched, so it is left out.
+function toAlternativeTitles(
+  entries: { iso_3166_1: string; title: string }[],
+): TmdbAlternativeTitle[] {
+  return entries.flatMap((entry) => {
+    const title = entry.title.trim()
+    const [country] = parseCountryCode(entry.iso_3166_1)
+    return title && country ? [{ title, country }] : []
+  })
+}
+
+// Returns the upper-case code in a list, or an empty list when it is not a two-letter code.
+function parseCountryCode(raw: string): string[] {
+  const code = raw.trim().toUpperCase()
+  return COUNTRY_CODE_RE.test(code) ? [code] : []
 }
 
 // TMDB sends null or an empty string when a title has no IMDb ID.
