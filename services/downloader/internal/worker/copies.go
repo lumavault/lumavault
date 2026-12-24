@@ -187,7 +187,7 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 		switch {
 		case err == nil:
 			log.Info("copy added", "kind", c.Kind.String())
-			e.Stored = append(e.Stored, storedCopy{Kind: c.Kind, TookMs: file.tookMs()})
+			e.Stored = append(e.Stored, storedCopy{Kind: c.Kind, TookMs: file.status().GetStoredInMs()})
 		case ctx.Err() != nil:
 			return err
 		case isNoSpace(err):

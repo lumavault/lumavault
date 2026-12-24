@@ -46,13 +46,6 @@ func (f *fileSave) start(phase cinemav1.SavingPhase) {
 	f.pass, f.started = &saving{phase: phase, total: f.total}, time.Now()
 }
 
-// tookMs is how long the passes took so far.
-func (f *fileSave) tookMs() uint32 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return uint32(f.took.Milliseconds())
-}
-
 // wait ends the current pass, if any, and shows the file as waiting for its turn.
 func (f *fileSave) wait() {
 	f.mu.Lock()
