@@ -18,6 +18,7 @@ import {
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
+import { RPC_INTERNAL_MESSAGE } from '#/constants.js'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
@@ -1477,6 +1478,23 @@ describe('DeleteMediaFiles', () => {
       .from(cinemaAudioTracks)
       .where(eq(cinemaAudioTracks.mediaFileId, added.file!.id))
     expect(remainingTracks).toHaveLength(0)
+  })
+
+  it('reports an unexpected error with a generic reason, not its own text', async () => {
+    const file = await addMp4('hidden-reason.mp4')
+    const client = cinemaClient(app, superAdmin.headers)
+    const deleteSpy = vi
+      .spyOn(gateway, 'delete')
+      .mockRejectedValueOnce(new Error('select secret from internals'))
+
+    try {
+      const res = await client.deleteMediaFiles({ mediaFileIds: [file.id] })
+      expect(res.failures.map((failure) => failure.message)).toEqual([
+        RPC_INTERNAL_MESSAGE,
+      ])
+    } finally {
+      deleteSpy.mockRestore()
+    }
   })
 
   it('keeps the media file row when Gateway deletion fails so a retry completes cleanly', async () => {

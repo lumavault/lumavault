@@ -61,13 +61,15 @@ export function DeleteFileDialog({
     }
     setIsDeleting(false)
 
+    // Reloads even when nothing came back as deleted: a request that died part way may still
+    // have deleted files on the server.
+    void queryClient.invalidateQueries({
+      queryKey: createConnectQueryKey({
+        schema: CinemaService,
+        cardinality: undefined,
+      }),
+    })
     if (deleted.length > 0) {
-      void queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({
-          schema: CinemaService,
-          cardinality: undefined,
-        }),
-      })
       onDeleted(deleted)
     }
     const failedCount = files.length - deleted.length

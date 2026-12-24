@@ -128,8 +128,8 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
     }
     setIsDeleting(false)
 
+    void invalidateTracks()
     if (deleted.length > 0) {
-      void invalidateTracks()
       setDeleteTargets((current) =>
         current.filter((track) => !deleted.includes(track.id)),
       )
