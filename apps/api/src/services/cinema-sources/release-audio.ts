@@ -28,6 +28,8 @@ export async function recordMissingAudio(
     languages,
   })
   if (options.dropFromSiblings && target.kind === 'series') {
+    // shortcut: also drops it from an episode that lacks a language the release does have. The
+    // next daily search offers it to that episode again.
     await clearQueuedSiblingCandidates(tx, {
       tmdbSeriesId: target.tmdbSeriesId,
       seasonNumber: target.seasonNumber,
