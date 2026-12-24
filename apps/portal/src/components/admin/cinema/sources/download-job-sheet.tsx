@@ -96,7 +96,7 @@ export function DownloadJobSheet({
 }: DownloadJobSheetProps) {
   return (
     <Sheet open={job !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto data-[side=right]:sm:max-w-3xl">
+      <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-3xl">
         {job ? <JobDetail job={job} live={live} /> : null}
       </SheetContent>
     </Sheet>
