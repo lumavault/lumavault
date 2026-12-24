@@ -11,8 +11,8 @@ export const REDOWNLOAD_ACTIVE_CAP = 6
 // one job downloads from a torrent at a time, so more would leave runners idle.
 export const REDOWNLOAD_SHOW_CAP = 2
 
-// Old files looked at per pass. More than the cap, so files no source answers for cannot keep
-// the ones behind them from being queued.
+// Old files looked at per pass. More than the cap, so files left for later because a source
+// is down do not keep the ones behind them from being queued.
 export const REDOWNLOAD_BATCH_SIZE = 20
 
 // Of those, how many may be episodes of one show, so a long show cannot fill the batch. More

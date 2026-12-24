@@ -299,7 +299,12 @@ export function mediaFileToWire(
           }
         : { case: undefined },
     addedAt: timestampFromDate(file.addedAt),
-    backfillState: backfillStateToWire(file.backfillState),
+    // A file that failed only for its copies is current and plays, so it is not shown as failed.
+    backfillState:
+      file.backfillState === 'failed' &&
+      file.backfillReason === 'missing_copies'
+        ? BackfillState.UNSPECIFIED
+        : backfillStateToWire(file.backfillState),
   }
 }
 

@@ -27,7 +27,7 @@ export type MissingAudioValue = (typeof cinemaMissingAudio.enumValues)[number]
 export type DownloadJobKindValue =
   (typeof cinemaDownloadJobKind.enumValues)[number]
 
-/** conversion_rule or missing_audio. */
+/** conversion_rule, missing_audio, or missing_copies. */
 export type RedownloadReasonValue =
   (typeof cinemaRedownloadReason.enumValues)[number]
 

@@ -24,7 +24,7 @@ import {
   type SQL,
 } from 'drizzle-orm'
 
-import type { RedownloadableMediaFile } from './types.js'
+import type { MediaFileRow, RedownloadableMediaFile } from './types.js'
 
 /**
  * True when the file's movie or episode has a queued or downloading job, of the given kind when
@@ -56,9 +56,70 @@ export function titleHasActiveJob(
   )
 }
 
+/** What a re-download needs from a query that joins a file's movie, episode, and series. */
+export const redownloadColumns = {
+  file: {
+    id: cinemaMediaFiles.id,
+    matchedPreset: cinemaMediaFiles.matchedPreset,
+    durationMs: cinemaMediaFiles.durationMs,
+  },
+  movie: { tmdbId: cinemaMovies.tmdbId, title: cinemaMovies.title },
+  episode: {
+    seasonNumber: cinemaEpisodes.seasonNumber,
+    episodeNumber: cinemaEpisodes.episodeNumber,
+    title: cinemaEpisodes.title,
+  },
+  series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
+}
+
+/** The file to fetch again from a row of redownloadColumns, or nothing for an unmatched file. */
+export function redownloadableFromRow({
+  file,
+  movie,
+  episode,
+  series,
+}: {
+  file: Pick<MediaFileRow, 'id' | 'matchedPreset' | 'durationMs'>
+  movie: { tmdbId: number; title: string } | null
+  episode: { seasonNumber: number; episodeNumber: number; title: string } | null
+  series: { tmdbId: number; title: string } | null
+}): RedownloadableMediaFile[] {
+  const base = {
+    mediaFileId: file.id,
+    matchedPreset: file.matchedPreset,
+    durationMs: file.durationMs,
+  }
+  if (movie) {
+    return [
+      {
+        ...base,
+        target: { kind: 'movie', tmdbMovieId: movie.tmdbId },
+        title: movie.title,
+        episodeTitle: null,
+      },
+    ]
+  }
+  if (episode && series) {
+    return [
+      {
+        ...base,
+        target: {
+          kind: 'episode',
+          tmdbSeriesId: series.tmdbId,
+          seasonNumber: episode.seasonNumber,
+          episodeNumber: episode.episodeNumber,
+        },
+        title: series.title,
+        episodeTitle: episode.title,
+      },
+    ]
+  }
+  return []
+}
+
 /**
  * Matched downloaded files made by a conversion rule older than ruleVersion, or before versions
- * were recorded, that are not queued or failed in the backfill and whose title has no active job.
+ * were recorded, that are not queued or failed for their rule and whose title has no active job.
  * Oldest first, with at most limitPerShow episodes of one show and none of skipShows (TMDB series
  * IDs). A file that no download job made is left alone.
  */
@@ -93,7 +154,15 @@ export async function getRedownloadableMediaFiles(
           lt(f.conversionRuleVersion, filter.ruleVersion),
         ),
         // A re-download of an older rule is old again; a failed or queued one waits on the user.
-        or(isNull(f.backfillState), eq(f.backfillState, 'done')),
+        // One that failed only for its copies was never tried for its rule.
+        or(
+          isNull(f.backfillState),
+          eq(f.backfillState, 'done'),
+          and(
+            eq(f.backfillState, 'failed'),
+            eq(f.backfillReason, 'missing_copies'),
+          ),
+        ),
         or(
           isNotNull(cinemaMovies.id),
           and(
@@ -112,20 +181,7 @@ export async function getRedownloadableMediaFiles(
     )
     .as('old')
   const rows = await db
-    .select({
-      file: {
-        id: f.id,
-        matchedPreset: f.matchedPreset,
-        durationMs: f.durationMs,
-      },
-      movie: { tmdbId: cinemaMovies.tmdbId, title: cinemaMovies.title },
-      episode: {
-        seasonNumber: cinemaEpisodes.seasonNumber,
-        episodeNumber: cinemaEpisodes.episodeNumber,
-        title: cinemaEpisodes.title,
-      },
-      series: { tmdbId: cinemaSeries.tmdbId, title: cinemaSeries.title },
-    })
+    .select(redownloadColumns)
     .from(old)
     .innerJoin(f, eq(f.id, old.id))
     .leftJoin(cinemaMovies, eq(cinemaMovies.id, f.movieId))
@@ -135,39 +191,5 @@ export async function getRedownloadableMediaFiles(
     .orderBy(asc(f.addedAt), asc(f.id))
     .limit(filter.limit)
 
-  return rows.flatMap<RedownloadableMediaFile>(
-    ({ file, movie, episode, series }) => {
-      const base = {
-        mediaFileId: file.id,
-        matchedPreset: file.matchedPreset,
-        durationMs: file.durationMs,
-      }
-      if (movie) {
-        return [
-          {
-            ...base,
-            target: { kind: 'movie', tmdbMovieId: movie.tmdbId },
-            title: movie.title,
-            episodeTitle: null,
-          },
-        ]
-      }
-      if (episode && series) {
-        return [
-          {
-            ...base,
-            target: {
-              kind: 'episode',
-              tmdbSeriesId: series.tmdbId,
-              seasonNumber: episode.seasonNumber,
-              episodeNumber: episode.episodeNumber,
-            },
-            title: series.title,
-            episodeTitle: episode.title,
-          },
-        ]
-      }
-      return []
-    },
-  )
+  return rows.flatMap(redownloadableFromRow)
 }
