@@ -35,6 +35,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const HOUR_MS = 60 * 60 * 1000
 const MANIFEST_URL = 'https://alpha.example/manifest.json'
+const DOWN_SOURCE_URL = 'https://down.example/manifest.json'
 // Two hours, so sizes below land inside the 4K and 1080p bands.
 const DURATION_MS = 2n * BigInt(HOUR_MS)
 const GIB = 1024 ** 3
@@ -79,8 +80,8 @@ const fakeAddons: AddonClient = {
   async getManifest() {
     throw new Error('not used')
   },
-  async getStreams(_manifestUrl, target) {
-    if (failing.has(target.imdbId)) {
+  async getStreams(manifestUrl, target) {
+    if (manifestUrl === DOWN_SOURCE_URL || failing.has(target.imdbId)) {
       throw new Error('source is down')
     }
     return offered
@@ -330,7 +331,10 @@ describe('redownloadOldFiles', () => {
         'movie-1080p',
         'movie-4k-web',
       ])
-      expect((await fileRow(file.fileId))!.backfillState).toBe('queued')
+      expect(await fileRow(file.fileId)).toMatchObject({
+        backfillState: 'queued',
+        backfillReason: 'old_rule',
+      })
     }
     // The re-download asks for the title's saved audio, else its original language.
     expect((await redownloadsFor(unversioned.tmdbId))[0]).toMatchObject({
@@ -361,7 +365,7 @@ describe('redownloadOldFiles', () => {
       .where(eq(cinemaMediaFiles.id, done.fileId))
     await ctx.db
       .update(cinemaMediaFiles)
-      .set({ backfillState: 'failed' })
+      .set({ backfillState: 'failed', backfillReason: 'old_rule' })
       .where(eq(cinemaMediaFiles.id, failed.fileId))
 
     expect((await redownloadOldFiles(ctx)).queued).toBe(0)
@@ -372,6 +376,25 @@ describe('redownloadOldFiles', () => {
     expect(bumped.queued).toBe(1)
     expect(await redownloadsFor(done.tmdbId)).toHaveLength(1)
     expect(await redownloadsFor(failed.tmdbId)).toHaveLength(0)
+  })
+
+  it('takes a file that failed only for its copies once the rule moves on', async () => {
+    const file = await addMovieFile({ ruleVersion: CONVERSION_RULE_VERSION })
+    await ctx.db
+      .update(cinemaMediaFiles)
+      .set({ backfillState: 'failed', backfillReason: 'missing_copies' })
+      .where(eq(cinemaMediaFiles.id, file.fileId))
+
+    expect((await redownloadOldFiles(ctx)).queued).toBe(0)
+    const bumped = await redownloadOldFiles(ctx, {
+      ruleVersion: CONVERSION_RULE_VERSION + 1,
+    })
+
+    expect(bumped.queued).toBe(1)
+    expect(await fileRow(file.fileId)).toMatchObject({
+      backfillState: 'queued',
+      backfillReason: 'old_rule',
+    })
   })
 
   it('ends the job Unavailable and marks the file failed when no release reaches its preset', async () => {
@@ -394,6 +417,19 @@ describe('redownloadOldFiles', () => {
     offered = [releases.web4k()]
     expect((await redownloadOldFiles(ctx)).queued).toBe(0)
     expect(await redownloadsFor(file.tmdbId)).toHaveLength(1)
+  })
+
+  it('leaves a file with no release at its preset for later while a source is down', async () => {
+    await createSource(ctx.db, { manifestUrl: DOWN_SOURCE_URL, name: 'Down' })
+    offered = [releases.web1080p()]
+    const file = await addMovieFile({ preset: '4k' })
+
+    expect(await redownloadOldFiles(ctx)).toMatchObject({
+      unavailable: 0,
+      waiting: 1,
+    })
+    expect(await redownloadsFor(file.tmdbId)).toHaveLength(0)
+    expect((await fileRow(file.fileId))!.backfillState).toBeNull()
   })
 
   it('aims an upgraded file at the preset it was upgraded to, not the one first asked for', async () => {

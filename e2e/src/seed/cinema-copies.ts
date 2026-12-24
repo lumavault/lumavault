@@ -121,8 +121,8 @@ async function addFile(
   const { rows } = await db.query<{ id: string }>(
     `insert into cinema.media_files
        (filename, container, movie_id, episode_id, failed_copy_kinds, pending_copy_kinds,
-        added_at)
-     values ($1, 'mp4', $2, $3, $4, '{}', now() - make_interval(mins => $5)) returning id`,
+        conversion_rule_version, added_at)
+     values ($1, 'mp4', $2, $3, $4, '{}', 1, now() - make_interval(mins => $5)) returning id`,
     [
       `${file.title.replaceAll(' ', '.')}.${file.year}.mkv`,
       movieId,

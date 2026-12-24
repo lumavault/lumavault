@@ -26,7 +26,7 @@ export interface RedownloadSweepSummary {
   queued: number
   /** Re-download jobs created that ended Unavailable at once, with no release at the target. */
   unavailable: number
-  /** Files left for a later pass because no source answered or their title got a job. */
+  /** Files left for a later pass because a source did not answer or their title got a job. */
   waiting: number
   /** Files whose queueing threw. */
   errors: number
@@ -112,11 +112,12 @@ function queueFile(
   ctx: ModuleContext,
   file: RedownloadableMediaFile,
 ): Promise<RedownloadOutcome> {
-  return queueRedownload(ctx, file, (tx, job) =>
+  return queueRedownload(ctx, file, 'conversion_rule', (tx, job) =>
     setMediaFileBackfillState(
       tx,
       file.mediaFileId,
       job.status === 'unavailable' ? 'failed' : 'queued',
+      'old_rule',
     ),
   )
 }

@@ -22,7 +22,7 @@ import { cinemaSeed } from '#test/support/cinema.js'
 import { createTestContext } from '#test/support/context.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { fakeTmdbClient } from '#test/support/tmdb.js'
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
@@ -371,15 +371,12 @@ describe('upgradeLowCopies for a missing language', () => {
     })
     expect(await sweep()).toMatchObject({ checked: 0, queuedAudio: 0 })
 
+    // The files were added at the same time, so which ones were queued varies.
+    const [job] = await queuedJobs()
     await ctx.db
       .update(cinemaDownloadJobs)
       .set({ status: 'unavailable' })
-      .where(
-        and(
-          eq(cinemaDownloadJobs.status, 'queued'),
-          eq(cinemaDownloadJobs.episodeNumber, 1),
-        ),
-      )
+      .where(eq(cinemaDownloadJobs.id, job!.id))
     expect(await sweep()).toMatchObject({ queuedAudio: 1 })
   })
 })
