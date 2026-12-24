@@ -1162,8 +1162,7 @@ describe('rankCandidates with a chosen audio language', () => {
           fileIdx: 0,
         })),
       },
-      'Attack on Titan',
-      null,
+      { kind: 'series', title: 'Attack on Titan' },
     )
     const ranked = rankCandidates(candidates, japanese('ja'))
     // The [i_c] pack names no language, so ranking cannot tell it is English only. The
@@ -1342,8 +1341,7 @@ describe('rankCandidates with both wanted languages', () => {
           },
         ],
       },
-      'RRR',
-      null,
+      { kind: 'movie', title: 'RRR', year: null },
     )
     expect(flagged).toMatchObject({ multiAudio: true, languages: ['en', 'hi'] })
     const telugu = candidate('telugu', { languages: ['te'], seeders: 60 })

@@ -300,6 +300,39 @@ describe('getStreams', () => {
     ])
   })
 
+  it('tells the title check whether a movie or a show is wanted', async () => {
+    handler = (_path, res) => {
+      sendJson(res, 200, {
+        streams: [
+          {
+            name: 'Fake 1080p',
+            description:
+              'Fargo.4x09.Este.Oeste.WEB-DL.AMZN.1080p.h264-DD5.1.mkv',
+            infoHash: '0123456789abcdef0123456789abcdef01234567',
+          },
+        ],
+      })
+    }
+    const manifestUrl = `${origin}/cfg/manifest.json`
+
+    const forShow = await client().getStreams(manifestUrl, {
+      kind: 'series',
+      imdbId: 'tt2802850',
+      title: 'Fargo',
+      season: 4,
+      episode: 9,
+    })
+    const forMovie = await client().getStreams(manifestUrl, {
+      kind: 'movie',
+      imdbId: 'tt0116282',
+      title: 'Fargo',
+      year: 1996,
+    })
+
+    expect(forShow).toMatchObject([{ titleMatch: true }])
+    expect(forMovie).toMatchObject([{ titleMatch: false }])
+  })
+
   it('never reads a cam copy as HD and flags another film from a pack', async () => {
     handler = (_path, res) => {
       sendJson(res, 200, {

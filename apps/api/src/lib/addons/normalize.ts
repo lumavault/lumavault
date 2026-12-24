@@ -33,6 +33,7 @@ import {
   videoSchema,
   type StreamPayload,
 } from './schemas.js'
+import type { WantedTitle } from './title-match.js'
 import {
   AddonError,
   type AddonCandidate,
@@ -93,14 +94,12 @@ export function normalizeManifest(body: unknown): AddonManifest {
 }
 
 /**
- * Turns a stream list into candidates, silently skipping streams that cannot be used. The
- * title is the requested movie or series name, checked against each stream's name, and the
- * year is a movie's release year, or null for a series.
+ * Turns a stream list into candidates, silently skipping streams that cannot be used. Each
+ * stream's name is checked against the wanted movie or series.
  */
 export function normalizeStreams(
   body: unknown,
-  title: string,
-  year: number | null,
+  wanted: WantedTitle,
 ): AddonCandidate[] {
   const envelope = parseOrInvalid(streamsEnvelopeSchema, body)
   const candidates: AddonCandidate[] = []
@@ -109,7 +108,7 @@ export function normalizeStreams(
     if (!parsed.success) {
       continue
     }
-    const candidate = toCandidate(parsed.data, title, year)
+    const candidate = toCandidate(parsed.data, wanted)
     if (candidate) {
       candidates.push(candidate)
     }
@@ -138,8 +137,7 @@ export function normalizeEpisodes(body: unknown): AddonEpisode[] {
 
 function toCandidate(
   stream: StreamPayload,
-  title: string,
-  year: number | null,
+  wanted: WantedTitle,
 ): AddonCandidate | null {
   const source = toSource(stream)
   if (!source) {
@@ -197,9 +195,9 @@ function toCandidate(
     upscaled:
       isUpscaled(hints) || (resolution === '2160p' && videoCodec === 'h264'),
     is3d: is3d(hints),
-    languages: parseLanguages(hints, title),
+    languages: parseLanguages(hints, wanted.title),
     multiAudio: isMultiAudio(hints),
-    titleMatch: matchesTitle(titleLines, title, year),
+    titleMatch: matchesTitle(titleLines, wanted, filename),
     videoCodec,
     audioCodec: parseAudioCodec(text),
     container: parseContainer(label, filename),

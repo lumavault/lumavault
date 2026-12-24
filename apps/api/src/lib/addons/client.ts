@@ -100,11 +100,7 @@ export function createAddonClient(
         `${base}/${STREAM_RESOURCE}/${target.kind}/${streamId(target)}.json`,
         manifest.origin,
       )
-      return normalizeStreams(
-        await getJson(url),
-        target.title,
-        target.kind === 'movie' ? target.year : null,
-      )
+      return normalizeStreams(await getJson(url), target)
     },
 
     async getSeriesEpisodes(imdbId) {

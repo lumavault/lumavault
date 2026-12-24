@@ -1,14 +1,17 @@
 // Compares a title with the ways release names spell it.
+import { mayFollowTitle, yearFits } from './after-title.js'
+
+/** The movie or show a release name is checked against. */
+export type WantedTitle =
+  | {
+      kind: 'movie'
+      title: string
+      /** Release year from TMDB, or null when it has none. */
+      year: number | null
+    }
+  | { kind: 'series'; title: string }
 
 const LEADING_ARTICLES: ReadonlySet<string> = new Set(['the', 'a', 'an'])
-
-// Words that may follow a title in a release name: a year, a pixel count, an episode or
-// season marker, a bare episode number of two or more digits, or a release word. A single
-// digit is left out so Toy Story 2 does not match a request for Toy Story.
-const AFTER_TITLE_RE =
-  /^(?:(?:19|20)\d{2}|\d{3,4}[pi]|[48]k|uhd|s\d{1,2}(?:e\d{1,4})?|e\d{1,4}|ep\d{1,4}|\d{2,4}|seasons?|complete|extended|unrated|remastered|proper|repack|imax|bluray|web|webrip|webdl|hdtv|dvdrip|hdrip|brrip|bdrip|remux|cam|hdcam|ts|hdts|tc|telesync|telecine|dvdscr|multi|dual)$/
-
-const YEAR_RE = /^(?:19|20)\d{2}$/
 
 // Number words, ordinals and roman numerals with the digits they compare equal to. The
 // numerals I, V and X are not here, because each is also a letter or a word.
@@ -185,19 +188,35 @@ export function titleForms(title: string): TitleForm[] {
 
 /**
  * True when the words of a release name carry the title, followed by a year that fits, an
- * episode, a quality word, or nothing. The word after the title is judged as written, so
+ * episode, a release word, or nothing. The words after the title are judged as written, so
  * Thirteen there is not the number 13.
  */
 export function namesTitle(
   got: string[],
   forms: readonly TitleForm[],
-  year: number | null,
+  wanted: WantedTitle,
 ): boolean {
   return forms.some((form) =>
     spans(spell(got, form.spelling), form.words).some(
       ([first, last]) =>
-        mayFollowTitle(got[last + 1], year) && !endsTagNumber(form, got, first),
+        mayFollowTitle(got, last + 1, wanted) &&
+        !endsTagNumber(form, got, first),
     ),
+  )
+}
+
+/**
+ * True when the words name a year anywhere that is not the movie's. A year the title itself
+ * carries, as Blade Runner 2049 does, is not counted.
+ */
+export function namesOtherYear(
+  got: string[],
+  forms: readonly TitleForm[],
+  wanted: WantedTitle,
+): boolean {
+  const inTitle = new Set(forms.flatMap((form) => form.words))
+  return got.some(
+    (word, at) => !inTitle.has(word) && !yearFits(got, at, wanted),
   )
 }
 
@@ -226,25 +245,6 @@ function endsTagNumber(form: TitleForm, got: string[], first: number): boolean {
     ENDS_IN_DIGIT_RE.test(got[first - 1] ?? '') &&
     form.words.every((word) => NUMBER_RE.test(word))
   )
-}
-
-function mayFollowTitle(
-  word: string | undefined,
-  year: number | null,
-): boolean {
-  return (
-    word === undefined || (AFTER_TITLE_RE.test(word) && yearFits(word, year))
-  )
-}
-
-// Release names carry IMDb's year, the first showing anywhere. A festival premiere can put
-// that a year before TMDB's release date, never after it.
-function yearFits(word: string, year: number | null): boolean {
-  if (year === null || !YEAR_RE.test(word)) {
-    return true
-  }
-  const named = Number(word)
-  return named === year || named === year - 1
 }
 
 function spell(raw: string[], spelling: Spelling): Spelled[] {
