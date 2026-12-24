@@ -5,8 +5,8 @@ const DAY_MS = 24 * HOUR_MS
 // How often the worker releases due copies and looks for files to upgrade.
 export const UPGRADE_INTERVAL_MS = 10 * MINUTE_MS
 
-// Files older than this are kept as they are, so upgrades stop asking for old titles.
-export const UPGRADE_MAX_FILE_AGE_MS = 30 * DAY_MS
+// Long enough for most disc releases, while titles that never get one stop being checked.
+export const UPGRADE_MAX_FILE_AGE_MS = 180 * DAY_MS
 
 // A file is checked for a better copy at most this often.
 export const UPGRADE_CHECK_INTERVAL_MS = DAY_MS

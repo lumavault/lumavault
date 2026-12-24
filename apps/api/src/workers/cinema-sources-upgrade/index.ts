@@ -153,7 +153,7 @@ export const module: ApiModule = {
       id: CINEMA_SOURCES_UPGRADE_WORKER_ID,
       name: 'Cinema quality upgrades',
       description:
-        'Queues a better copy for downloaded titles stored below the upgrade preset and added in the last 30 days, checking each at most daily. Pauses while the library is at the eviction threshold. Also deletes replaced copies once their links have expired.',
+        'Queues a better copy for downloaded titles stored below the upgrade preset and added in the last 180 days, checking each at most daily. Pauses while the library is at the eviction threshold. Also deletes replaced copies once their links have expired.',
       schedule: 'Every 10 minutes',
       async run(ctx) {
         const summary = worker
