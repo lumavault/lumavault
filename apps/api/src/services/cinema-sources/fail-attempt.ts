@@ -50,7 +50,7 @@ export type FailAttemptOutcome =
  * every attempt. A race that failed before any winner instead falls back to its candidates one
  * at a time. A job that missingAudioPlan gives a fallback language goes back to the queue
  * instead, to have every release ranked again for it. So does a fresh episode's Download job (see
- * isFreshRelease) whose failures were not about audio, to be ranked again 30 minutes later, and a
+ * isFreshRelease) with no language left to fall back to, to be ranked again 30 minutes later, and a
  * running job whose next candidate is a torrent another job is downloading, to wait for it.
  * FailDownloadJob and the lease sweep both use it. Lock the job first.
  */
@@ -99,9 +99,9 @@ async function moveToCandidate(
       audioCheck: plan.audioCheck,
     })
   }
-  // More copies of a fresh episode often turn up over its first days.
+  // More copies of a fresh episode often turn up over its first days, dubs among them.
   const now = new Date()
-  if (plan === null && isFreshRelease(job, now)) {
+  if (isFreshRelease(job, now)) {
     return rankAgain(tx, job, failed, {
       rankFailures: 0,
       nextRankAt: new Date(now.getTime() + FRESH_RELEASE_REQUEUE_MS),

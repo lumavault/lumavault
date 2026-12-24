@@ -454,8 +454,21 @@ describe('failDownloadAttempt on a fresh episode', () => {
     expect(await failAs(job, RELEASE)).toEqual({ kind: 'unavailable' })
   })
 
-  it('still ends the job Unavailable when no release has its audio under stop', async () => {
+  it('keeps waiting for a dub when no release has its audio under stop', async () => {
     const job = await freshJob(HOUR_MS, 'stop')
+
+    expect(await failAs(job, WRONG_AUDIO)).toEqual({ kind: 'requeued' })
+    expect(await jobRow(job.id)).toMatchObject({
+      status: 'queued',
+      candidates: null,
+      error: null,
+      audioLanguage: null,
+      audioCheck: true,
+    })
+  })
+
+  it('ends Unavailable for missing audio 15 days after its release', async () => {
+    const job = await freshJob(15 * 24 * HOUR_MS, 'stop')
 
     expect(await failAs(job, WRONG_AUDIO)).toEqual({ kind: 'unavailable' })
     expect((await jobRow(job.id)).error).toBe('No release has Japanese audio')
