@@ -12,6 +12,18 @@ interface SeedJob {
   readonly displayTitle: string
   readonly kind: 'request' | 'upgrade' | 'redownload'
   readonly mode: 'when_ready' | 'asap'
+  /**
+   * The copy the library holds of the movie. The two automatic kinds judge an offer's size by
+   * its runtime.
+   */
+  readonly stored?: StoredCopy
+}
+
+interface StoredCopy {
+  readonly releaseYear: number
+  readonly preset: '4k' | '1080p'
+  readonly height: number
+  readonly runtimeMinutes: number
 }
 
 /** One finished job of each class: a Download request, a Play now request, and the two automatic kinds. */
@@ -36,6 +48,12 @@ export const SEED_JOBS: readonly SeedJob[] = [
     displayTitle: 'Inception (2010)',
     kind: 'upgrade',
     mode: 'when_ready',
+    stored: {
+      releaseYear: 2010,
+      preset: '1080p',
+      height: 1080,
+      runtimeMinutes: 148,
+    },
   },
   {
     id: '5eed0000-0000-4000-8000-000000000004',
@@ -43,6 +61,12 @@ export const SEED_JOBS: readonly SeedJob[] = [
     displayTitle: 'Interstellar (2014)',
     kind: 'redownload',
     mode: 'when_ready',
+    stored: {
+      releaseYear: 2014,
+      preset: '4k',
+      height: 2160,
+      runtimeMinutes: 169,
+    },
   },
 ]
 
@@ -77,10 +101,45 @@ async function addJob(db: pg.Client, job: SeedJob): Promise<void> {
   )
 }
 
+// No sweep ever replaces the file: no job points at it, and it has no conversion rule version
+// and no video. So it does not play either. Returns false when the library already holds the
+// movie, which is then left as it is.
+async function addStoredCopy(
+  db: pg.Client,
+  job: SeedJob,
+  stored: StoredCopy,
+): Promise<boolean> {
+  const title = job.displayTitle.replace(/ \(\d+\)$/, '')
+  const { rows } = await db.query<{ id: string }>(
+    `insert into cinema.movies (tmdb_id, title, release_year)
+     values ($1, $2, $3) on conflict (tmdb_id) do nothing returning id`,
+    [job.tmdbMovieId, title, stored.releaseYear],
+  )
+  const movieId = rows[0]?.id
+  if (!movieId) {
+    return false
+  }
+  await db.query(
+    `insert into cinema.media_files
+       (filename, container, movie_id, height, video_codec, duration_ms, matched_preset,
+        failed_copy_kinds, pending_copy_kinds)
+     values ($1, 'mp4', $2, $3, 'hevc', $4, $5, '{}', '{}')`,
+    [
+      `Seed.${title.replaceAll(' ', '.')}.mkv`,
+      movieId,
+      stored.height,
+      stored.runtimeMinutes * 60_000,
+      stored.preset,
+    ],
+  )
+  return true
+}
+
 /**
- * A cancelled download job of each class, for the job sheet in the Portal's downloader history.
- * Rows go straight into Postgres, since upgrades and re-downloads are only ever queued by sweeps
- * over stored files. Cancelled jobs are never ranked or claimed, so nothing is downloaded.
+ * A cancelled download job of each class, for the job sheet in the Portal's downloader history,
+ * with a stored copy of the movie for the upgrade and the re-download. Rows go straight into
+ * Postgres, since upgrades and re-downloads are only ever queued by sweeps over stored files.
+ * Cancelled jobs are never ranked or claimed, so nothing is downloaded.
  */
 export async function cinemaJobClasses(ctx: SeedContext): Promise<void> {
   if (!LOOPBACK_HOSTS.has(new URL(ctx.databaseUrl).hostname)) {
@@ -95,16 +154,23 @@ export async function cinemaJobClasses(ctx: SeedContext): Promise<void> {
       'select 1 from cinema.download_jobs where id = $1',
       [SEED_JOBS[0]!.id],
     )
-    if (rowCount) {
-      ctx.log('The seeded download jobs already exist')
-      return
-    }
     await db.query('begin')
+    if (!rowCount) {
+      for (const job of SEED_JOBS) {
+        await addJob(db, job)
+      }
+    }
+    // Apart from the jobs, so a stack seeded before the copies existed gets them too.
+    let copies = 0
     for (const job of SEED_JOBS) {
-      await addJob(db, job)
+      if (job.stored && (await addStoredCopy(db, job, job.stored))) {
+        copies += 1
+      }
     }
     await db.query('commit')
-    ctx.log(`Added ${SEED_JOBS.length} download jobs`)
+    ctx.log(
+      `Added ${rowCount ? 0 : SEED_JOBS.length} download jobs and ${copies} stored copies`,
+    )
   } finally {
     await db.end()
   }

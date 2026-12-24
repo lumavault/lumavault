@@ -91,6 +91,15 @@ const TIER_STREAMS = {
   ],
 }
 
+// A full-size 4K offer, a 4K one at 5 GiB per hour of a two hour film, and a 1080p one.
+const SMALL_STREAMS = {
+  streams: [
+    directStream('The Matrix 2160p WEB small', 10 * GIB),
+    directStream('The Matrix 2160p WEB', 20 * GIB),
+    directStream('The Matrix 1080p WEB', 6 * GIB),
+  ],
+}
+
 const LANGUAGE_STREAMS = {
   streams: [
     directStream('The Matrix 1080p WEB Hindi', 6 * GIB),
@@ -161,8 +170,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body))
 }
 
-// /good answers with one stream, /tiers with one per quality tier, /langs with one per language,
-// /empty with none, /slow never answers, /broken fails.
+// /good answers with one stream, /tiers with one per quality tier, /small with a 4K offer too
+// small for its tier, /langs with one per language, /empty with none, /slow never answers,
+// /broken fails.
 function serveAddons(path: string, res: ServerResponse): void {
   if (path === `/cinemeta/meta/series/${SERIES_IMDB_ID}.json`) {
     sendJson(res, 200, { meta: { videos: cinemetaVideos } })
@@ -173,6 +183,8 @@ function serveAddons(path: string, res: ServerResponse): void {
     sendJson(res, 200, GOOD_STREAMS)
   } else if (path.startsWith('/tiers/')) {
     sendJson(res, 200, TIER_STREAMS)
+  } else if (path.startsWith('/small/')) {
+    sendJson(res, 200, SMALL_STREAMS)
   } else if (path.startsWith('/langs/')) {
     sendJson(res, 200, LANGUAGE_STREAMS)
   } else if (path.startsWith('/empty/')) {
@@ -569,6 +581,31 @@ describe('ListCandidates', () => {
     await storeCopy('4k', HOUR_MS / 3)
     const job = await addJob({ kind: 'redownload' })
     expect(await rankedHeights({ jobId: job.id })).toEqual([1080, 720, 2160])
+  })
+
+  it('marks an offer too small for its tier once the runtime is known', async () => {
+    await addSource('small')
+    const job = await addJob({ kind: 'upgrade' })
+    const client = sourcesClient(superAdmin.headers)
+    const marked = async () =>
+      (await client.listCandidates({ jobId: job.id })).candidates.map((c) => [
+        c.candidate?.sizeBytes,
+        c.verdict?.belowSizeFloor,
+      ])
+    const [small, full, hd] = [10, 20, 6].map((gib) => BigInt(gib * GIB))
+    // Nothing is stored, so no runtime judges the sizes and the first offer stays first.
+    expect(await marked()).toEqual([
+      [small, false],
+      [full, false],
+      [hd, false],
+    ])
+
+    await storeCopy('1080p', 2 * HOUR_MS)
+    expect(await marked()).toEqual([
+      [full, false],
+      [hd, false],
+      [small, true],
+    ])
   })
 
   it('judges with the audio choice of the job', async () => {

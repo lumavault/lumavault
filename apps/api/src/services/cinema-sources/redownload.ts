@@ -130,8 +130,12 @@ export async function queueRedownload(
     kept = rankCandidates([...sourceOf.keys()], { ...context, runtimeMinutes })
       .candidates.filter((r) => r.verdict.kind !== 'dropped')
       .map((r) => r.candidate)
+      // Ranked after the full-size ones, a small release is the last resort.
       .filter((c) =>
-        meetsPreset(matchPreset(c, runtimeMinutes) ?? 'play_now', preset),
+        meetsPreset(
+          matchPreset(c, runtimeMinutes, { smallCounts: true }) ?? 'play_now',
+          preset,
+        ),
       )
       .slice(0, STORED_CANDIDATE_COUNT)
       .map((c) => toStoredCandidate(sourceOf.get(c)!, c))

@@ -251,6 +251,23 @@ describe('upgradeLowCopies for a missing language', () => {
     expect(await queuedReleases()).toEqual([['release-b']])
   })
 
+  it('takes a release small for 1080p only after the full-size ones', async () => {
+    // 1.2 GiB per hour of the stored episode, under the full size of a 1080p encode.
+    const small = dualAudio('a', { sizeBytes: 0.9 * GIB, seeders: 900 })
+    await addEpisode(['ja'])
+    offered = [small]
+    await sweep()
+    expect(await queuedReleases()).toEqual([['release-a']])
+
+    await addEpisode(['ja'])
+    offered = [small, dualAudio('b')]
+    await sweep()
+    expect(await queuedReleases()).toEqual([
+      ['release-a'],
+      ['release-b', 'release-a'],
+    ])
+  })
+
   it('replaces episodes after a change to Hindi, and keeps one with no Hindi release', async () => {
     await addEpisode(['ja', 'en'], { addedDaysAgo: 200 })
     await setAudio('hi', ago(1))
