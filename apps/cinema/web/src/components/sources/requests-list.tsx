@@ -10,6 +10,7 @@ import { cn } from '@lumavault/ui/lib/utils'
 import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import {
   groupRequests,
+  isEndedStep,
   seriesCountLabel,
   seriesStatusSummary,
   useCancelMyRequest,
@@ -17,6 +18,10 @@ import {
 } from '#/components/sources/my-requests'
 import { RowActions, StepText } from '#/components/sources/request-row-actions'
 import { SeriesRequestsDialog } from '#/components/sources/series-requests-dialog'
+import {
+  useRequestStatuses,
+  type RequestStatuses,
+} from '#/components/sources/use-request-status'
 import { TitleArt } from '#/components/title/title-art'
 import { CheckIcon, ChevronRightIcon } from 'lucide-react'
 
@@ -24,11 +29,13 @@ const POSTER_CLASS = 'w-11 shrink-0 sm:w-12'
 
 function MovieRequestRow({
   request,
+  statuses,
   pendingId,
   onCancel,
   onDismiss,
 }: {
   request: MyRequest
+  statuses: RequestStatuses
   pendingId: string | undefined
   onCancel: (request: MyRequest, label: string) => void
   onDismiss: (request: MyRequest) => void
@@ -66,6 +73,7 @@ function MovieRequestRow({
       <div className="flex flex-wrap items-center gap-2">
         <RowActions
           request={request}
+          statuses={statuses}
           label={label}
           busy={pendingId === request.id}
           onCancel={() => onCancel(request, label)}
@@ -130,6 +138,12 @@ function SeriesRequestRow({
 // The viewer's requests, newest first, with each series opening a compact season and episode dialog.
 export function RequestsList({ requests }: { requests: MyRequest[] }) {
   const { cancel, pendingId } = useCancelMyRequest()
+  // Tells Request again whether the title still needs its main audio chosen.
+  const statuses = useRequestStatuses(
+    requests.flatMap(({ step, target }) =>
+      isEndedStep(step) && target ? [target] : [],
+    ),
+  )
   const [openSeriesId, setOpenSeriesId] = React.useState<number>()
   const [confirming, setConfirming] = React.useState<{
     request: MyRequest
@@ -154,6 +168,7 @@ export function RequestsList({ requests }: { requests: MyRequest[] }) {
             <MovieRequestRow
               key={group.request.id}
               request={group.request}
+              statuses={statuses}
               pendingId={pendingId}
               onCancel={handleCancel}
               onDismiss={handleDismiss}
@@ -170,6 +185,7 @@ export function RequestsList({ requests }: { requests: MyRequest[] }) {
 
       <SeriesRequestsDialog
         series={openSeries}
+        statuses={statuses}
         pendingId={pendingId}
         onClose={() => setOpenSeriesId(undefined)}
         onCancel={handleCancel}

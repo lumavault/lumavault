@@ -23,7 +23,11 @@ import {
   type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { confirmAudio } from '#test/support/audio-language'
+import {
+  confirmAudio,
+  findAudioDialog,
+  mainAudioSelect,
+} from '#test/support/audio-language'
 import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
 import { outsideTitle, seriesTitle } from '#test/support/cinema-title'
 import { renderCinema } from '#test/support/render-cinema'
@@ -242,6 +246,61 @@ describe('Series seasons', () => {
     expect(
       await within(episodeList()).findByTestId('request-progress'),
     ).toBeInTheDocument()
+  })
+
+  it('asks for the main audio once per show', async () => {
+    const requests: RequestTitleRequest[] = []
+    let mainAudioLanguage = ''
+    renderPage(
+      '/series/s-severance',
+      seriesTitle(partial, { seasons: summaries(1) }),
+      {
+        getTitleSeason: seasonHandler({
+          1: [pilot, missing(1, 2), missing(1, 3)],
+        }),
+      },
+      {
+        getRequestStatuses: (request) =>
+          create(GetRequestStatusesResponseSchema, {
+            titles: request.targets.map((target) => ({
+              target,
+              status: RequestStatus.NOT_REQUESTED,
+              originalLanguage: 'ja',
+              mainAudioLanguage,
+            })),
+          }),
+        requestTitle: (request) => {
+          requests.push(request)
+          mainAudioLanguage ||= request.audioLanguage
+          return create(RequestTitleResponseSchema)
+        },
+      },
+    )
+
+    const second = await screen.findByRole('button', {
+      name: 'Request episode 2',
+    })
+    await waitFor(() => expect(second).toBeEnabled())
+    fireEvent.click(second)
+    const dialog = await findAudioDialog()
+    expect(mainAudioSelect(dialog)).toHaveTextContent('Japanese')
+    expect(
+      within(dialog).getByText(
+        'Every episode uses this language, for everyone.',
+      ),
+    ).toBeInTheDocument()
+    await confirmAudio('Hindi')
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.audioLanguage).toBe('hi')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(second).toBeEnabled())
+
+    for (const name of ['Request episode 3', 'Request Season 1']) {
+      fireEvent.click(screen.getByRole('button', { name }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+    }
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(requests.slice(1).map((r) => r.audioLanguage)).toEqual(['', ''])
   })
 
   it('makes an auto-queued episode the viewer’s own on Request', async () => {

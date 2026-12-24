@@ -1,14 +1,11 @@
 import * as React from 'react'
-import {
-  RequestMode,
-  RequestStatus,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { DropdownMenuItem } from '@lumavault/ui/components/ui/dropdown-menu'
 import {
-  AudioLanguageDialog,
-  ORIGINAL_AUDIO,
-  type AudioChoice,
+  useAudioQuestion,
+  type AudioTitleKind,
+  type TitleAudio,
 } from '#/components/sources/audio-language-dialog'
 import { MoreMenu } from '#/components/sources/more-menu'
 import { cancelledLabel } from '#/components/sources/my-requests'
@@ -31,11 +28,15 @@ const SIZE_CLASS = {
 
 interface RequestControlProps {
   status: RequestStatus | undefined
-  // Requests the title to watch once it is in the library.
-  onRequest: (audio: AudioChoice) => void
+  kind: AudioTitleKind
+  // The title's audio languages, which decide whether its request asks for one.
+  audio: TitleAudio | undefined
+  // Requests the title to watch once it is in the library. audioLanguage is the main audio to
+  // save for the title, empty to leave it as it is.
+  onRequest: (audioLanguage: string) => void
   // Requests the title in Play now, to watch through the watch page. Left out for a season,
   // which only downloads.
-  onWatch?: (audio: AudioChoice) => void
+  onWatch?: (audioLanguage: string) => void
   // What is running for the title, shown while it is on its way. Once cancelled, it names who
   // cancelled it.
   progress?: JobProgress
@@ -87,37 +88,25 @@ export function isOnItsWay(status: RequestStatus | undefined) {
   )
 }
 
-// Play now and Request buttons, which ask for the audio language and then turn into the
-// request's status.
+// Play now and Request buttons, which ask for the main audio the first time a title is requested
+// and then turn into the request's status.
 export function RequestControl(props: RequestControlProps) {
-  const { onRequest, onWatch, label, menuItems } = props
+  const { kind, audio, onRequest, onWatch, label, menuItems } = props
   const queued = Boolean(props.autoQueued) && isOnItsWay(props.status)
-  // The mode pressed while the audio language dialog is open.
-  const [pending, setPending] = React.useState<RequestMode>()
+  const { ask, dialog } = useAudioQuestion(kind, audio)
   return (
     <>
       <RequestButtons
         {...props}
-        onRequest={() => setPending(RequestMode.WHEN_READY)}
-        onWatch={onWatch ? () => setPending(RequestMode.ASAP) : undefined}
-        onJoin={onWatch ? () => onWatch(ORIGINAL_AUDIO) : undefined}
-        onKeep={() => onRequest(ORIGINAL_AUDIO)}
+        onRequest={() => ask(onRequest)}
+        onWatch={onWatch ? () => ask(onWatch) : undefined}
+        onJoin={onWatch ? () => onWatch('') : undefined}
+        onKeep={() => onRequest('')}
       />
       {menuItems && !queued ? (
         <MoreMenu label={label}>{menuItems}</MoreMenu>
       ) : null}
-      <AudioLanguageDialog
-        open={pending !== undefined}
-        label={label}
-        onClose={() => setPending(undefined)}
-        onConfirm={(audio) => {
-          if (pending === RequestMode.ASAP) {
-            onWatch?.(audio)
-          } else {
-            onRequest(audio)
-          }
-        }}
-      />
+      {dialog}
     </>
   )
 }
@@ -136,7 +125,7 @@ function RequestButtons({
   autoQueued = false,
   menuItems,
   onKeep,
-}: Omit<RequestControlProps, 'onRequest' | 'onWatch'> & {
+}: Omit<RequestControlProps, 'kind' | 'audio' | 'onRequest' | 'onWatch'> & {
   onRequest: () => void
   onWatch?: () => void
   // Opens a job already on its way, which keeps its own audio language.

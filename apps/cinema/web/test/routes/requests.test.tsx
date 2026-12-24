@@ -1,11 +1,14 @@
 import { create } from '@bufbuild/protobuf'
 import {
   CancelMyRequestResponseSchema,
+  GetRequestStatusesResponseSchema,
   ListMyRequestsResponseSchema,
   MyRequestSchema,
   RequestMode,
+  RequestStatus,
   RequestTitleResponseSchema,
   ViewerStep,
+  type GetRequestStatusesRequest,
   type MyRequest,
   type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -89,6 +92,11 @@ function renderRequests(initial: MyRequest[], initialPath = '/requests') {
   let requests = [...initial]
   const cancelled: string[] = []
   const requested: RequestTitleRequest[] = []
+  // The audio languages every title's status carries, set by a test.
+  const audio = { originalLanguage: 'en', mainAudioLanguage: '' }
+  const statusReads: GetRequestStatusesRequest[] = []
+  // Set by a test to hold the statuses back until it resolves.
+  const statusGate = { opened: Promise.resolve() }
   const rendered = renderCinema({
     initialPath,
     sourcesHandlers: {
@@ -98,13 +106,32 @@ function renderRequests(initial: MyRequest[], initialPath = '/requests') {
         requests = requests.filter((request) => request.id !== req.requestId)
         return create(CancelMyRequestResponseSchema)
       },
+      getRequestStatuses: async (req) => {
+        statusReads.push(req)
+        await statusGate.opened
+        return create(GetRequestStatusesResponseSchema, {
+          titles: req.targets.map((target) => ({
+            target,
+            status: RequestStatus.UNAVAILABLE,
+            ...audio,
+          })),
+        })
+      },
       requestTitle: (req) => {
         requested.push(req)
         return create(RequestTitleResponseSchema)
       },
     },
   })
-  return { ...rendered, cancelled, requested }
+  return { ...rendered, cancelled, requested, audio, statusReads, statusGate }
+}
+
+async function clickRequestAgain(title: string) {
+  const button = await screen.findByRole('button', {
+    name: `Request ${title} again`,
+  })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
 }
 
 describe('Requests page (/requests)', () => {
@@ -207,10 +234,7 @@ describe('Requests page (/requests)', () => {
     const row = await screen.findByRole('listitem', { name: 'Sicario' })
     expect(within(row).getByText('Unavailable')).toBeInTheDocument()
 
-    fireEvent.click(
-      within(row).getByRole('button', { name: 'Request Sicario again' }),
-    )
-    await confirmAudio()
+    await clickRequestAgain('Sicario')
 
     await waitFor(() => expect(cancelled).toEqual(['r-sicario']))
     expect(requested).toHaveLength(1)
@@ -236,13 +260,58 @@ describe('Requests page (/requests)', () => {
       within(row).getByRole('button', { name: 'Dismiss Heat' }),
     ).toBeInTheDocument()
 
-    fireEvent.click(
-      within(row).getByRole('button', { name: 'Request Heat again' }),
-    )
-    await confirmAudio()
+    await clickRequestAgain('Heat')
 
     await waitFor(() => expect(cancelled).toEqual(['r-heat']))
     expect(requested).toHaveLength(1)
+  })
+
+  it('requests again without asking when the title has a main audio', async () => {
+    const { audio, requested } = renderRequests([UNAVAILABLE])
+    Object.assign(audio, { originalLanguage: 'ja', mainAudioLanguage: 'hi' })
+
+    await clickRequestAgain('Sicario')
+
+    await waitFor(() => expect(requested).toHaveLength(1))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(requested[0]?.audioLanguage).toBe('')
+  })
+
+  it('asks before requesting again when nobody chose the main audio', async () => {
+    const { audio, requested } = renderRequests([UNAVAILABLE])
+    audio.originalLanguage = 'ja'
+
+    await clickRequestAgain('Sicario')
+    await confirmAudio('Hindi')
+
+    await waitFor(() => expect(requested).toHaveLength(1))
+    expect(requested[0]?.audioLanguage).toBe('hi')
+  })
+
+  it('keeps Request again off until one status call covers every ended request', async () => {
+    let open = () => {}
+    const { statusGate, statusReads } = renderRequests([
+      DOWNLOADING,
+      UNAVAILABLE,
+      movie('r-heat', 'Heat', 949, { step: ViewerStep.CANCELLED }),
+    ])
+    statusGate.opened = new Promise((resolve) => {
+      open = resolve
+    })
+
+    const again = await screen.findAllByRole('button', { name: /again$/ })
+    expect(again).toHaveLength(2)
+    for (const button of again) {
+      expect(button).toBeDisabled()
+    }
+
+    open()
+    for (const button of again) {
+      await waitFor(() => expect(button).toBeEnabled())
+    }
+    expect(
+      statusReads.map((read) => read.targets.map((t) => t.target.value)),
+    ).toEqual([[273481, 949]])
   })
 
   it('counts cancelled episodes apart from unavailable ones', async () => {

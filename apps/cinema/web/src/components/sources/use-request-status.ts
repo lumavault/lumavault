@@ -18,7 +18,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@lumavault/ui/rpc'
-import type { AudioChoice } from '#/components/sources/audio-language-dialog'
+import type { TitleAudio } from '#/components/sources/audio-language-dialog'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
 import { isActiveStep } from '#/components/sources/my-requests'
 import type { JobProgress } from '#/components/sources/request-progress'
@@ -56,9 +56,10 @@ function isActive(status: RequestStatus): boolean {
 export interface RequestStatuses {
   // Undefined while the first answer loads or after it failed.
   statusOf: (target: SourceTarget) => RequestStatus | undefined
-  // The mode, step, percent, audio language, and live stats of the title's job, undefined when
-  // none is known.
+  // The mode, step, percent, and live stats of the title's job, undefined when none is known.
   progressOf: (target: SourceTarget) => JobProgress | undefined
+  // The title's audio languages, undefined until its status loads.
+  audioOf: (target: SourceTarget) => TitleAudio | undefined
   anyReady: boolean
   // True once loading the statuses failed, so statusOf stays undefined.
   failed: boolean
@@ -133,9 +134,9 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
         percent: live.percent,
         placeInLine: live.placeInLine,
         live: live.live,
-        audioLanguage: status.audioLanguage,
       }
     },
+    audioOf: (target) => byKey.get(targetKey(target)),
     anyReady: [...byKey.values()].some(
       (title) => title.status === RequestStatus.READY,
     ),
@@ -172,7 +173,8 @@ type RequestTargetInit = NonNullable<
   MessageInitShape<typeof RequestTargetSchema>['target']
 >
 
-// Requests a movie, an episode, or a season, then reloads the statuses on the page.
+// Requests a movie, an episode, or a season, then reloads the statuses on the page. A request's
+// audioLanguage is the main audio to save for the title, empty to leave it as it is.
 export function useRequestTitle() {
   const queryClient = useQueryClient()
   const refreshTitleReads = useRefreshTitleReads()
@@ -218,21 +220,21 @@ export function useRequestTitle() {
     // Runs onRequested once the request is in, such as dismissing the request it replaces.
     request: (
       target: RequestTargetInit,
-      audio: AudioChoice,
+      audioLanguage: string,
       onRequested?: () => void,
     ) =>
       mutation.mutate(
-        { target: { target }, mode: RequestMode.WHEN_READY, ...audio },
+        { target: { target }, mode: RequestMode.WHEN_READY, audioLanguage },
         { onSuccess: onRequested },
       ),
     // Asks for Play now, then runs onRequested, such as opening the watch page.
     watch: (
       target: RequestTargetInit,
-      audio: AudioChoice,
+      audioLanguage: string,
       onRequested: () => void,
     ) =>
       mutation.mutate(
-        { target: { target }, mode: RequestMode.ASAP, ...audio },
+        { target: { target }, mode: RequestMode.ASAP, audioLanguage },
         { onSuccess: onRequested },
       ),
     isPending: mutation.isPending,

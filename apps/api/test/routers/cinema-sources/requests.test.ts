@@ -10,7 +10,6 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CinemaSourcesService,
   ListMyRequestsResponseSchema,
-  MissingAudio,
   RequestMode,
   RequestStatus,
   ViewerStep,
@@ -907,13 +906,11 @@ describe('RequestTitle with an audio language', () => {
     account: TestUser,
     target: RequestTarget | object,
     audioLanguage: string,
-    whenAudioMissing = MissingAudio.UNSPECIFIED,
   ) {
     return sourcesClient(account.headers).requestTitle({
       target: target as RequestTarget,
       mode: RequestMode.ASAP,
       audioLanguage,
-      whenAudioMissing,
     })
   }
 
@@ -926,11 +923,11 @@ describe('RequestTitle with an audio language', () => {
   }
 
   it('creates a job whose task carries the chosen language', async () => {
-    await requestInLanguage(alice, movieTarget, 'hi', MissingAudio.STOP)
+    await requestInLanguage(alice, movieTarget, 'hi')
 
     expect(await movieJob()).toMatchObject({
       audioLanguage: 'hi',
-      whenAudioMissing: 'stop',
+      whenAudioMissing: 'fall_back_to_english',
       audioCheck: true,
     })
     expect(await claimTask()).toMatchObject({
@@ -952,42 +949,25 @@ describe('RequestTitle with an audio language', () => {
     })
   })
 
-  it("keeps the active job's choice when a viewer joins with another one", async () => {
+  it("keeps the active job's language when a viewer joins with another one", async () => {
     await requestInLanguage(alice, movieTarget, 'hi')
-    const joined = await requestInLanguage(
-      bob,
-      movieTarget,
-      'ja',
-      MissingAudio.STOP,
-    )
+    await requestInLanguage(bob, movieTarget, 'ja')
 
     expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(1)
-    expect(await movieJob()).toMatchObject({
-      audioLanguage: 'hi',
-      whenAudioMissing: 'fall_back_to_english',
-    })
-    expect(joined.titles[0]!.audioLanguage).toBe('hi')
-    const { titles } = await sourcesClient(bob.headers).getRequestStatuses({
-      targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
-    })
-    expect(titles[0]!.audioLanguage).toBe('hi')
+    expect(await movieJob()).toMatchObject({ audioLanguage: 'hi' })
     expect((await claimTask()).audioLanguage).toBe('hi')
   })
 
-  it('gives the next episode queued with a request the same choice', async () => {
+  it('gives the next episode queued with a request the same language', async () => {
     await sourcesClient(alice.headers).requestTitle({
       target: episodeTarget(1, 1) as RequestTarget,
       audioLanguage: 'hi',
-      whenAudioMissing: MissingAudio.STOP,
     })
 
     const jobs = await ctx.db.select().from(cinemaDownloadJobs)
     expect(jobs).toHaveLength(2)
     for (const job of jobs) {
-      expect(job).toMatchObject({
-        audioLanguage: 'hi',
-        whenAudioMissing: 'stop',
-      })
+      expect(job).toMatchObject({ audioLanguage: 'hi' })
     }
   })
 

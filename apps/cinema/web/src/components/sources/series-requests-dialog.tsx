@@ -27,12 +27,14 @@ import {
   type SeriesRequestGroup,
 } from '#/components/sources/my-requests'
 import { RowActions, StepText } from '#/components/sources/request-row-actions'
+import type { RequestStatuses } from '#/components/sources/use-request-status'
 import { TitleArt } from '#/components/title/title-art'
 import { episodeCode } from '#/lib/format'
 import { seasonLabel } from '#/lib/series'
 
 interface SeriesRequestsDialogProps {
   series: SeriesRequestGroup | undefined
+  statuses: RequestStatuses
   pendingId: string | undefined
   onClose: () => void
   onCancel: (request: MyRequest, label: string) => void
@@ -88,12 +90,14 @@ function SeasonPicker({
 
 function CompactEpisodeRow({
   request,
+  statuses,
   seriesTitle,
   pendingId,
   onCancel,
   onDismiss,
 }: {
   request: MyRequest
+  statuses: RequestStatuses
   seriesTitle: string
   pendingId: string | undefined
   onCancel: (request: MyRequest, label: string) => void
@@ -138,6 +142,7 @@ function CompactEpisodeRow({
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         <RowActions
           request={request}
+          statuses={statuses}
           label={label}
           compact
           busy={pendingId === request.id}
@@ -152,6 +157,7 @@ function CompactEpisodeRow({
 // Compact season picker and episode list for one requested series.
 export function SeriesRequestsDialog({
   series,
+  statuses,
   pendingId,
   onClose,
   onCancel,
@@ -219,6 +225,7 @@ export function SeriesRequestsDialog({
                 <CompactEpisodeRow
                   key={request.id}
                   request={request}
+                  statuses={statuses}
                   seriesTitle={series.seriesTitle}
                   pendingId={pendingId}
                   onCancel={onCancel}
