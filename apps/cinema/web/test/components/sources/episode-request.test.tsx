@@ -1,6 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 import type { ServiceImpl } from '@connectrpc/connect'
 import {
+  CatalogKind,
   CatalogSeasonSummarySchema,
   GetTitleSeasonResponseSchema,
   TitleState,
@@ -11,14 +12,17 @@ import {
   GetRequestStatusesResponseSchema,
   ListMyRequestsResponseSchema,
   MyRequestSchema,
+  RequestMode,
   RequestStatus,
+  RequestTitleResponseSchema,
   ViewerStep,
   type CheckRequestableRequest,
   type CinemaSourcesService,
+  type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
-import { seriesTitle } from '#test/support/cinema-title'
+import { outsideTitle, seriesTitle } from '#test/support/cinema-title'
 import { renderCinema } from '#test/support/render-cinema'
 import { describe, expect, it } from 'vitest'
 
@@ -40,6 +44,7 @@ const series = makeFullSeries(
 
 function renderSeries(
   sources: Partial<ServiceImpl<typeof CinemaSourcesService>> = {},
+  missing = unaired,
 ) {
   return renderCinema({
     initialPath: '/series/s-severance',
@@ -51,7 +56,7 @@ function renderSeries(
       getTitleSeason: () =>
         create(GetTitleSeasonResponseSchema, {
           seasonNumber: 1,
-          episodes: [pilot, unaired],
+          episodes: [pilot, missing],
           checked: true,
         }),
     },
@@ -125,6 +130,95 @@ function waitingRequest(autoQueued = false) {
 }
 
 describe('Unaired episode', () => {
+  it('sends a Download request when Request is pressed', async () => {
+    const requests: RequestTitleRequest[] = []
+    renderSeries({
+      // A saved main audio, so the request is not held by the audio question.
+      getRequestStatuses: (request) =>
+        create(GetRequestStatusesResponseSchema, {
+          titles: request.targets.map((target) => ({
+            target,
+            status: RequestStatus.NOT_REQUESTED,
+            mainAudioLanguage: 'en',
+          })),
+        }),
+      requestTitle: (request) => {
+        requests.push(request)
+        return create(RequestTitleResponseSchema)
+      },
+    })
+
+    const row = await findRow()
+    const button = row.getByRole('button', { name: 'Request episode 2' })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.mode).toBe(RequestMode.WHEN_READY)
+    expect(requests[0]!.target?.target).toMatchObject({
+      case: 'episode',
+      value: { episodeNumber: 2 },
+    })
+  })
+
+  it('shows no progress bar while the statuses load', async () => {
+    renderSeries(
+      { getRequestStatuses: () => new Promise<never>(() => {}) },
+      { ...unaired, state: TitleState.REQUESTED },
+    )
+
+    const row = await findRow()
+    expect(row.queryByTestId('request-progress')).toBeNull()
+  })
+
+  it('shows its date and no Play now in the series header', async () => {
+    const premiere = makeEpisode(1, 1, {
+      id: '',
+      available: false,
+      state: TitleState.NOT_IN_LIBRARY,
+      airDate: AIR_DATE,
+    })
+    renderCinema({
+      initialPath: `/title/series/${TMDB_ID}`,
+      cinemaHandlers: {
+        getTitle: () =>
+          outsideTitle(
+            CatalogKind.SERIES,
+            TMDB_ID,
+            { title: 'Severance' },
+            {
+              seasons: [
+                create(CatalogSeasonSummarySchema, { seasonNumber: 1 }),
+              ],
+            },
+          ),
+        getTitleSeason: () =>
+          create(GetTitleSeasonResponseSchema, {
+            seasonNumber: 1,
+            episodes: [premiere],
+            checked: true,
+          }),
+      },
+      sourcesHandlers: {
+        getRequestStatuses: (request) =>
+          create(GetRequestStatusesResponseSchema, {
+            titles: request.targets.map((target) => ({
+              target,
+              status: RequestStatus.NOT_REQUESTED,
+            })),
+          }),
+        listMyRequests: () => create(ListMyRequestsResponseSchema),
+      },
+    })
+
+    await screen.findByRole('button', { name: 'Request S1 E1' })
+    // The header's date and the episode row's.
+    await waitFor(() =>
+      expect(screen.getAllByText('Airs Mar 5')).toHaveLength(2),
+    )
+    expect(screen.queryByRole('button', { name: /Play/ })).toBeNull()
+  })
+
   it('shows its date and can be requested without asking the sources', async () => {
     const checks: CheckRequestableRequest[] = []
     renderSeries({
