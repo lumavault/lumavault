@@ -885,14 +885,14 @@ describe('Live download stats', () => {
     expect(
       file(heat, '720p').queryByRole('progressbar'),
     ).not.toBeInTheDocument()
-    for (const name of ['4K HEVC', '1080p HEVC']) {
-      expect(file(heat, name).getByText(/Making/)).toBeVisible()
-      expect(file(heat, name).getByText(/1 h 15 min left/)).toBeVisible()
-      expect(file(heat, name).getByRole('progressbar')).toHaveAttribute(
-        'aria-valuenow',
-        '42',
-      )
-    }
+    // One encode makes both, so they share a bar.
+    const encode = file(heat, '4K HEVC, 1080p HEVC')
+    expect(encode.getByText(/Making/)).toBeVisible()
+    expect(encode.getByText(/1 h 15 min left/)).toBeVisible()
+    expect(encode.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '42',
+    )
     // A new title is in the library already, so there is no job to open or cancel.
     expect(within(heat).queryByRole('button')).not.toBeInTheDocument()
 
@@ -945,6 +945,23 @@ describe('Live download stats', () => {
                 },
               },
               made(CopyKind.H264_720P),
+              made(CopyKind.H264_480P),
+            ],
+          },
+          // Its H.264 encode failed after one copy was stored, so both encodes wait.
+          {
+            jobId: 'job-alien',
+            displayTitle: 'Alien (1979)',
+            step: CopyQueueStep.WAITING,
+            files: [
+              {
+                kind: CopyKind.H264_1080P,
+                state: { case: 'storedInMs', value: 95_000 },
+              },
+              { kind: CopyKind.H264_720P },
+              { kind: CopyKind.H264_480P },
+              { kind: CopyKind.HEVC_4K },
+              { kind: CopyKind.HEVC_1080P },
             ],
           },
         ],
@@ -966,7 +983,17 @@ describe('Live download stats', () => {
       'aria-valuenow',
       '25',
     )
+    // Made copies are saved one by one, so each has its own row again.
     expect(file(dune, '720p').getByText(/Made/)).toBeVisible()
+    expect(file(dune, '480p').getByText(/Made/)).toBeVisible()
+    // Copies that wait for different encodes do not share a row.
+    const alienNow = within(copies).getByRole('listitem', {
+      name: 'Alien (1979)',
+    })
+    expect(file(alienNow, '720p, 480p').getByText(/Waiting/)).toBeVisible()
+    expect(
+      file(alienNow, '4K HEVC, 1080p HEVC').getByText(/Waiting/),
+    ).toBeVisible()
     expect(heat).not.toBeInTheDocument()
 
     fireEvent.click(
