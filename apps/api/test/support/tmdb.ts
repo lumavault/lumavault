@@ -13,6 +13,8 @@ export function fakeTmdbClient(
     getSeries: unused('getSeries'),
     getMovieTitleDetails: unused('getMovieTitleDetails'),
     getSeriesTitleDetails: unused('getSeriesTitleDetails'),
+    getMovieNames: unused('getMovieNames'),
+    getSeriesNames: unused('getSeriesNames'),
     getSeason: unused('getSeason'),
     getMovieImdbId: unused('getMovieImdbId'),
     getSeriesImdbId: unused('getSeriesImdbId'),

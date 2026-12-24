@@ -29,6 +29,9 @@ export const MOVIE_APPEND_TO_RESPONSE =
 export const SERIES_APPEND_TO_RESPONSE =
   'aggregate_credits,content_ratings,videos,recommendations,similar'
 
+// The one section folded into the names request, for movies and series alike.
+export const NAMES_APPEND_TO_RESPONSE = 'alternative_titles'
+
 // Videos are listed in these languages. TMDB's default is English only, which hides trailers
 // for titles whose original language is not English.
 export const VIDEO_LANGUAGE_ENGLISH = 'en'

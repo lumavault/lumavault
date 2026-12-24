@@ -207,3 +207,30 @@ export const seriesFullDetailsSchema = z.object({
   similar: section({ results: lenientList(similarSeriesSchema) }),
   seasons: lenientList(seasonSummarySchema),
 })
+
+const alternativeTitleSchema = z.object({
+  iso_3166_1: z.string(),
+  title: z.string(),
+})
+
+// The names request must give a usable title, year and seasons, so those are strict. The other
+// names and countries are extras: a missing or malformed one reads as empty.
+export const movieNamesSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string(),
+  release_date: z.string().nullish(),
+  original_title: lenientText,
+  origin_country: lenientList(z.string()),
+  // Movies list alternative titles under titles, series under results.
+  alternative_titles: section({ titles: lenientList(alternativeTitleSchema) }),
+})
+
+export const seriesNamesSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  first_air_date: z.string().nullish(),
+  original_name: lenientText,
+  origin_country: lenientList(z.string()),
+  alternative_titles: section({ results: lenientList(alternativeTitleSchema) }),
+  seasons: z.array(seasonSummarySchema).default([]),
+})

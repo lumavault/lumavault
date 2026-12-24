@@ -146,6 +146,28 @@ export interface TmdbTitleDetails {
   seasons: TmdbSeasonSummary[]
 }
 
+export interface TmdbAlternativeTitle {
+  title: string
+  /** Upper-case ISO 3166-1 code of the country that uses this title. */
+  country: string
+}
+
+/** Every name a title goes by and where it was made, from a single TMDB request. */
+export interface TmdbTitleNames {
+  tmdbId: number
+  title: string
+  /** Release year for movies, or first air year for series. Null when unknown. */
+  releaseYear: number | null
+  /** The title in its original language, or null when TMDB sent none. */
+  originalTitle: string | null
+  /** Titles from every country, in TMDB's order. */
+  alternativeTitles: TmdbAlternativeTitle[]
+  /** Upper-case ISO 3166-1 codes of the countries the title was made in. */
+  originCountries: string[]
+  /** Every season of a series, specials included, in TMDB's order. Empty for a movie. */
+  seasons: TmdbSeasonSummary[]
+}
+
 export interface TmdbTitleDetailsOptions {
   /** ISO 639-1 original language of the title, so its trailers are included besides English ones. */
   originalLanguage?: string | null
@@ -169,6 +191,10 @@ export interface TmdbClient {
     tmdbId: number,
     options?: TmdbTitleDetailsOptions,
   ): Promise<TmdbTitleDetails | null>
+  /** Fetches a movie's names and origin countries in one request, or null when TMDB reports 404. */
+  getMovieNames(tmdbId: number): Promise<TmdbTitleNames | null>
+  /** Fetches a TV series' names, origin countries and seasons in one request, or null when TMDB reports 404. */
+  getSeriesNames(tmdbId: number): Promise<TmdbTitleNames | null>
   /** Fetches episodes for one season of a TV series, or null when TMDB reports 404. */
   getSeason(
     tmdbSeriesId: number,

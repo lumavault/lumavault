@@ -6,6 +6,7 @@ import {
   IMDB_ID_CACHE_MAX_ENTRIES,
   IMDB_ID_CACHE_TTL_MS,
   MOVIE_APPEND_TO_RESPONSE,
+  NAMES_APPEND_TO_RESPONSE,
   ORIGINAL_LANGUAGE_CACHE_MAX_ENTRIES,
   ORIGINAL_LANGUAGE_CACHE_TTL_MS,
   SERIES_APPEND_TO_RESPONSE,
@@ -14,11 +15,13 @@ import {
 import {
   normalizeImdbId,
   normalizeMovieDetails,
+  normalizeMovieNames,
   normalizeMovieTitleDetails,
   normalizeOriginalLanguage,
   normalizeSearchResults,
   normalizeSeasonDetails,
   normalizeSeriesDetails,
+  normalizeSeriesNames,
   normalizeSeriesTitleDetails,
 } from './normalize.js'
 import {
@@ -243,6 +246,32 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
         true,
       )
       return body === null ? null : normalizeSeriesTitleDetails(body)
+    },
+
+    async getMovieNames(tmdbId) {
+      requireApiKey()
+      if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+        return null
+      }
+      const body = await requestJson(
+        `/movie/${tmdbId}`,
+        { append_to_response: NAMES_APPEND_TO_RESPONSE },
+        true,
+      )
+      return body === null ? null : normalizeMovieNames(body)
+    },
+
+    async getSeriesNames(tmdbId) {
+      requireApiKey()
+      if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+        return null
+      }
+      const body = await requestJson(
+        `/tv/${tmdbId}`,
+        { append_to_response: NAMES_APPEND_TO_RESPONSE },
+        true,
+      )
+      return body === null ? null : normalizeSeriesNames(body)
     },
 
     async getSeason(tmdbSeriesId, seasonNumber) {

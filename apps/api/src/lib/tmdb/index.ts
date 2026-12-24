@@ -6,6 +6,7 @@ export {
 } from './details-cache.js'
 export { DEFAULT_TMDB_BASE_URL, TmdbError } from './types.js'
 export type {
+  TmdbAlternativeTitle,
   TmdbCastMember,
   TmdbClient,
   TmdbClientOptions,
@@ -22,5 +23,6 @@ export type {
   TmdbSimilarTitle,
   TmdbTitleDetails,
   TmdbTitleDetailsOptions,
+  TmdbTitleNames,
   TmdbTrailer,
 } from './types.js'
