@@ -280,8 +280,11 @@ const ENCODE_RELEASE_TYPES: readonly (AddonReleaseType | null)[] = [
   null,
 ]
 
-// Size bands from the quality spike, in GiB per hour of runtime. The remux band covers UHD
-// disc copies, which run about 18 to 40 GiB per hour.
+// Size bands in GiB per hour of runtime. The remux band covers UHD disc copies, which run about
+// 18 to 40 GiB per hour. An encode between its tier's minimum and full size is heavily
+// compressed. The 4K and 1080p full sizes sit in the gap between such encodes and ordinary ones:
+// offers cluster at 2 to 3 and again from 6 at 4K, and at 0.8 to 1.25 and again from 2.5 at
+// 1080p. The 720p one is about half the 1080p one.
 export const QUALITY_PRESETS: Readonly<
   Record<LadderPreset, QualityPresetRule>
 > = {
@@ -290,6 +293,7 @@ export const QUALITY_PRESETS: Readonly<
     releaseTypes: ['remux'],
     videoCodecs: PRESET_VIDEO_CODECS,
     minGibPerHour: 15,
+    fullSizeGibPerHour: 15,
     maxGibPerHour: 60,
   },
   '4k': {
@@ -297,6 +301,7 @@ export const QUALITY_PRESETS: Readonly<
     releaseTypes: ENCODE_RELEASE_TYPES,
     videoCodecs: PRESET_VIDEO_CODECS,
     minGibPerHour: 4,
+    fullSizeGibPerHour: 6,
     maxGibPerHour: 30,
   },
   '1080p': {
@@ -304,6 +309,7 @@ export const QUALITY_PRESETS: Readonly<
     releaseTypes: ENCODE_RELEASE_TYPES,
     videoCodecs: PRESET_VIDEO_CODECS,
     minGibPerHour: 0.8,
+    fullSizeGibPerHour: 1.5,
     maxGibPerHour: 12,
   },
   '720p': {
@@ -311,6 +317,7 @@ export const QUALITY_PRESETS: Readonly<
     releaseTypes: ENCODE_RELEASE_TYPES,
     videoCodecs: PRESET_VIDEO_CODECS,
     minGibPerHour: 0.4,
+    fullSizeGibPerHour: 0.8,
     maxGibPerHour: 4,
   },
 }

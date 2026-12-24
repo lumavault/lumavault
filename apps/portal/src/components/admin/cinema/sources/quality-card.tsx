@@ -22,17 +22,9 @@ import {
   useMutation,
   useQueryClient,
 } from '@lumavault/ui/rpc'
+import { QUALITY_PRESET_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
 import { rpcErrorMessage } from '#/lib/format'
 import { toast } from 'sonner'
-
-const PRESET_NAMES: Record<QualityPreset, string> = {
-  [QualityPreset.QUALITY_PRESET_UNSPECIFIED]: 'Not set',
-  [QualityPreset.QUALITY_PRESET_4K_REMUX]: '4K Remux',
-  [QualityPreset.QUALITY_PRESET_4K]: '4K',
-  [QualityPreset.QUALITY_PRESET_1080P]: '1080p',
-  [QualityPreset.QUALITY_PRESET_720P]: '720p',
-  [QualityPreset.QUALITY_PRESET_PLAY_NOW]: 'Watchable floor',
-}
 
 const PRESET_NOTES: Record<QualityPreset, string> = {
   [QualityPreset.QUALITY_PRESET_UNSPECIFIED]: '',
@@ -53,7 +45,7 @@ const SELECTABLE_PRESETS = [
   QualityPreset.QUALITY_PRESET_4K,
   QualityPreset.QUALITY_PRESET_1080P,
   QualityPreset.QUALITY_PRESET_720P,
-].map((value) => ({ value, label: PRESET_NAMES[value] }))
+].map((value) => ({ value, label: QUALITY_PRESET_LABELS[value] }))
 
 const MODE_FIELDS = [
   { name: 'whenReady', label: 'Download' },
@@ -144,7 +136,9 @@ function QualityForm({ presets }: { presets: QualityPresets }) {
             <Input
               id="quality-play-now"
               readOnly
-              value={PRESET_NAMES[QualityPreset.QUALITY_PRESET_PLAY_NOW]}
+              value={
+                QUALITY_PRESET_LABELS[QualityPreset.QUALITY_PRESET_PLAY_NOW]
+              }
             />
           </FormField>
           {MODE_FIELDS.map((mode) => (

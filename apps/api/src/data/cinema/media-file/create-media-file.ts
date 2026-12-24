@@ -17,6 +17,7 @@ export async function createMediaFile(
       kind: 'original',
       conversionRuleVersion: input.conversionRuleVersion ?? null,
       backfillState: input.backfillState ?? null,
+      backfillReason: input.backfillReason ?? null,
       pendingCopyKinds: input.pendingCopyKinds ?? [],
       pendingCopiesUntil: input.pendingCopiesUntil ?? null,
       ...input.quality,

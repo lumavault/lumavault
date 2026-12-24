@@ -221,8 +221,9 @@ async function searchFile(
         (c) =>
           offersMissingAudio(c, context, missing) &&
           !isKnownToLack(c, context, wanted[missing]) &&
+          // Ranked after the full-size ones, a small release is the last resort.
           meetsPreset(
-            matchPreset(c, runtimeMinutes) ?? 'play_now',
+            matchPreset(c, runtimeMinutes, { smallCounts: true }) ?? 'play_now',
             MISSING_AUDIO_MIN_PRESET,
           ),
       )
@@ -269,6 +270,7 @@ async function searchFile(
       // Ranked here rather than by the candidate worker, so the job needs it for its audio check.
       originalLanguage,
       candidates: chosen.map((c) => toStoredCandidate(sourceOf.get(c)!, c)),
+      targetPreset: upgradePreset,
     })
     if (job) {
       outcome = forAudio ? 'queuedAudio' : 'queued'

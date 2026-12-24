@@ -27,7 +27,7 @@ export type MissingAudioValue = (typeof cinemaMissingAudio.enumValues)[number]
 export type DownloadJobKindValue =
   (typeof cinemaDownloadJobKind.enumValues)[number]
 
-/** conversion_rule or missing_audio. */
+/** conversion_rule, missing_audio, or missing_copies. */
 export type RedownloadReasonValue =
   (typeof cinemaRedownloadReason.enumValues)[number]
 
@@ -73,6 +73,8 @@ export interface NewDownloadJob {
   releaseAt?: Date | null
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */
   candidates?: StoredCandidate[]
+  /** The quality preset the job was ranked for; omitted for the candidate worker to set. */
+  targetPreset?: DownloadJobRow['targetPreset']
 }
 
 /** Identifies a job held by one downloader. */
@@ -95,6 +97,7 @@ export type LeasedDownloadJobChanges = Partial<
     | 'leaseExpiresAt'
     | 'mediaFileId'
     | 'candidates'
+    | 'targetPreset'
     | 'raceWinner'
     | 'audioLanguage'
     | 'audioCheck'

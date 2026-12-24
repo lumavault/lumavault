@@ -7,14 +7,14 @@ import {
   DownloadJobKind,
   DownloadStep,
   FileChoiceReason,
+  QualityPreset,
+  RedownloadReason,
   RequestMode,
   RequestPriority,
   SavingPhase,
   type CandidateVerdict,
-  type DownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { OfferRef } from '#/components/admin/cinema/sources/download-job-history'
-import { formatSubtitleLanguage } from '#/components/admin/cinema/subtitle-file'
 
 export const STEP_LABELS: Record<DownloadStep, string> = {
   [DownloadStep.UNSPECIFIED]: 'No step reported',
@@ -68,22 +68,21 @@ export const AUTOMATIC_JOB_LABELS: Record<DownloadJobKind, string> = {
   [DownloadJobKind.REDOWNLOAD]: 'Automatic re-download',
 }
 
-function languageName(code: string): string {
-  return formatSubtitleLanguage(code) || code
+/** Why a re-download was queued, to follow its name. Empty when no reason was stored. */
+export const REDOWNLOAD_REASON_LABELS: Record<RedownloadReason, string> = {
+  [RedownloadReason.UNSPECIFIED]: '',
+  [RedownloadReason.CONVERSION_RULE]: 'older conversion rule',
+  [RedownloadReason.MISSING_AUDIO]: 'missing audio language',
+  [RedownloadReason.MISSING_COPIES]: 'missing quality copies',
 }
 
-/** The language a job downloads in, by name, and the one it was asked for when it fell back. */
-export function jobAudioLabel({
-  audioLanguage,
-  requestedAudioLanguage,
-}: DownloadJob): string {
-  if (!audioLanguage) {
-    return 'Original language'
-  }
-  const name = languageName(audioLanguage)
-  return requestedAudioLanguage && requestedAudioLanguage !== audioLanguage
-    ? `${name} (no ${languageName(requestedAudioLanguage)} release found)`
-    : name
+export const QUALITY_PRESET_LABELS: Record<QualityPreset, string> = {
+  [QualityPreset.QUALITY_PRESET_UNSPECIFIED]: 'Not set',
+  [QualityPreset.QUALITY_PRESET_4K_REMUX]: '4K Remux',
+  [QualityPreset.QUALITY_PRESET_4K]: '4K',
+  [QualityPreset.QUALITY_PRESET_1080P]: '1080p',
+  [QualityPreset.QUALITY_PRESET_720P]: '720p',
+  [QualityPreset.QUALITY_PRESET_PLAY_NOW]: 'Watchable floor',
 }
 
 /** A class of job that ranking has its own rules for: a kind and, for a request, a mode. */
@@ -161,6 +160,9 @@ export const FILE_CHOICE_LABELS: Record<FileChoiceReason, string> = {
   [FileChoiceReason.SOURCE_INDEX]: 'named by the source',
   [FileChoiceReason.LARGEST_VIDEO]: 'largest video file',
 }
+
+/** Shown beside a ranked offer that is too small per hour of runtime for its quality tier. */
+export const BELOW_SIZE_FLOOR_LABEL = 'Small for its quality'
 
 /** A verdict in a few words, with ranks counted from 1. */
 export function verdictLabel(verdict: CandidateVerdict | undefined): string {

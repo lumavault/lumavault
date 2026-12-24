@@ -27,7 +27,6 @@ import { cn } from '@lumavault/ui/lib/utils'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
 import {
   AUTOMATIC_JOB_LABELS,
-  jobAudioLabel,
   MODE_LABELS,
   PRIORITY_LABELS,
   STEP_LABELS,
@@ -44,6 +43,7 @@ import {
   type WorkerSlot,
 } from '#/components/admin/cinema/sources/download-queue-model'
 import { JobPoster } from '#/components/admin/cinema/sources/job-poster'
+import { JobRequestDetails } from '#/components/admin/cinema/sources/job-request-details'
 import { runningJobProgress } from '#/components/admin/cinema/sources/running-job-progress'
 import {
   AlertTriangleIcon,
@@ -52,7 +52,6 @@ import {
   ExternalLinkIcon,
   HardDriveDownloadIcon,
   RadioIcon,
-  UsersIcon,
   XCircleIcon,
 } from 'lucide-react'
 
@@ -260,6 +259,13 @@ export function WorkerSlotDialog({
                 <StatusAlert variant="destructive" description={job.error} />
               ) : null}
 
+              <div className="flex flex-col gap-1.5 rounded-lg border p-3">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Request
+                </span>
+                <JobRequestDetails job={job} />
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="flex flex-col gap-1 rounded-lg border p-3">
                   <span className="text-xs font-medium text-muted-foreground">
@@ -311,27 +317,6 @@ export function WorkerSlotDialog({
                     <span className="text-muted-foreground">Candidates</span>
                     <span className="font-medium lv-num">
                       {job.candidates.length} ranked · {job.attempts} failed
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">Audio</span>
-                    <span className="text-right font-medium">
-                      {jobAudioLabel(job)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">Requested by</span>
-                    <span className="inline-flex items-center gap-1 truncate font-medium">
-                      {enrichment.requesters.length > 0 ? (
-                        <>
-                          <UsersIcon className="size-3 text-muted-foreground" />
-                          {enrichment.requesters.join(', ')}
-                        </>
-                      ) : isAutomaticJob(job) ? (
-                        AUTOMATIC_JOB_LABELS[job.kind]
-                      ) : (
-                        '—'
-                      )}
                     </span>
                   </div>
                   {job.createdAt ? (

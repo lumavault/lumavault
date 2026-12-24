@@ -1,10 +1,12 @@
 // Re-downloads fetch a stored title again at its own quality or better, at the lowest priority.
-// The backfill sweep queues them for files made by an older conversion rule.
+// One sweep queues them for files made by an older conversion rule, another for files that lack
+// quality copies.
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
 import type {
   DownloadJobRow,
   DownloadTarget,
+  RedownloadReasonValue,
 } from '#/data/cinema/download-job/types.js'
 import { markDownloadJobUnavailable } from '#/data/cinema/download-job/update-unranked-download-job.js'
 import type { QualityPresetValue } from '#/data/cinema/media-file/types.js'
@@ -47,8 +49,8 @@ export interface RedownloadInput {
 
 /**
  * How queueing went: a job was created (queued, or ended Unavailable at once because nothing
- * reaches the target), the title already has an active job, or no source answered, so nothing
- * was created and a later pass tries again.
+ * reaches the target), the title already has an active job, or nothing reaches the target but a
+ * source did not answer, so nothing was created and a later pass tries again.
  */
 export type RedownloadOutcome =
   | { kind: 'created'; job: DownloadJobRow }
@@ -83,14 +85,16 @@ export async function replacementAudioChoice(
 
 /**
  * Queues a lowest-priority re-download of a stored file, with the releases that reach its
- * preset (or the upgrade preset when it was never probed) or better. The job is always created once a
- * source answers: with no release at the target it ends Unavailable with the reason. It asks for
- * the title's main audio language and never falls back to another one. onCreated
- * runs in the job's transaction, so callers can record the job with it atomically.
+ * preset (or the upgrade preset when it was never probed) or better. With no release at the target
+ * the job ends Unavailable with the reason, but only once every enabled source has answered, since
+ * the one that is down may have it. It asks for the title's main audio language and never falls
+ * back to another one. onCreated runs in the job's transaction, so callers can record the job with
+ * it atomically.
  */
 export async function queueRedownload(
   ctx: ModuleContext,
   input: RedownloadInput,
+  reason: Exclude<RedownloadReasonValue, 'missing_audio'>,
   onCreated?: (tx: DbOrTx, job: DownloadJobRow) => Promise<void>,
 ): Promise<RedownloadOutcome> {
   const settings = await loadQualitySettings(ctx.db)
@@ -99,13 +103,9 @@ export async function queueRedownload(
   if (results?.length === 0) {
     return { kind: 'waiting' }
   }
-  const answered = results?.filter((r) => r.error === null) ?? null
-  if (answered?.length === 0) {
-    return { kind: 'waiting' }
-  }
 
   const sourceOf = new Map<AddonCandidate, SourceRow>()
-  for (const r of answered ?? []) {
+  for (const r of results ?? []) {
     for (const candidate of r.candidates) {
       sourceOf.set(candidate, r.source)
     }
@@ -130,11 +130,18 @@ export async function queueRedownload(
     kept = rankCandidates([...sourceOf.keys()], { ...context, runtimeMinutes })
       .candidates.filter((r) => r.verdict.kind !== 'dropped')
       .map((r) => r.candidate)
+      // Ranked after the full-size ones, a small release is the last resort.
       .filter((c) =>
-        meetsPreset(matchPreset(c, runtimeMinutes) ?? 'play_now', preset),
+        meetsPreset(
+          matchPreset(c, runtimeMinutes, { smallCounts: true }) ?? 'play_now',
+          preset,
+        ),
       )
       .slice(0, STORED_CANDIDATE_COUNT)
       .map((c) => toStoredCandidate(sourceOf.get(c)!, c))
+  }
+  if (kept.length === 0 && results?.some((r) => r.error !== null)) {
+    return { kind: 'waiting' }
   }
 
   return ctx.db.transaction(async (tx) => {
@@ -150,7 +157,7 @@ export async function queueRedownload(
             ),
       episodeTitle: input.episodeTitle,
       kind: 'redownload',
-      redownloadReason: 'conversion_rule',
+      redownloadReason: reason,
       priority: REDOWNLOAD_JOB_PRIORITY,
       mode: 'when_ready',
       ...audioChoice,
@@ -158,6 +165,7 @@ export async function queueRedownload(
       originalLanguage,
       // An empty list stays unranked, so the job can be ended below.
       ...(kept.length > 0 ? { candidates: kept } : {}),
+      targetPreset: preset,
     })
     if (!job) {
       return { kind: 'busy' as const }

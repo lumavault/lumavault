@@ -364,6 +364,9 @@ message CandidateVerdict {
   optional uint32 rank = 2;
   // Set only when the outcome is dropped.
   CandidateDropReason drop_reason = 3;
+  // True for a ranked offer that is too small per hour of runtime for the quality its
+  // resolution names, so it counts for no quality tier and ranks after all of them.
+  bool below_size_floor = 4;
 }
 
 // One offered stream with what ranking did with it.
@@ -501,6 +504,18 @@ enum DownloadJobKind {
   DOWNLOAD_JOB_KIND_UPGRADE = 2;
   // A sweep fetches a stored title again at its quality or better. A few run at a time.
   DOWNLOAD_JOB_KIND_REDOWNLOAD = 3;
+}
+
+// Why a re-download was queued.
+enum RedownloadReason {
+  // Not a re-download, or one queued before reasons were stored.
+  REDOWNLOAD_REASON_UNSPECIFIED = 0;
+  // The stored copy was made by an older conversion rule.
+  REDOWNLOAD_REASON_CONVERSION_RULE = 1;
+  // The stored copy lacks an audio language its title wants.
+  REDOWNLOAD_REASON_MISSING_AUDIO = 2;
+  // The stored copy lacks quality copies.
+  REDOWNLOAD_REASON_MISSING_COPIES = 3;
 }
 
 // The step a request is at, in the words a viewer sees. Separate from DownloadStep so admin
@@ -749,12 +764,24 @@ message DownloadJob {
   // True while a queued job waits for another job to finish downloading from the same torrent.
   // Set only by ListQueuedDownloadJobs.
   bool waiting_for_torrent = 16;
-  // Language the job downloads in as an ISO 639-1 code, the title's original language when none
-  // was chosen. Empty when that is unknown, as it is until the job's releases are ranked.
-  string audio_language = 17;
-  // Main audio language the job was asked for, in the same form. It differs from audio_language
-  // only when no release had it and the job fell back to another language.
-  string requested_audio_language = 18;
+  // Fastest mode among the job's requests. Download for an upgrade or a re-download.
+  RequestMode mode = 17;
+  // Set for a re-download only.
+  RedownloadReason redownload_reason = 18;
+  // The audio language the job downloads in, as an ISO 639-1 code. Empty for the title's
+  // original language.
+  string audio_language = 19;
+  // The audio language first asked for, which differs from audio_language once the job has
+  // fallen back. Empty for the title's original language.
+  string requested_audio_language = 20;
+  // The title's original language as ranking saw it. Empty until ranked or when TMDB did not say.
+  string original_language = 21;
+  // Names of the viewers who requested the job or joined it, in the order they did. Empty for
+  // an upgrade or a re-download. A viewer whose account is gone is left out.
+  repeated string requester_names = 22;
+  // The quality preset the job's candidates were ranked for. Unset until ranked, and for jobs
+  // ranked before it was saved.
+  QualityPreset target_preset = 23;
 }
 
 message ListDownloadJobsRequest {
@@ -1418,29 +1445,38 @@ message CopyQueueEntry {
   // Filled in by the API from the job. The downloader leaves it empty.
   string display_title = 2;
   CopyQueueStep step = 3;
-  // The copies the step is about: those one encode makes together, or those being stored.
-  repeated CopyKind kinds = 4;
-  // The copies made after those.
-  repeated CopyKind later_kinds = 5;
-  // Whole percent of the current encode done, 0 to 100, shared by every copy in kinds. Unset
-  // before the encode starts and once it has ended.
-  optional uint32 percent = 6;
-  // Time left for the current encode only. Unset until its speed is known, and while it waits.
-  optional uint32 seconds_left = 7;
-  // Each file of the current save, in the order they are stored. Empty outside the Saving step.
-  repeated CopyQueueFile files = 8;
+  // Every copy of the title, from its first encode until the title leaves the queue: made ones first,
+  // then those still to be made. A copy that will not come leaves the list. At the Saving step of an
+  // upgrade or re-download, its original comes first.
+  repeated CopyQueueFile files = 4;
 }
 
-// How far one file of a title is through its save. With neither field set below, it waits for its
-// turn, for storage room, or for another try.
+// How far one file of a title in the copy queue is.
 message CopyQueueFile {
   // Unset for an upgrade's or re-download's original, which counts its audio too.
   CopyKind kind = 1;
-  // Set while the file is hashed or uploaded, each counted from 0.
-  SavingProgress progress = 2;
-  // How long hashing and uploading it took, without those waits. Set once it is stored.
-  optional uint32 stored_in_ms = 3;
+  // Unset for a copy whose encode has not started, and for an original that waits for its save.
+  oneof state {
+    CopyEncoding encoding = 2;
+    CopyMade made = 3;
+    // The file is hashed or uploaded, each counted from 0.
+    SavingProgress saving = 4;
+    // The file is stored. How long hashing and uploading took, without the waits.
+    uint32 stored_in_ms = 5;
+  }
 }
+
+// An encode under way. It stays while the encode waits for its turn between two chunks. Copies made
+// in one ffmpeg run are always equally far.
+message CopyEncoding {
+  // Whole percent done, 0 to 100. Drops when the encode starts over.
+  uint32 percent = 1;
+  // Unset until the speed is known, and while the encode waits.
+  optional uint32 seconds_left = 2;
+}
+
+// The copy is made and waits for its save, for storage room, or for another try.
+message CopyMade {}
 
 // A job's average speed per 5 seconds over the last 10 minutes.
 message SpeedHistory {

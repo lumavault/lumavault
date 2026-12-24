@@ -18,6 +18,7 @@ import {
   ListDownloadJobsResponseSchema,
   ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
+  QualityPreset,
   RequestMode,
   RequestPriority,
   SavingPhase,
@@ -104,6 +105,12 @@ const DOWNLOADING: JobInit = {
   totalBytes: 4n * GIB,
   error: 'no peers after 10 minutes',
   createdAt: timestampFromMs(T0),
+  kind: DownloadJobKind.REQUEST,
+  mode: RequestMode.ASAP,
+  audioLanguage: 'en',
+  requestedAudioLanguage: 'hi',
+  requesterNames: ['Ada'],
+  targetPreset: QualityPreset.QUALITY_PRESET_PLAY_NOW,
 }
 
 const QUEUED: JobInit = {
@@ -332,6 +339,11 @@ describe('Cinema downloads card', () => {
     expect(
       within(slot).getByText('Beta · 1080p · 42 seeds'),
     ).toBeInTheDocument()
+    expect(
+      within(slot).getByText(
+        'Play now · Watchable floor · English (no Hindi release found) · Ada',
+      ),
+    ).toBeInTheDocument()
     await waitFor(() =>
       expect(
         within(slot).getByRole('img', { name: 'Arrival (2016)' }),
@@ -359,7 +371,12 @@ describe('Cinema downloads card', () => {
     expect(
       within(slotDialog).getByText('Arrival 1080p WEB'),
     ).toBeInTheDocument()
-    expect(within(slotDialog).getByText('Ada')).toBeInTheDocument()
+    // The dialog says what the job is after and who asked for it.
+    const request = within(slotDialog).getByLabelText('Request')
+    expect(request).toHaveTextContent('TypePlay now')
+    expect(request).toHaveTextContent('Quality targetWatchable floor')
+    expect(request).toHaveTextContent('AudioEnglish (no Hindi release found)')
+    expect(request).toHaveTextContent('Asked byAda')
     fireEvent.click(
       within(slotDialog).getAllByRole('button', { name: 'Close' })[0]!,
     )
@@ -505,7 +522,7 @@ describe('Cinema downloads card', () => {
     expect(within(card).getByText('from #1')).toBeInTheDocument()
   })
 
-  it('lists each job in the History tab with its priority, status, progress, source, attempts, and error', async () => {
+  it('lists each job in the History tab with its request, priority, status, progress, source, attempts, and error', async () => {
     const calls = renderDownloads()
     await openHistoryTab()
 
@@ -513,6 +530,12 @@ describe('Cinema downloads card', () => {
     expect(calls.list[0]?.pageToken).toBe('')
 
     const arrival = jobRow('Arrival')
+    expect(within(arrival).getByText('Play now')).toBeInTheDocument()
+    expect(
+      within(arrival).getByText(
+        'Watchable floor · English (no Hindi release found) · Ada',
+      ),
+    ).toBeInTheDocument()
     expect(within(arrival).getByText('High')).toBeInTheDocument()
     expect(within(arrival).getByText('Downloading')).toBeInTheDocument()
     expect(within(arrival).getByText('1 GB of 4 GB')).toBeInTheDocument()
@@ -530,6 +553,7 @@ describe('Cinema downloads card', () => {
     ).toBeInTheDocument()
 
     const dune = jobRow('Dune')
+    expect(within(dune).getByText('Download')).toBeInTheDocument()
     expect(within(dune).getByText('Medium')).toBeInTheDocument()
     expect(within(dune).getByText('Queued')).toBeInTheDocument()
     expect(within(dune).getAllByText('—')).toHaveLength(3)
@@ -541,50 +565,6 @@ describe('Cinema downloads card', () => {
       within(heat).queryByRole('button', { name: /^Cancel/ }),
     ).not.toBeInTheDocument()
   })
-
-  it.each([
-    {
-      name: 'the original language of a show nobody chose one for',
-      audio: { audioLanguage: 'ja', requestedAudioLanguage: 'ja' },
-      label: 'Japanese',
-    },
-    {
-      name: 'the language it fell back to and the missing one',
-      audio: { audioLanguage: 'te', requestedAudioLanguage: 'hi' },
-      label: 'Telugu (no Hindi release found)',
-    },
-    {
-      name: 'the original language as not named yet before ranking',
-      audio: {},
-      label: 'Original language',
-    },
-  ])(
-    'shows $name in the list, the popup and the job sheet',
-    async ({ audio, label }) => {
-      renderDownloads({ jobs: [{ ...DOWNLOADING, ...audio }] })
-
-      fireEvent.click(
-        await screen.findByRole('button', {
-          name: 'Slot details for Arrival (2016)',
-        }),
-      )
-      const popup = await screen.findByRole('dialog', {
-        name: 'Arrival (2016)',
-      })
-      expect(
-        within(popup).getByText('Audio').nextElementSibling?.textContent,
-      ).toBe(label)
-      fireEvent.click(
-        within(popup).getByRole('button', { name: /Full timeline/ }),
-      )
-      const audioLine = (await screen.findByText('Audio:')).parentElement
-      expect(audioLine?.textContent).toBe(`Audio: ${label}`)
-      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-
-      await openHistoryTab()
-      expect(within(jobRow('Arrival')).getByText(label)).toBeInTheDocument()
-    },
-  )
 
   it('opens the highlighted job from the full history view with Enter', async () => {
     renderDownloads()
@@ -869,7 +849,15 @@ describe('Live download stats', () => {
       kind: DownloadJobKind.UPGRADE,
       step: DownloadStep.WAITING_FOR_COPIES,
     }
-    const h264 = [CopyKind.H264_1080P, CopyKind.H264_720P]
+    const encoding = (
+      kind: CopyKind,
+      value: { percent: number; secondsLeft?: number },
+    ) => ({ kind, state: { case: 'encoding' as const, value } })
+    const made = (kind: CopyKind) => ({
+      kind,
+      state: { case: 'made' as const, value: {} },
+    })
+    const speed = { percent: 42, secondsLeft: 3_900 }
     const calls = renderDownloads({
       jobs: [DOWNLOADING, upgrade, READY],
       stats: {
@@ -880,17 +868,29 @@ describe('Live download stats', () => {
               jobId: 'job-heat',
               displayTitle: 'Heat (1995)',
               step: CopyQueueStep.ENCODING,
-              kinds: h264,
-              laterKinds: [CopyKind.HEVC_4K],
-              percent: 42,
-              secondsLeft: 3_900,
+              files: [
+                made(CopyKind.H264_720P),
+                encoding(CopyKind.HEVC_4K, speed),
+                encoding(CopyKind.HEVC_1080P, speed),
+              ],
             },
             {
               jobId: 'job-dune',
               displayTitle: 'Dune (2021)',
               step: CopyQueueStep.WAITING,
-              kinds: h264,
-              percent: 35,
+              files: [
+                encoding(CopyKind.H264_1080P, { percent: 35 }),
+                { kind: CopyKind.HEVC_4K },
+              ],
+            },
+            {
+              jobId: 'job-alien',
+              displayTitle: 'Alien (1979)',
+              step: CopyQueueStep.WAITING,
+              files: [
+                { kind: CopyKind.H264_1080P },
+                { kind: CopyKind.HEVC_4K },
+              ],
             },
           ],
         },
@@ -901,15 +901,22 @@ describe('Live download stats', () => {
     const heat = await within(copies).findByRole('listitem', {
       name: 'Heat (1995)',
     })
-    expect(within(copies).getByText('2 titles')).toBeInTheDocument()
+    expect(within(copies).getByText('3 titles')).toBeInTheDocument()
     expect(within(heat).getByText('Making copies')).toBeInTheDocument()
-    expect(within(heat).getByText('1080p, 720p')).toBeInTheDocument()
-    expect(within(heat).getByText('Then 4K HEVC')).toBeInTheDocument()
-    expect(heat).toHaveTextContent('42% · 1 h 15 min left')
-    expect(within(heat).getByRole('progressbar')).toHaveAttribute(
-      'aria-valuenow',
-      '42',
-    )
+    const file = (title: HTMLElement, name: string) =>
+      within(within(title).getByRole('listitem', { name }))
+    expect(file(heat, '720p').getByText(/Made/)).toBeVisible()
+    expect(
+      file(heat, '720p').queryByRole('progressbar'),
+    ).not.toBeInTheDocument()
+    for (const name of ['4K HEVC', '1080p HEVC']) {
+      expect(file(heat, name).getByText(/Making/)).toBeVisible()
+      expect(file(heat, name).getByText(/1 h 15 min left/)).toBeVisible()
+      expect(file(heat, name).getByRole('progressbar')).toHaveAttribute(
+        'aria-valuenow',
+        '42',
+      )
+    }
     // A new title is in the library already, so there is no job to open or cancel.
     expect(within(heat).queryByRole('button')).not.toBeInTheDocument()
 
@@ -917,7 +924,20 @@ describe('Live download stats', () => {
     expect(within(dune).getByText('Waiting')).toBeInTheDocument()
     expect(within(dune).getByText('Automatic upgrade')).toBeInTheDocument()
     // A pause keeps how far its copies are.
-    expect(dune).toHaveTextContent('35%')
+    expect(file(dune, '1080p').getByText(/Waiting/)).toBeVisible()
+    expect(file(dune, '1080p').getByText('35%')).toBeVisible()
+    // A copy whose encode has not started has a bar and no number.
+    expect(file(dune, '4K HEVC').getByText(/Waiting/)).toBeVisible()
+    expect(file(dune, '4K HEVC').getByRole('progressbar')).not.toHaveAttribute(
+      'aria-valuenow',
+    )
+    expect(file(dune, '4K HEVC').queryByText(/%/)).not.toBeInTheDocument()
+
+    // A title that has not started is one short line.
+    const alien = within(copies).getByRole('listitem', { name: 'Alien (1979)' })
+    expect(within(alien).getByText('1080p, 4K HEVC')).toBeInTheDocument()
+    expect(within(alien).queryByRole('progressbar')).not.toBeInTheDocument()
+
     expect(screen.getAllByText('Dune (2021)')).toHaveLength(1)
     expect(
       screen.getByRole('article', { name: 'Slot 1: Arrival (2016)' }),
@@ -933,20 +953,22 @@ describe('Live download stats', () => {
             jobId: 'job-dune',
             displayTitle: 'Dune (2021)',
             step: CopyQueueStep.SAVING,
-            kinds: h264,
             files: [
-              { storedInMs: 252_000 },
+              { state: { case: 'storedInMs', value: 252_000 } },
               {
                 kind: CopyKind.H264_1080P,
-                progress: {
-                  phase: SavingPhase.UPLOADING,
-                  doneBytes: 3n * GIB,
-                  totalBytes: 12n * GIB,
-                  bytesPerSecond: 50n * MIB,
-                  secondsLeft: 240,
+                state: {
+                  case: 'saving',
+                  value: {
+                    phase: SavingPhase.UPLOADING,
+                    doneBytes: 3n * GIB,
+                    totalBytes: 12n * GIB,
+                    bytesPerSecond: 50n * MIB,
+                    secondsLeft: 240,
+                  },
                 },
               },
-              { kind: CopyKind.H264_720P },
+              made(CopyKind.H264_720P),
             ],
           },
         ],
@@ -954,22 +976,21 @@ describe('Live download stats', () => {
     }
     await advance(1_000)
     expect(await within(dune).findByText('Saving')).toBeInTheDocument()
-    const file = (name: string) =>
-      within(within(dune).getByRole('listitem', { name }))
-    expect(file('Original').getByText(/Stored in 4 min 12 s/)).toBeVisible()
-    expect(file('Original').queryByRole('progressbar')).not.toBeInTheDocument()
-    expect(file('1080p').getByText(/Uploading 3 GB of 12 GB/)).toBeVisible()
-    expect(file('1080p').getByText(/50 MB\/s · 4 min left/)).toBeVisible()
-    expect(file('1080p').getByRole('progressbar')).toHaveAttribute(
+    expect(
+      file(dune, 'Original').getByText(/Stored in 4 min 12 s/),
+    ).toBeVisible()
+    expect(
+      file(dune, 'Original').queryByRole('progressbar'),
+    ).not.toBeInTheDocument()
+    expect(
+      file(dune, '1080p').getByText(/Uploading 3 GB of 12 GB/),
+    ).toBeVisible()
+    expect(file(dune, '1080p').getByText(/50 MB\/s · 4 min left/)).toBeVisible()
+    expect(file(dune, '1080p').getByRole('progressbar')).toHaveAttribute(
       'aria-valuenow',
       '25',
     )
-    // A file that waits for its turn has a bar and no number.
-    expect(file('720p').getByText(/Waiting/)).toBeVisible()
-    expect(file('720p').getByRole('progressbar')).not.toHaveAttribute(
-      'aria-valuenow',
-    )
-    expect(file('720p').queryByText(/%/)).not.toBeInTheDocument()
+    expect(file(dune, '720p').getByText(/Made/)).toBeVisible()
     expect(heat).not.toBeInTheDocument()
 
     fireEvent.click(
@@ -1017,7 +1038,7 @@ describe('Live download stats', () => {
               jobId: 'job-arrival',
               displayTitle: 'Arrival (2016)',
               step: CopyQueueStep.ENCODING,
-              kinds: [CopyKind.H264_720P],
+              files: [{ kind: CopyKind.H264_720P }],
             },
           ],
         },
@@ -1034,7 +1055,7 @@ describe('Live download stats', () => {
     const entry = {
       jobId: 'job-heat',
       displayTitle: 'Heat (1995)',
-      kinds: [CopyKind.H264_720P],
+      files: [{ kind: CopyKind.H264_720P }],
     }
     renderDownloads({
       stats: {

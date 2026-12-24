@@ -12,6 +12,7 @@ import { and, eq, inArray, ne, not } from 'drizzle-orm'
 import { listMediaFileObjectIds } from './get-media-file-objects.js'
 import { titleHasActiveJob } from './get-redownloadable-media-file.js'
 import type {
+  BackfillReasonValue,
   BackfillStateValue,
   LinkMediaFileResult,
   MediaFileMatchTarget,
@@ -184,15 +185,16 @@ export async function setMediaFileCopyKinds(
     .where(eq(cinemaMediaFiles.id, mediaFileId))
 }
 
-/** Records where a file stands in the re-download backfill. */
+/** Records where a file stands in the re-download backfill, and which sweep put it there. */
 export async function setMediaFileBackfillState(
   db: DbOrTx,
   mediaFileId: string,
   state: BackfillStateValue,
+  reason: BackfillReasonValue,
 ): Promise<void> {
   await db
     .update(cinemaMediaFiles)
-    .set({ backfillState: state })
+    .set({ backfillState: state, backfillReason: reason })
     .where(eq(cinemaMediaFiles.id, mediaFileId))
 }
 

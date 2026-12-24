@@ -69,6 +69,7 @@ export async function raiseDownloadJobToRelayMode(
     .set({
       mode,
       candidates: null,
+      targetPreset: null,
       attempts: 0,
       leaseExpirations: 0,
       error: null,
@@ -340,6 +341,7 @@ export async function lowerQueuedDownloadJob(
         ? {
             mode: 'when_ready',
             candidates: null,
+            targetPreset: null,
             attempts: 0,
             leaseExpirations: 0,
             error: null,
@@ -371,6 +373,7 @@ export async function setQueuedDownloadJobAudio(
       ...(options.rankAgain
         ? {
             candidates: null,
+            targetPreset: null,
             attempts: 0,
             leaseExpirations: 0,
             error: null,
@@ -454,6 +457,7 @@ export async function clearQueuedSiblingCandidates(
       .update(t)
       .set({
         candidates: null,
+        targetPreset: null,
         attempts: 0,
         leaseExpirations: 0,
         error: null,

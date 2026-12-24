@@ -13,6 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	cinemav1 "github.com/lumavault/lumavault/services/downloader/gen/go/lumavault/cinema/v1"
 	"github.com/lumavault/lumavault/services/downloader/internal/upload"
 )
@@ -27,14 +29,21 @@ func describeFiles(files []*cinemav1.CopyQueueFile) string {
 	var out []string
 	for _, f := range files {
 		state := "waiting"
-		if p := f.GetProgress(); p != nil {
-			phase := strings.ToLower(strings.TrimPrefix(p.GetPhase().String(), "SAVING_PHASE_"))
-			state = fmt.Sprintf("%s %d/%d", phase, p.GetDoneBytes(), p.GetTotalBytes())
-		}
-		if f.StoredInMs != nil {
+		switch s := f.GetState().(type) {
+		case *cinemav1.CopyQueueFile_Encoding:
+			state = fmt.Sprintf("making %d%%", s.Encoding.GetPercent())
+			if s.Encoding.SecondsLeft != nil {
+				state += fmt.Sprintf(" %ds", s.Encoding.GetSecondsLeft())
+			}
+		case *cinemav1.CopyQueueFile_Made:
+			state = "made"
+		case *cinemav1.CopyQueueFile_Saving:
+			phase := strings.ToLower(strings.TrimPrefix(s.Saving.GetPhase().String(), "SAVING_PHASE_"))
+			state = fmt.Sprintf("%s %d/%d", phase, s.Saving.GetDoneBytes(), s.Saving.GetTotalBytes())
+		case *cinemav1.CopyQueueFile_StoredInMs:
 			state = "stored"
 		}
-		name := strings.TrimPrefix(f.GetKind().String(), "COPY_KIND_H264_")
+		name := strings.TrimPrefix(strings.TrimPrefix(f.GetKind().String(), "COPY_KIND_"), "H264_")
 		if f.GetKind() == cinemav1.CopyKind_COPY_KIND_UNSPECIFIED {
 			name = "original"
 		}
@@ -82,46 +91,52 @@ func TestEachFileOfASaveReportsItsProgress(t *testing.T) {
 		want []string
 	}{
 		{"new title", task("job-1", "link"), nil, []string{
-			"720P uploading 0/17, 480P waiting",
+			"720P uploading 0/17, 480P made",
 			"720P stored, 480P uploading 0/16",
 		}},
 		{"new title whose first copy has no room", task("job-1", "link"), upload.ErrNoSpace, []string{
-			"720P uploading 0/17, 480P waiting",
-			"720P uploading 17/17, 480P waiting",
+			"720P uploading 0/17, 480P made",
+			"720P uploading 17/17, 480P made",
 			// The first is skipped.
 			"480P uploading 0/16",
 		}},
+		{"new title whose first upload fails", task("job-1", "link"), errors.New("gateway restarting"), []string{
+			"720P uploading 0/17, 480P made",
+			"720P uploading 17/17, 480P made",
+			"720P uploading 0/17, 480P made",
+			"720P stored, 480P uploading 0/16",
+		}},
 		{"upgrade", upgradeTask("job-1", "link"), nil, []string{
-			"original uploading 0/1027, 720P waiting, 480P waiting",
-			"original uploading 1000/1027, 720P waiting, 480P waiting",
-			"original uploading 1008/1027, 720P waiting, 480P waiting",
-			"original uploading 1016/1027, 720P waiting, 480P waiting",
-			"original stored, 720P uploading 0/17, 480P waiting",
+			"original uploading 0/1027, 720P made, 480P made",
+			"original uploading 1000/1027, 720P made, 480P made",
+			"original uploading 1008/1027, 720P made, 480P made",
+			"original uploading 1016/1027, 720P made, 480P made",
+			"original stored, 720P uploading 0/17, 480P made",
 			"original stored, 720P stored, 480P uploading 0/16",
 		}},
 		{"upgrade whose first upload fails", upgradeTask("job-1", "link"), errors.New("gateway restarting"), []string{
-			"original uploading 0/1027, 720P waiting, 480P waiting",
-			"original uploading 1000/1027, 720P waiting, 480P waiting",
+			"original uploading 0/1027, 720P made, 480P made",
+			"original uploading 1000/1027, 720P made, 480P made",
 			// Before the next try.
-			"original waiting, 720P waiting, 480P waiting",
-			"original uploading 0/1027, 720P waiting, 480P waiting",
-			"original uploading 1000/1027, 720P waiting, 480P waiting",
-			"original uploading 1008/1027, 720P waiting, 480P waiting",
-			"original uploading 1016/1027, 720P waiting, 480P waiting",
-			"original stored, 720P uploading 0/17, 480P waiting",
+			"original waiting, 720P made, 480P made",
+			"original uploading 0/1027, 720P made, 480P made",
+			"original uploading 1000/1027, 720P made, 480P made",
+			"original uploading 1008/1027, 720P made, 480P made",
+			"original uploading 1016/1027, 720P made, 480P made",
+			"original stored, 720P uploading 0/17, 480P made",
 			"original stored, 720P stored, 480P uploading 0/16",
 		}},
 		{"upgrade whose first upload has no room", upgradeTask("job-1", "link"), upload.ErrNoSpace, []string{
-			"original uploading 0/1027, 720P waiting, 480P waiting",
-			"original uploading 1000/1027, 720P waiting, 480P waiting",
+			"original uploading 0/1027, 720P made, 480P made",
+			"original uploading 1000/1027, 720P made, 480P made",
 			// While it waits for room.
-			"original waiting, 720P waiting, 480P waiting",
+			"original waiting, 720P made, 480P made",
 			// The same bytes again, not on top of the first try's.
-			"original uploading 0/1027, 720P waiting, 480P waiting",
-			"original uploading 1000/1027, 720P waiting, 480P waiting",
-			"original uploading 1008/1027, 720P waiting, 480P waiting",
-			"original uploading 1016/1027, 720P waiting, 480P waiting",
-			"original stored, 720P uploading 0/17, 480P waiting",
+			"original uploading 0/1027, 720P made, 480P made",
+			"original uploading 1000/1027, 720P made, 480P made",
+			"original uploading 1008/1027, 720P made, 480P made",
+			"original uploading 1016/1027, 720P made, 480P made",
+			"original stored, 720P uploading 0/17, 480P made",
 			"original stored, 720P stored, 480P uploading 0/16",
 		}},
 	} {
@@ -182,17 +197,17 @@ func TestAFilesProgressHasItsOwnSpeedAndTime(t *testing.T) {
 		original.status()
 		time.Sleep(4 * time.Second)
 		l.saved(2000)
-		p := original.status().GetProgress()
+		p := original.status().GetSaving()
 		if p.GetDoneBytes() != 2000 || p.GetBytesPerSecond() != 500 || p.GetSecondsLeft() != 4 {
 			t.Errorf("progress = %v, want 2000 bytes at 500 a second with 4 seconds left", p)
 		}
 		l.rewindSaved(500)
-		if p := original.status().GetProgress(); p.GetDoneBytes() != 500 {
+		if p := original.status().GetSaving(); p.GetDoneBytes() != 500 {
 			t.Errorf("%d bytes done after the upload started again from 500", p.GetDoneBytes())
 		}
 
 		l.pauseFile()
-		if got := original.status(); got.Progress != nil || got.StoredInMs != nil {
+		if got := original.status(); !proto.Equal(got, &cinemav1.CopyQueueFile{}) {
 			t.Errorf("file = %v while its upload waits for room, want nothing", got)
 		}
 		time.Sleep(time.Hour)
@@ -200,14 +215,14 @@ func TestAFilesProgressHasItsOwnSpeedAndTime(t *testing.T) {
 		original.status()
 		time.Sleep(400 * time.Millisecond)
 		l.saved(400)
-		if p := original.status().GetProgress(); p.GetDoneBytes() != 400 || p.GetBytesPerSecond() != 1000 {
+		if p := original.status().GetSaving(); p.GetDoneBytes() != 400 || p.GetBytesPerSecond() != 1000 {
 			t.Errorf("progress = %v after the wait, want 400 bytes at 1000 a second", p)
 		}
 
 		// Only its own passes count, not the waits between them.
 		l.fileStored()
-		if got := original.status(); got.GetStoredInMs() != 14_400 || got.Progress != nil {
-			t.Errorf("stored file = %v, want 14.4 seconds and no progress", got)
+		if got := original.status(); got.GetStoredInMs() != 14_400 {
+			t.Errorf("stored file = %v, want 14.4 seconds", got)
 		}
 	})
 }
