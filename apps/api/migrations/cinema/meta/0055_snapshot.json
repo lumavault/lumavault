@@ -1,5 +1,5 @@
 {
-  "id": "de4bb147-896c-42c5-bb78-e92154a56eda",
+  "id": "e91858e2-5268-4100-91e7-daca2bc7b6f5",
   "prevId": "77d2d70f-9490-4eb0-8441-c7ffa69fd790",
   "version": "7",
   "dialect": "postgresql",
@@ -3380,6 +3380,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "target_preset": {
+          "name": "target_preset",
+          "type": "quality_preset",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": false
+        },
         "original_language": {
           "name": "original_language",
           "type": "text",
@@ -3442,12 +3449,6 @@
         },
         "release_at": {
           "name": "release_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "first_offered_at": {
-          "name": "first_offered_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

@@ -16,6 +16,10 @@ import {
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
 import { PRIORITY_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
+import {
+  requestDetailLine,
+  requestTypeLabel,
+} from '#/components/admin/cinema/sources/download-job-request'
 import { jobProgressPercent } from '#/components/admin/cinema/sources/running-job-progress'
 import { formatDateTime } from '#/lib/format'
 import { XIcon } from 'lucide-react'
@@ -121,6 +125,20 @@ function ChosenSource({ job }: { job: DownloadJob }) {
   )
 }
 
+function RequestCell({ job }: { job: DownloadJob }) {
+  const detail = requestDetailLine(job)
+  return (
+    <div className="flex max-w-64 flex-col">
+      <span>{requestTypeLabel(job)}</span>
+      {detail ? (
+        <TruncatedText className="text-xs text-muted-foreground">
+          {detail}
+        </TruncatedText>
+      ) : null}
+    </div>
+  )
+}
+
 export function createDownloadJobsColumns(actions: {
   onOpen: (job: DownloadJob) => void
   onCancel: (job: DownloadJob) => void
@@ -146,6 +164,14 @@ export function createDownloadJobsColumns(actions: {
           {row.original.displayTitle}
         </Button>
       ),
+    },
+    {
+      id: 'request',
+      accessorFn: (row) => requestTypeLabel(row),
+      enableSorting: false,
+      header: () => 'Request',
+      meta: { label: 'Request', filterVariant: 'select' },
+      cell: ({ row }) => <RequestCell job={row.original} />,
     },
     {
       id: 'priority',

@@ -499,9 +499,12 @@ describe('chooseCandidatesForQueuedJobs', () => {
 
     expect(summary.ranked).toBe(1)
     expect((await readJob(whenReady.id)).candidates).toBeNull()
-    expect(
-      (await readJob(asap.id)).candidates!.map((c) => c.streamTitle),
-    ).toEqual(['mp4-few', 'mkv-many'])
+    const ranked = await readJob(asap.id)
+    expect(ranked.candidates!.map((c) => c.streamTitle)).toEqual([
+      'mp4-few',
+      'mkv-many',
+    ])
+    expect(ranked.targetPreset).toBe('play_now')
   })
 
   it('ranks a Download job by the preset the Super-Admin saved', async () => {
@@ -523,9 +526,13 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const after = await queue({ kind: 'movie', tmdbMovieId: MOVIE_TMDB_ID })
     await chooseCandidatesForQueuedJobs(ctx)
 
-    expect(
-      (await readJob(after.id)).candidates!.map((c) => c.streamTitle),
-    ).toEqual(['torrent-720p', 'torrent-1080p'])
+    const ranked = await readJob(after.id)
+    expect(ranked.candidates!.map((c) => c.streamTitle)).toEqual([
+      'torrent-720p',
+      'torrent-1080p',
+    ])
+    // The preset is saved on the job, so a later settings change leaves its history true.
+    expect(ranked.targetPreset).toBe('720p')
   })
 
   it("drops a ranking made for a language the job's title no longer has", async () => {
@@ -538,7 +545,12 @@ describe('chooseCandidatesForQueuedJobs', () => {
         database.db,
         job.id,
         { mode: 'when_ready', audioLanguage },
-        { candidates: [], originalLanguage: 'ja', firstOfferedAt: new Date() },
+        {
+          candidates: [],
+          targetPreset: '4k',
+          originalLanguage: 'ja',
+          firstOfferedAt: new Date(),
+        },
       )
     expect(await store(null)).toBeNull()
     expect(
@@ -595,6 +607,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(row.status).toBe('unavailable')
     expect(row.error).toBe(NO_ACCEPTABLE_CANDIDATE_REASON)
     expect(row.candidates).toBeNull()
+    expect(row.targetPreset).toBe('4k')
     expect(await eventsOf(job.id)).toEqual([
       {
         kind: 'ranked',

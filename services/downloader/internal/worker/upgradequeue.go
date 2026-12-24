@@ -247,7 +247,7 @@ func (q *copyQueue) progress(e *copyEntry, state copyState, s convert.CopyStats)
 	}
 	e.show(state, s)
 	q.signal()
-	kinds := e.kinds
+	kinds := kindsOf(e.nextRun())
 	e.copied = func(l *lease) { l.copied(kinds, s) }
 	if e.lease != nil {
 		e.copied(e.lease)

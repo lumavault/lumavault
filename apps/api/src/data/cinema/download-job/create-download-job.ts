@@ -32,6 +32,7 @@ export async function createDownloadJobIfNoneActive(
       originalLanguage: input.originalLanguage ?? null,
       whenAudioMissing: input.whenAudioMissing,
       candidates: input.candidates ?? null,
+      targetPreset: input.targetPreset ?? null,
       releaseAt: input.releaseAt ?? null,
       // A job queued before its release is not ranked until then.
       nextRankAt: input.releaseAt ?? null,

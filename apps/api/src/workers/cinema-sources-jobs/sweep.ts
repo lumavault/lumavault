@@ -295,12 +295,13 @@ export async function chooseCandidatesForJob(
     .slice(0, STORED_CANDIDATE_COUNT)
     .map((r) => toStoredCandidate(sourceOf.get(r.candidate)!, r.candidate))
   if (stored.length === 0) {
-    return storeNothing(ctx, job, now, ranked)
+    return storeNothing(ctx, job, now, ranked, context.preset)
   }
 
   return ctx.db.transaction(async (tx) => {
     const row = await setDownloadJobCandidates(tx, job.id, job, {
       candidates: stored,
+      targetPreset: context.preset,
       originalLanguage: context.originalLanguage,
       firstOfferedAt,
     })
@@ -336,14 +337,22 @@ async function storeNothing(
   job: DownloadJobRow,
   now: Date,
   ranked: RankedEventInit,
+  targetPreset?: DownloadJobRow['targetPreset'],
 ): Promise<JobOutcome> {
   if (!isFreshRelease(job, now)) {
-    return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON, ranked)
+    return endUnavailable(
+      ctx,
+      job,
+      NO_ACCEPTABLE_CANDIDATE_REASON,
+      ranked,
+      targetPreset,
+    )
   }
   const retry = freshReleaseRetry(job, now)
   return ctx.db.transaction(async (tx) => {
     const row = await retryDownloadJobRanking(tx, job.id, job, {
       ...retry,
+      targetPreset,
       firstOfferedAt: job.firstOfferedAt,
     })
     if (!row) {
@@ -361,9 +370,16 @@ async function endUnavailable(
   job: DownloadJobRow,
   reason: string,
   ranked?: RankedEventInit,
+  targetPreset?: DownloadJobRow['targetPreset'],
 ): Promise<JobOutcome> {
   return ctx.db.transaction(async (tx) => {
-    const row = await markDownloadJobUnavailable(tx, job.id, job, reason)
+    const row = await markDownloadJobUnavailable(
+      tx,
+      job.id,
+      job,
+      reason,
+      targetPreset,
+    )
     if (!row) {
       return 'unchanged'
     }

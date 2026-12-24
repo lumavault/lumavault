@@ -39,10 +39,12 @@ const GIB = 1024 ** 3
  * stored file. Any other preset ranks its own matches first, then steps down the ladder,
  * then falls back to the simple rule of 1080p, then 720p, then anything else. A thinly
  * seeded 4K torrent joins the 1080p tier when a strong 1080p one is on offer. Remuxes count
- * only for the 4K Remux preset. Inside a tier, releases with the wanted audio languages come
- * first, then releases in a healthier seeder bucket. For shows, a release with both wanted
- * languages at 1080p or better goes ahead of every tier. The best STORED_CANDIDATE_COUNT
- * ranked are stored.
+ * only for the 4K Remux preset. A release under its tier's full size per hour of runtime counts
+ * for no tier and is marked as below the size floor, except in the Play now fallback, where it
+ * counts down to the tier's minimum. Inside a tier, releases with the wanted audio
+ * languages come first, then releases in a healthier seeder bucket. For shows, a release with
+ * both wanted languages at 1080p or better goes ahead of every tier. The best
+ * STORED_CANDIDATE_COUNT ranked are stored.
  */
 export function rankCandidates(
   candidates: AddonCandidate[],
@@ -60,6 +62,7 @@ export function rankCandidates(
 
   let ranked: AddonCandidate[]
   let usedFallback = false
+  const belowFloor = new Set<AddonCandidate>()
   const floorReasons = new Map<AddonCandidate, CandidateDropReason>()
   if (context.preset === 'play_now') {
     for (const candidate of usable) {
@@ -75,6 +78,7 @@ export function rankCandidates(
           usable,
           { ...context, preset: PLAY_NOW_FALLBACK_PRESET },
           reasons,
+          null,
         )
       : rankForPlayNow(watchable, context)
   } else {
@@ -82,6 +86,7 @@ export function rankCandidates(
       usable,
       { ...context, preset: context.preset },
       reasons,
+      belowFloor,
     )
   }
   if (!usedFallback) {
@@ -94,9 +99,12 @@ export function rankCandidates(
     const rank = index + 1
     const kind = rank <= STORED_CANDIDATE_COUNT ? 'stored' : 'not_stored'
     const playNowReason = usedFallback ? floorReasons.get(candidate) : undefined
-    return playNowReason
-      ? { candidate, verdict: { kind, rank }, playNowReason }
-      : { candidate, verdict: { kind, rank } }
+    return {
+      candidate,
+      verdict: { kind, rank },
+      ...(playNowReason ? { playNowReason } : {}),
+      ...(belowFloor.has(candidate) ? { belowSizeFloor: true as const } : {}),
+    }
   })
   // Dropped candidates keep the order the add-ons offered them.
   for (const candidate of candidates) {
@@ -256,21 +264,30 @@ function rankForPlayNow(
   )
 }
 
-// Ranks by a ladder preset. A remux matching no tier is dropped and recorded in reasons.
+// Ranks by a ladder preset. A remux matching no tier is dropped and recorded in reasons. A
+// candidate that only its small size keeps out of a tier is recorded in belowFloor. With no
+// belowFloor, small releases count for their tier.
 function rankByLadder(
   usable: AddonCandidate[],
   context: CandidateContext & { preset: LadderPreset },
   reasons: Map<AddonCandidate, CandidateDropReason>,
+  belowFloor: Set<AddonCandidate> | null,
 ): AddonCandidate[] {
   const tiers = stepDownFrom(context.preset)
   const wanted = wantedLanguages(context)
   const ranked = usable.flatMap((candidate) => {
     const tier = tiers.findIndex((rule) =>
-      matchesRule(candidate, rule, context.runtimeMinutes),
+      matchesRule(candidate, rule, context.runtimeMinutes, belowFloor === null),
     )
     if (tier === -1 && candidate.releaseType === 'remux') {
       reasons.set(candidate, 'release_type')
       return []
+    }
+    if (
+      tier === -1 &&
+      tiers.some((rule) => isSmallFor(candidate, rule, context.runtimeMinutes))
+    ) {
+      belowFloor?.add(candidate)
     }
     return [{ candidate, tier: tier === -1 ? tiers.length : tier }]
   })
@@ -324,15 +341,22 @@ function rankByLadder(
 
 /**
  * The best preset a candidate matches, or null when it matches none. Language and title
- * are not checked, only quality. Sizes are judged per hour of runtime, when it is known.
+ * are not checked, only quality. Sizes are judged per hour of runtime, when it is known. A
+ * release under a preset's full size matches it only when small releases count.
  */
 export function matchPreset(
   candidate: AddonCandidate,
   runtimeMinutes: number | null,
+  options: { smallCounts?: boolean } = {},
 ): LadderPreset | null {
   return (
     PRESET_LADDER.find((preset) =>
-      matchesRule(candidate, QUALITY_PRESETS[preset], runtimeMinutes),
+      matchesRule(
+        candidate,
+        QUALITY_PRESETS[preset],
+        runtimeMinutes,
+        options.smallCounts === true,
+      ),
     ) ?? null
   )
 }
@@ -352,31 +376,57 @@ function stepDownFrom(preset: LadderPreset): QualityPresetRule[] {
     .map((p) => QUALITY_PRESETS[p])
 }
 
-// A missing size or runtime skips the size band, since many names give neither.
+// A missing size or runtime skips the size band, since many names give neither. The band starts
+// at the tier's full size, or at its minimum when small releases count.
 function matchesRule(
   candidate: AddonCandidate,
   rule: QualityPresetRule,
   runtimeMinutes: number | null,
+  smallCounts: boolean,
 ): boolean {
-  if (
-    candidate.is3d ||
-    candidate.upscaled ||
-    candidate.resolution === null ||
-    !rule.resolutions.includes(candidate.resolution) ||
-    !rule.releaseTypes.includes(candidate.releaseType) ||
-    !rule.videoCodecs.includes(candidate.videoCodec)
-  ) {
-    return false
-  }
-  // A whole-pack sizeBytes measures the entire season or series, not one episode.
-  const perHour =
-    candidate.sizeBytes === null || candidate.sizeScope === 'pack'
-      ? null
-      : gibPerHour(candidate.sizeBytes, runtimeMinutes)
+  const perHour = fileGibPerHour(candidate, runtimeMinutes)
+  const floor = smallCounts ? rule.minGibPerHour : rule.fullSizeGibPerHour
   return (
-    perHour === null ||
-    (perHour >= rule.minGibPerHour && perHour <= rule.maxGibPerHour)
+    fitsRule(candidate, rule) &&
+    (perHour === null || (perHour >= floor && perHour <= rule.maxGibPerHour))
   )
+}
+
+// True when the candidate is the tier's kind of release but under its full size per hour.
+function isSmallFor(
+  candidate: AddonCandidate,
+  rule: QualityPresetRule,
+  runtimeMinutes: number | null,
+): boolean {
+  const perHour = fileGibPerHour(candidate, runtimeMinutes)
+  return (
+    fitsRule(candidate, rule) &&
+    perHour !== null &&
+    perHour < rule.fullSizeGibPerHour
+  )
+}
+
+// Everything a tier asks of a release except its size.
+function fitsRule(candidate: AddonCandidate, rule: QualityPresetRule): boolean {
+  return (
+    !candidate.is3d &&
+    !candidate.upscaled &&
+    candidate.resolution !== null &&
+    rule.resolutions.includes(candidate.resolution) &&
+    rule.releaseTypes.includes(candidate.releaseType) &&
+    rule.videoCodecs.includes(candidate.videoCodec)
+  )
+}
+
+// Null when the size or runtime is unknown, or the size is a whole pack's: that measures the
+// entire season or series, not one episode.
+function fileGibPerHour(
+  candidate: AddonCandidate,
+  runtimeMinutes: number | null,
+): number | null {
+  return candidate.sizeBytes === null || candidate.sizeScope === 'pack'
+    ? null
+    : gibPerHour(candidate.sizeBytes, runtimeMinutes)
 }
 
 function bySeeders(a: AddonCandidate, b: AddonCandidate): number {

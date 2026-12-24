@@ -73,6 +73,8 @@ export interface NewDownloadJob {
   releaseAt?: Date | null
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */
   candidates?: StoredCandidate[]
+  /** The quality preset the job was ranked for; omitted for the candidate worker to set. */
+  targetPreset?: DownloadJobRow['targetPreset']
 }
 
 /** Identifies a job held by one downloader. */
@@ -95,6 +97,7 @@ export type LeasedDownloadJobChanges = Partial<
     | 'leaseExpiresAt'
     | 'mediaFileId'
     | 'candidates'
+    | 'targetPreset'
     | 'raceWinner'
     | 'audioLanguage'
     | 'audioCheck'

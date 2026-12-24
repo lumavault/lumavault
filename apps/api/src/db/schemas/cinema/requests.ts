@@ -15,7 +15,7 @@ import {
 } from 'drizzle-orm/pg-core'
 
 import { user } from '../auth.js'
-import { cinemaMediaFiles } from '../cinema.js'
+import { cinemaMediaFiles, cinemaQualityPreset } from '../cinema.js'
 import { cinemaSchema } from '../namespaces.js'
 
 // Tables in the cinema Postgres schema for viewer requests and the download jobs that fetch
@@ -164,6 +164,9 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     status: cinemaDownloadJobStatus('status').notNull().default('queued'),
     // Ranked list, null until candidates are chosen.
     candidates: jsonb('candidates').$type<StoredCandidate[]>(),
+    // The quality preset the candidates were ranked for, saved so history stays true when the
+    // settings change. Null until ranked and for jobs ranked before it was saved.
+    targetPreset: cinemaQualityPreset('target_preset'),
     // The title's original language (ISO 639-1) as ranking saw it, null when TMDB did not say.
     // The downloader plays the matching audio track first.
     originalLanguage: text('original_language'),

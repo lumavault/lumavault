@@ -52,6 +52,7 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     priority: 'high',
     status: 'downloading',
     candidates: null,
+    targetPreset: null,
     originalLanguage: null,
     audioLanguage: null,
     requestedAudioLanguage: null,

@@ -125,6 +125,7 @@ describe('raiseDownloadJobToRelayMode', () => {
       .update(cinemaDownloadJobs)
       .set({
         leaseExpirations: 2,
+        targetPreset: '4k',
         rankFailures: 9,
         nextRankAt: new Date(Date.now() + 60 * 60_000),
       })
@@ -137,6 +138,8 @@ describe('raiseDownloadJobToRelayMode', () => {
     expect(raised).toMatchObject({
       mode: 'asap',
       candidates: null,
+      // The preset the old candidates were ranked for goes with them.
+      targetPreset: null,
       attempts: 0,
       leaseExpirations: 0,
       raceWinner: null,
@@ -449,6 +452,7 @@ describe('clearQueuedSiblingCandidates', () => {
         mode: 'when_ready',
         status: options.status ?? 'queued',
         candidates: options.candidates,
+        targetPreset: '1080p',
         attempts: options.attempts ?? 0,
         ...(options.kind ? { kind: options.kind } : {}),
       })
@@ -513,8 +517,12 @@ describe('clearQueuedSiblingCandidates', () => {
     })
 
     expect(cleared).toEqual([ep2.id])
-    expect((await byId(ep2.id)).candidates).toBeNull()
+    expect(await byId(ep2.id)).toMatchObject({
+      candidates: null,
+      targetPreset: null,
+    })
     expect((await byId(ep1.id)).candidates).not.toBeNull()
+    expect((await byId(ep1.id)).targetPreset).toBe('1080p')
     expect((await byId(ep3.id)).candidates).not.toBeNull()
     expect((await byId(ep4Downloading.id)).candidates).not.toBeNull()
     expect((await byId(ep5AlreadyPast.id)).candidates).not.toBeNull()

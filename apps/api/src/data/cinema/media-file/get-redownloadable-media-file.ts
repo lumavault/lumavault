@@ -117,6 +117,21 @@ export function redownloadableFromRow({
   return []
 }
 
+/** Stored files whose title has a queued or downloading re-download, whatever it is for. */
+export async function getMediaFilesBeingRedownloaded(
+  db: DbOrTx,
+): Promise<RedownloadableMediaFile[]> {
+  const f = cinemaMediaFiles
+  const rows = await db
+    .select(redownloadColumns)
+    .from(f)
+    .leftJoin(cinemaMovies, eq(cinemaMovies.id, f.movieId))
+    .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, f.episodeId))
+    .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+    .where(titleHasActiveJob(db, 'redownload'))
+  return rows.flatMap(redownloadableFromRow)
+}
+
 /**
  * Matched downloaded files made by a conversion rule older than ruleVersion, or before versions
  * were recorded, that are not queued or failed for their rule and whose title has no active job.
