@@ -5,6 +5,7 @@ import {
 import { scenarios } from '#/seed/index'
 import { signInSuperAdmin } from '#/seed/session'
 import { startSeedStack, type SeedStack } from '#test/support/seed-stack'
+import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 describe('cinema-job-classes seed scenario', () => {
@@ -40,5 +41,36 @@ describe('cinema-job-classes seed scenario', () => {
         .filter((job) => job.kind === DownloadJobKind.REQUEST)
         .map((job) => job.requesterNames),
     ).toEqual([['Seed Admin'], ['Seed Admin']])
+
+    // The two automatic kinds have a stored copy, whose runtime their offers are sized by.
+    const db = new pg.Client({ connectionString: stack.ctx.databaseUrl })
+    await db.connect()
+    try {
+      const copies = async () =>
+        (
+          await db.query(
+            `select m.tmdb_id, f.matched_preset, f.duration_ms::int as duration_ms
+             from cinema.media_files f join cinema.movies m on m.id = f.movie_id
+             order by m.tmdb_id`,
+          )
+        ).rows
+      const seeded = [
+        { tmdb_id: 27205, matched_preset: '1080p', duration_ms: 148 * 60_000 },
+        { tmdb_id: 157336, matched_preset: '4k', duration_ms: 169 * 60_000 },
+      ]
+      expect(await copies()).toEqual(seeded)
+
+      // A stack seeded before the copies existed has the jobs but lacks a copy, and gets it.
+      await db.query(
+        `delete from cinema.media_files where movie_id in
+           (select id from cinema.movies where tmdb_id = 27205)`,
+      )
+      await db.query('delete from cinema.movies where tmdb_id = 27205')
+      await scenarios['cinema-job-classes'](stack.ctx)
+      expect(await copies()).toEqual(seeded)
+      expect((await cinemaSources.listDownloadJobs({})).jobs).toHaveLength(4)
+    } finally {
+      await db.end()
+    }
   }, 240_000)
 })
