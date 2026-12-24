@@ -167,7 +167,7 @@ export async function queueRedownload(
         results === null
           ? noLookupRedownloadReason
           : noReleaseAtTargetReason(preset)
-      job = (await markDownloadJobUnavailable(tx, job.id, error))!
+      job = (await markDownloadJobUnavailable(tx, job.id, job, error))!
       await createDownloadJobEvents(tx, [
         { jobId: job.id, kind: 'unavailable', details: { error } },
       ])

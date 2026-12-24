@@ -9,6 +9,7 @@ import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
 import { setQueuedDownloadJobAudio } from '#/data/cinema/download-job/update-download-job.js'
 import { getMovieLanguagesByTmdbIds } from '#/data/cinema/movie/get-movie.js'
+import { getRemainingRequests } from '#/data/cinema/request/get-request.js'
 import { getSeriesLanguagesByTmdbIds } from '#/data/cinema/series/get-series.js'
 import {
   audioTitleOf,
@@ -129,9 +130,10 @@ export async function loadTitleAudio(
 }
 
 /**
- * Moves a title's queued jobs to its new main audio language. Requests are ranked again for it.
- * Upgrades and re-downloads for a missing language are cancelled, since the upgrade worker
- * searches their files again for the new language. Other re-downloads keep their releases, and the
+ * Moves a title's queued jobs to its new main audio language. Requests are ranked again for it,
+ * and so is an upgrade a viewer joined, since its stored file may be gone. Other upgrades and
+ * re-downloads for a missing language are cancelled, since the upgrade worker searches their
+ * files again for the new language. Other re-downloads keep their releases, and the
  * downloader checks those for the new language. Running jobs finish as they are.
  */
 async function switchQueuedJobs(
@@ -144,7 +146,11 @@ async function switchQueuedJobs(
     if ((job.requestedAudioLanguage ?? job.originalLanguage) === language) {
       continue
     }
-    if (job.kind === 'upgrade' || job.redownloadReason === 'missing_audio') {
+    const cancel =
+      job.kind === 'upgrade'
+        ? (await getRemainingRequests(tx, job.id)).priority === null
+        : job.redownloadReason === 'missing_audio'
+    if (cancel) {
       await cancelDownloadJob(tx, job.id)
       await createDownloadJobEvents(tx, [
         {
@@ -156,7 +162,7 @@ async function switchQueuedJobs(
       ])
     } else {
       await setQueuedDownloadJobAudio(tx, job.id, language, {
-        rankAgain: job.kind === 'request',
+        rankAgain: job.kind !== 'redownload',
       })
     }
   }

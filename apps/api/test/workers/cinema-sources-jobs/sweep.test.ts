@@ -11,7 +11,10 @@ import {
   lockNextQueuedDownloadJob,
   setQueuedDownloadJobAudio,
 } from '#/data/cinema/download-job/update-download-job.js'
-import { setDownloadJobCandidates } from '#/data/cinema/download-job/update-unranked-download-job.js'
+import {
+  markDownloadJobUnavailable,
+  setDownloadJobCandidates,
+} from '#/data/cinema/download-job/update-unranked-download-job.js'
 import { updateQualitySettings } from '#/data/cinema/quality-settings/update-quality-settings.js'
 import {
   recordReleaseFailure,
@@ -539,6 +542,14 @@ describe('chooseCandidatesForQueuedJobs', () => {
         'ja',
       )
     expect(await store(null)).toBeNull()
+    expect(
+      await markDownloadJobUnavailable(
+        database.db,
+        job.id,
+        { mode: 'when_ready', audioLanguage: null },
+        'no release',
+      ),
+    ).toBeNull()
     expect(await store('hi')).not.toBeNull()
   })
 

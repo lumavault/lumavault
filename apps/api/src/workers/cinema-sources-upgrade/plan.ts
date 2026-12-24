@@ -6,6 +6,7 @@ import type {
 } from '#/data/cinema/media-file/types.js'
 import { isHigherPreset, type LadderPreset } from '#/lib/addons/index.js'
 import {
+  keptSecond,
   missingAudio,
   wantedAudio,
 } from '#/routers/cinema-sources/replacement-audio.js'
@@ -17,6 +18,8 @@ export interface PlannedFile {
   missing: 'main' | 'second' | null
   /** Whether a release at a higher preset is worth taking. */
   upgradable: boolean
+  /** The second language such a release may not lose, or null when there is none. */
+  keptSecond: string | null
 }
 
 export interface PlanOptions {
@@ -42,15 +45,17 @@ export function planFiles(
       const inAudioWindow =
         addedAt > options.audioAfter ||
         (mainAudio !== null && mainAudio.setAt > options.audioAfter)
+      const wanted = wantedAudio(
+        mainAudio?.language ?? null,
+        file.originalLanguage,
+      )
+      const stored = tracks.get(file.mediaFileId) ?? []
       return {
         file,
         missing: inAudioWindow
-          ? missingAudio(
-              wantedAudio(mainAudio?.language ?? null, file.originalLanguage),
-              tracks.get(file.mediaFileId) ?? [],
-              file.target.kind === 'episode',
-            )
+          ? missingAudio(wanted, stored, file.target.kind === 'episode')
           : null,
+        keptSecond: keptSecond(wanted, stored),
         upgradable:
           addedAt > options.addedAfter &&
           climbs(options.upgradePreset, file.matchedPreset),

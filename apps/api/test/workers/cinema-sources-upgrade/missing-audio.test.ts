@@ -330,6 +330,19 @@ describe('upgradeLowCopies for a missing language', () => {
     })
   })
 
+  it('does not fetch a 4K release known to lack a language the stored copy has', async () => {
+    await addEpisode(['ja', 'en'])
+    await recordReleaseMissingAudio(ctx.db, {
+      target: season,
+      infoHash: 'a'.repeat(40),
+      languages: ['en'],
+    })
+    const in4k = { resolution: '2160p' as const, sizeBytes: 8 * GIB }
+    offered = [release('a', in4k), release('b', in4k)]
+    await sweep()
+    expect(await queuedReleases()).toEqual([['release-b']])
+  })
+
   it('searches copies affected by a changed setting first, though checked today', async () => {
     const checkedAt = new Date(NOW.getTime() - 60 * 60 * 1000)
     // Added after the setting, so only lacking a language, and never checked.

@@ -177,7 +177,7 @@ export async function upgradeLowCopies(
  */
 async function searchFile(
   ctx: ModuleContext,
-  { file, missing, upgradable }: PlannedFile,
+  { file, missing, upgradable, keptSecond }: PlannedFile,
   upgradePreset: QualityPresetValue,
   now: Date,
 ): Promise<FileOutcome> {
@@ -232,6 +232,8 @@ async function searchFile(
         .filter((c) =>
           climbs(matchPreset(c, runtimeMinutes), file.matchedPreset),
         )
+        // It would be refused once downloaded, on every check.
+        .filter((c) => !isKnownToLack(c, context, keptSecond))
         // The file plays already, so a slow 4K torrent waits for more seeders.
         .filter((c) => !isThin4k(c))
     }

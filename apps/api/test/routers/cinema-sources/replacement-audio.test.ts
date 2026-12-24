@@ -1,5 +1,6 @@
 import {
   audioRefusal,
+  keptSecond,
   missingAudio,
   wantedAudio,
 } from '#/routers/cinema-sources/replacement-audio.js'
@@ -92,6 +93,18 @@ describe('audioRefusal', () => {
     const unknown = wantedAudio(null, null)
     expect(audioRefusal(unknown, tracks('ja'), tracks('fr'))).toBeNull()
     expect(audioRefusal(unknown, tracks('en'), tracks('fr'))).not.toBeNull()
+  })
+})
+
+describe('keptSecond', () => {
+  it.each([
+    ['en', ['ja', 'en']],
+    ['en', ['en', null]],
+    [null, ['en']],
+    [null, ['ja']],
+    [null, [null]],
+  ])('is %s for a copy tagged %j', (kept, stored) => {
+    expect(keptSecond(wantedAudio(null, 'ja'), tracks(...stored))).toBe(kept)
   })
 })
 

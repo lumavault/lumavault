@@ -90,6 +90,23 @@ export function missingAudio(
 }
 
 /**
+ * The second language a new file must have because audioRefusal would not let the stored copy lose
+ * it, or null when it may be lost or the stored copy is not tagged with it.
+ */
+export function keptSecond(
+  wanted: WantedAudio,
+  stored: readonly ReplacementTrack[],
+): string | null {
+  const { languages, untagged } = lackedAudio(wanted, stored)
+  const lacksMain = wanted.main !== null && languages.includes(wanted.main)
+  return wanted.second === null ||
+    languages.includes(wanted.second) ||
+    (lacksMain && !untagged)
+    ? null
+    : wanted.second
+}
+
+/**
  * Why a file fetched for a language the stored copy lacks may not replace it, or null when it
  * may. On top of audioRefusal it must be tagged with that language, since it can be of the same
  * or lower quality than the stored copy.

@@ -304,7 +304,7 @@ async function endUnavailable(
   ranked?: RankedEventInit,
 ): Promise<JobOutcome> {
   return ctx.db.transaction(async (tx) => {
-    const row = await markDownloadJobUnavailable(tx, job.id, reason)
+    const row = await markDownloadJobUnavailable(tx, job.id, job, reason)
     if (!row) {
       return 'unchanged'
     }
