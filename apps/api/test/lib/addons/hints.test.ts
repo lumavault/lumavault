@@ -666,6 +666,9 @@ describe('matchesTitle', () => {
         2004,
       ),
     ).toBe(true)
+    // The accepted cost: a longer name that carries the joined number matches too.
+    expect(matchesTitle(['911.S01E01.1080p.WEB.h264'], '9-1-1')).toBe(true)
+    expect(matchesTitle(['Reno.911.S01E01.720p.WEB'], '9-1-1')).toBe(true)
   })
 
   it('does not join words past the end of the title', () => {
