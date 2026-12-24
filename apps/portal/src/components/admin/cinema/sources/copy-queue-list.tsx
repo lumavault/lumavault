@@ -223,9 +223,9 @@ function CopyQueueItem({
           ))}
         </ul>
       ) : (
-        <span className="truncate text-xs text-muted-foreground">
+        <TruncatedText className="text-xs text-muted-foreground">
           {entry.files.map(({ kind }) => COPY_KIND_LABELS[kind]).join(', ')}
-        </span>
+        </TruncatedText>
       )}
     </li>
   )

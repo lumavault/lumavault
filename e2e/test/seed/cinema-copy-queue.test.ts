@@ -41,7 +41,7 @@ describe('cinema-copy-queue seed scenario', () => {
         )) {
           const [film, saving, waiting, upgrade, secondRun, savingUpgrade] =
             downloader?.copyQueue ?? []
-          const states = (entry = film) =>
+          const states = (entry: typeof film) =>
             entry?.files.map(({ state }) => state.case)
           const encode = film?.files[0]?.state
           if (encode?.case !== 'encoding' || !encode.value.percent) continue
