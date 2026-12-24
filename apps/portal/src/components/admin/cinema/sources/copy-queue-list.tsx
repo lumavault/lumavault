@@ -101,25 +101,49 @@ function fileProgress(
   }
 }
 
-/** One copy of a title, or an upgrade's original: how far it is through its encode and its save. */
-function CopyFile({
+const HEVC_KINDS = [CopyKind.HEVC_4K, CopyKind.HEVC_1080P, CopyKind.HEVC_720P]
+
+/** Whether one encode makes both files, and has not finished: one makes every copy of a codec. */
+function shareEncode(a: CopyQueueFile, b: CopyQueueFile): boolean {
+  return (
+    (a.state.case === undefined || a.state.case === 'encoding') &&
+    a.state.case === b.state.case &&
+    a.kind !== CopyKind.UNSPECIFIED &&
+    HEVC_KINDS.includes(a.kind) === HEVC_KINDS.includes(b.kind)
+  )
+}
+
+/** The files by row: copies share one until their encode ends, since they are always equally far. */
+function fileRows(files: CopyQueueFile[]): CopyQueueFile[][] {
+  const rows: CopyQueueFile[][] = []
+  for (const file of files) {
+    const last = rows.at(-1)
+    if (last && shareEncode(last[0]!, file)) last.push(file)
+    else rows.push([file])
+  }
+  return rows
+}
+
+/** One file of a title, or the copies one encode makes: how far they are through encode and save. */
+function CopyFileRow({
   title,
   step,
-  file,
+  files,
 }: {
   title: string
   step: CopyQueueStep
-  file: CopyQueueFile
+  files: CopyQueueFile[]
 }) {
-  const name =
-    file.kind === CopyKind.UNSPECIFIED
-      ? 'Original'
-      : COPY_KIND_LABELS[file.kind]
-  const { label, percent, detail, bar } = fileProgress(file, step)
+  const name = files
+    .map(({ kind }) =>
+      kind === CopyKind.UNSPECIFIED ? 'Original' : COPY_KIND_LABELS[kind],
+    )
+    .join(', ')
+  const { label, percent, detail, bar } = fileProgress(files[0]!, step)
   return (
     <li aria-label={name} className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground lv-num">
-        <span className="truncate">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground lv-num">
+        <span>
           <span className="font-medium text-foreground">{name}</span>
           {' · '}
           {label}
@@ -213,12 +237,12 @@ function CopyQueueItem({
       </div>
       {started ? (
         <ul aria-label={`Files of ${title}`} className="flex flex-col gap-2">
-          {entry.files.map((file) => (
-            <CopyFile
-              key={file.kind}
+          {fileRows(entry.files).map((files) => (
+            <CopyFileRow
+              key={files[0]!.kind}
               title={title}
               step={entry.step}
-              file={file}
+              files={files}
             />
           ))}
         </ul>
