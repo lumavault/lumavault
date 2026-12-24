@@ -4,8 +4,14 @@ import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sou
 import { listStoredAudioTracks } from '#/data/cinema/audio/get-audio-tracks.js'
 import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
-import { getQueuedTitleDownloadJobsForUpdate } from '#/data/cinema/download-job/get-download-job.js'
-import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
+import {
+  getQueuedTitleDownloadJobsForUpdate,
+  getRequestedTitleDownloadJobs,
+} from '#/data/cinema/download-job/get-download-job.js'
+import type {
+  DownloadTarget,
+  RequestedTitleJob,
+} from '#/data/cinema/download-job/types.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
 import { setQueuedDownloadJobAudio } from '#/data/cinema/download-job/update-download-job.js'
 import { getMovieLanguagesByTmdbIds } from '#/data/cinema/movie/get-movie.js'
@@ -129,6 +135,34 @@ export async function loadTitleAudio(
   )
 }
 
+// Whether a queued job was asked for in the language, so changing to it leaves the job alone.
+function isQueuedIn(
+  job: Pick<RequestedTitleJob, 'originalLanguage' | 'requestedAudioLanguage'>,
+  language: string,
+): boolean {
+  return (job.requestedAudioLanguage ?? job.originalLanguage) === language
+}
+
+/** How many requested downloads switch to a new main audio, and how many finish without it. */
+async function countAffectedDownloads(
+  db: DbOrTx,
+  title: AudioTitle,
+  language: string,
+): Promise<{ waitingDownloads: number; runningDownloads: number }> {
+  const jobs = await getRequestedTitleDownloadJobs(db, title)
+  return {
+    waitingDownloads: jobs.filter(
+      (job) => job.status === 'queued' && !isQueuedIn(job, language),
+    ).length,
+    // A running job may have fallen back, so what counts is the language it downloads in.
+    runningDownloads: jobs.filter(
+      (job) =>
+        job.status === 'downloading' &&
+        (job.audioLanguage ?? job.originalLanguage) !== language,
+    ).length,
+  }
+}
+
 /**
  * Moves a title's queued jobs to its new main audio language. Requests are ranked again for it,
  * and so is an upgrade a viewer joined, since its stored file may be gone. Other upgrades and
@@ -143,7 +177,7 @@ export async function switchQueuedJobs(
   userId: string,
 ): Promise<void> {
   for (const job of await getQueuedTitleDownloadJobsForUpdate(tx, title)) {
-    if ((job.requestedAudioLanguage ?? job.originalLanguage) === language) {
+    if (isQueuedIn(job, language)) {
       continue
     }
     const cancel =
@@ -180,5 +214,14 @@ export const module: ApiModule = {
       })
       return {}
     })
+
+    router.rpc(
+      CinemaSourcesService.method.checkTitleAudioChange,
+      async (req, call) => {
+        await requireCinemaAccess(call, ctx)
+        const { title, language } = titleAudioFromWire(req)
+        return countAffectedDownloads(ctx.db, title, language)
+      },
+    )
   },
 }

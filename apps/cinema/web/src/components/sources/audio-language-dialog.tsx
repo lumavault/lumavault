@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from '@lumavault/ui/components/ui/dialog'
 import { useAppForm } from '@lumavault/ui/form'
-import { AUDIO_LANGUAGES } from '#/components/sources/constants'
+import { AUDIO_LANGUAGES, ENGLISH } from '#/components/sources/constants'
 
 // What a request needs to know to ask about audio, both empty when unknown or not chosen.
 export type TitleAudio = Pick<
@@ -21,9 +21,7 @@ export type TitleAudio = Pick<
 // Movies and shows word the question differently, since a show's answer covers every episode.
 export type AudioTitleKind = 'movie' | 'series'
 
-const NEVER_ASKED_LANGUAGE = 'en'
-
-const DESCRIPTION: Record<AudioTitleKind, string> = {
+export const AUDIO_DESCRIPTION: Record<AudioTitleKind, string> = {
   movie: 'Everyone gets this movie in this language.',
   series: 'Every episode uses this language, for everyone.',
 }
@@ -39,26 +37,42 @@ export function languageName(code: string): string {
   }
 }
 
-// The original language comes first, listed even when it is not one of the usual choices.
-function languageItems(original: string) {
-  const codes = new Set<string>(
-    original ? [original, ...AUDIO_LANGUAGES] : AUDIO_LANGUAGES,
+// The original language comes first. It and the one in use are listed even when they are not among
+// the usual choices.
+function languageItems(original: string, current: string) {
+  const codes = new Set(
+    [original, current, ...AUDIO_LANGUAGES].filter((code) => code !== ''),
   )
   return [...codes].map((code) => ({ value: code, label: languageName(code) }))
 }
 
+interface AudioFormProps {
+  originalLanguage: string
+  // The language the dropdown starts on, empty when none is known, so the viewer has to pick.
+  language: string
+  submitLabel: string
+  // Shown under the dropdown, such as what the picked language would affect.
+  notice?: React.ReactNode
+  // Keeps the picked language from being sent for now.
+  waiting?: boolean
+  onPick?: (language: string) => void
+}
+
 function AudioLanguageForm({
   originalLanguage,
+  language,
+  submitLabel,
+  notice,
+  waiting = false,
+  onPick,
   onConfirm,
   onCancel,
-}: {
-  originalLanguage: string
+}: AudioFormProps & {
   onConfirm: (language: string) => void
   onCancel: () => void
 }) {
   const form = useAppForm({
-    // Empty when the original language is unknown, so the viewer has to pick.
-    defaultValues: { language: originalLanguage },
+    defaultValues: { language },
     onSubmit: ({ value }) => onConfirm(value.language),
   })
 
@@ -72,22 +86,28 @@ function AudioLanguageForm({
       className="flex flex-col gap-4"
     >
       <form.AppForm>
-        <form.AppField name="language">
+        <form.AppField
+          name="language"
+          listeners={{ onChange: ({ value }) => onPick?.(value) }}
+        >
           {(field) => (
             <field.SelectField
               label="Main audio"
               placeholder="Pick a language"
-              items={languageItems(originalLanguage)}
+              items={languageItems(originalLanguage, language)}
             />
           )}
         </form.AppField>
+        {notice}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
           <form.Subscribe selector={(state) => state.values.language === ''}>
             {(empty) => (
-              <form.SubmitButton disabled={empty}>Request</form.SubmitButton>
+              <form.SubmitButton disabled={empty || waiting}>
+                {submitLabel}
+              </form.SubmitButton>
             )}
           </form.Subscribe>
         </DialogFooter>
@@ -96,16 +116,18 @@ function AudioLanguageForm({
   )
 }
 
-function AudioLanguageDialog({
+// The main audio dropdown in a dialog, which closes once a language is confirmed.
+export function AudioLanguageDialog({
   open,
-  kind,
-  originalLanguage,
+  title,
+  description,
   onConfirm,
   onClose,
-}: {
+  ...form
+}: AudioFormProps & {
   open: boolean
-  kind: AudioTitleKind
-  originalLanguage: string
+  title: string
+  description: string
   onConfirm: (language: string) => void
   onClose: () => void
 }) {
@@ -120,11 +142,11 @@ function AudioLanguageDialog({
     >
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>Choose the main audio</DialogTitle>
-          <DialogDescription>{DESCRIPTION[kind]}</DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <AudioLanguageForm
-          originalLanguage={originalLanguage}
+          {...form}
           onConfirm={(language) => {
             onClose()
             onConfirm(language)
@@ -154,17 +176,20 @@ export function useAudioQuestion(
     originalLanguage: string
   }>()
   const originalLanguage = audio?.originalLanguage ?? ''
+  const asked = pending?.originalLanguage ?? originalLanguage
   const settled =
-    Boolean(audio?.mainAudioLanguage) ||
-    originalLanguage === NEVER_ASKED_LANGUAGE
+    Boolean(audio?.mainAudioLanguage) || originalLanguage === ENGLISH
   return {
     ask: (send) =>
       settled ? send('') : setPending({ send, originalLanguage }),
     dialog: (
       <AudioLanguageDialog
         open={pending !== undefined}
-        kind={kind}
-        originalLanguage={pending?.originalLanguage ?? originalLanguage}
+        title="Choose the main audio"
+        description={AUDIO_DESCRIPTION[kind]}
+        originalLanguage={asked}
+        language={asked}
+        submitLabel="Request"
         onConfirm={(language) => pending?.send(language)}
         onClose={() => setPending(undefined)}
       />
