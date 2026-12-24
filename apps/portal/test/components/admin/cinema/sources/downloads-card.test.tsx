@@ -18,6 +18,7 @@ import {
   ListDownloadJobsResponseSchema,
   ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
+  QualityPreset,
   RequestMode,
   RequestPriority,
   SavingPhase,
@@ -104,6 +105,12 @@ const DOWNLOADING: JobInit = {
   totalBytes: 4n * GIB,
   error: 'no peers after 10 minutes',
   createdAt: timestampFromMs(T0),
+  kind: DownloadJobKind.REQUEST,
+  mode: RequestMode.ASAP,
+  audioLanguage: 'en',
+  requestedAudioLanguage: 'hi',
+  requesterNames: ['Ada'],
+  targetPreset: QualityPreset.QUALITY_PRESET_PLAY_NOW,
 }
 
 const QUEUED: JobInit = {
@@ -332,6 +339,11 @@ describe('Cinema downloads card', () => {
     expect(
       within(slot).getByText('Beta · 1080p · 42 seeds'),
     ).toBeInTheDocument()
+    expect(
+      within(slot).getByText(
+        'Play now · Watchable floor · English, asked for Hindi · Ada',
+      ),
+    ).toBeInTheDocument()
     await waitFor(() =>
       expect(
         within(slot).getByRole('img', { name: 'Arrival (2016)' }),
@@ -359,7 +371,12 @@ describe('Cinema downloads card', () => {
     expect(
       within(slotDialog).getByText('Arrival 1080p WEB'),
     ).toBeInTheDocument()
-    expect(within(slotDialog).getByText('Ada')).toBeInTheDocument()
+    // The dialog says what the job is after and who asked for it.
+    const request = within(slotDialog).getByLabelText('Request')
+    expect(request).toHaveTextContent('TypePlay now')
+    expect(request).toHaveTextContent('Quality targetWatchable floor')
+    expect(request).toHaveTextContent('AudioEnglish, asked for Hindi')
+    expect(request).toHaveTextContent('Asked byAda')
     fireEvent.click(
       within(slotDialog).getAllByRole('button', { name: 'Close' })[0]!,
     )
