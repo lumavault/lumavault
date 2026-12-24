@@ -13,6 +13,12 @@ const STORED_EPISODES = [
   { number: 2, languages: ['ja', null] },
 ] as const
 
+/** Real movies: a Telugu one stored in Telugu only, and an English one stored in English. */
+export const SEED_MOVIES = {
+  rrr: { tmdbId: 579974, title: 'RRR', language: 'te' },
+  arrival: { tmdbId: 329865, title: 'Arrival', language: 'en' },
+} as const
+
 const QUEUED_EPISODE = 3
 // So far off that the queued episode is never searched for or downloaded.
 const RELEASE_AT = '2099-01-01T00:00:00Z'
@@ -63,10 +69,62 @@ async function addStoredEpisode(
   )
 }
 
+async function addStoredMovie(
+  db: pg.Client,
+  { tmdbId, title, language }: (typeof SEED_MOVIES)[keyof typeof SEED_MOVIES],
+): Promise<void> {
+  const movieId = await insertId(
+    db,
+    `insert into cinema.movies (tmdb_id, title, original_language)
+     values ($1, $2, $3) returning id`,
+    [tmdbId, title, language],
+  )
+  const fileId = await insertId(
+    db,
+    `insert into cinema.media_files
+       (filename, container, movie_id, height, video_codec, duration_ms, matched_preset,
+        failed_copy_kinds, pending_copy_kinds)
+     values ($1, 'mp4', $2, 2160, 'hevc', 7200000, '4k', '{}', '{}') returning id`,
+    [`Seed.${title}.mkv`, movieId],
+  )
+  await db.query(
+    `insert into cinema.audio_tracks (media_file_id, stream_index, language)
+     values ($1, 1, $2)`,
+    [fileId, language],
+  )
+  await db.query(
+    `insert into cinema.download_jobs
+       (tmdb_movie_id, display_title, priority, status, media_file_id, original_language)
+     values ($1, $2, 'medium', 'ready', $3, $4)`,
+    [tmdbId, title, fileId, language],
+  )
+}
+
+async function addMissingMovies(
+  ctx: SeedContext,
+  db: pg.Client,
+): Promise<void> {
+  for (const movie of Object.values(SEED_MOVIES)) {
+    const { rowCount } = await db.query(
+      'select 1 from cinema.movies where tmdb_id = $1',
+      [movie.tmdbId],
+    )
+    if (rowCount) {
+      ctx.log(`${movie.title} already exists`)
+      continue
+    }
+    await db.query('begin')
+    await addStoredMovie(db, movie)
+    await db.query('commit')
+    ctx.log(`Added ${movie.title}`)
+  }
+}
+
 /**
  * A Japanese show with a Japanese-only episode, one with an untagged track beside it, and a
- * queued episode that is not out yet. The upgrade worker looks for English for the first one
- * only. The stored files have no video, so they do not play.
+ * queued episode that is not out yet, plus a Telugu and an English movie, each stored in its own
+ * language. The upgrade worker looks for English for the first episode only. The stored files
+ * have no video, so they do not play.
  */
 export async function cinemaMissingLanguage(ctx: SeedContext): Promise<void> {
   if (!LOOPBACK_HOSTS.has(new URL(ctx.databaseUrl).hostname)) {
@@ -77,6 +135,7 @@ export async function cinemaMissingLanguage(ctx: SeedContext): Promise<void> {
   const db = new pg.Client({ connectionString: ctx.databaseUrl })
   await db.connect()
   try {
+    await addMissingMovies(ctx, db)
     const { rowCount } = await db.query(
       'select 1 from cinema.series where tmdb_id = $1',
       [SEED_SHOW.tmdbId],

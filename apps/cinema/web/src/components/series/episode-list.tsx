@@ -177,7 +177,14 @@ function RequestableEpisodeRow({
   )
 }
 
-function EpisodeRow({ episode }: { episode: Episode }) {
+function EpisodeRow({
+  episode,
+  audioText,
+}: {
+  episode: Episode
+  // Set when the stored copy lacks the show's main audio.
+  audioText?: string
+}) {
   const watched = Boolean(episode.progress?.finished)
 
   return (
@@ -209,7 +216,16 @@ function EpisodeRow({ episode }: { episode: Episode }) {
         </PlayLink>
       }
       badge={watched ? <WatchedBadge /> : null}
-      note={episode.autoQueued ? <AutoQueuedNote /> : null}
+      note={
+        <>
+          {episode.autoQueued ? <AutoQueuedNote /> : null}
+          {audioText ? (
+            <span className="text-xs font-medium text-muted-foreground">
+              {audioText}
+            </span>
+          ) : null}
+        </>
+      }
       trailing={
         <MoreMenu label={`episode ${episode.episodeNumber}`}>
           <WatchedMenuItem episode={episode} />
@@ -220,23 +236,29 @@ function EpisodeRow({ episode }: { episode: Episode }) {
 }
 
 // One season's episodes. statuses and checks cover the episodes that cannot be played, keyed by
-// episode number for the checks.
+// episode number for the checks. audioTexts are the notes of stored episodes about their audio.
 export function EpisodeList({
   episodes,
   tmdbSeriesId,
   statuses,
   checks,
+  audioTexts,
 }: {
   episodes: Episode[]
   tmdbSeriesId: number
   statuses: RequestStatuses
   checks: Map<number, Requestable>
+  audioTexts: Map<number, string>
 }) {
   return (
     <ol aria-label="Episodes" className="flex flex-col">
       {episodes.map((episode) =>
         episode.available ? (
-          <EpisodeRow key={episode.id} episode={episode} />
+          <EpisodeRow
+            key={episode.id}
+            episode={episode}
+            audioText={audioTexts.get(episode.episodeNumber)}
+          />
         ) : (
           <RequestableEpisodeRow
             key={episode.id || `tmdb-${episode.episodeNumber}`}

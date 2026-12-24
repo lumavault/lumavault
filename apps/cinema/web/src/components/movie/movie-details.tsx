@@ -4,6 +4,7 @@ import type {
   TitleState,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
+import { TitleAudioLine } from '#/components/sources/title-audio-line'
 import {
   CastAndCrew,
   type TitleCredits,
@@ -61,6 +62,13 @@ export function MovieDetails({
               />
             ) : null}
           </>
+        }
+        audio={
+          <TitleAudioLine
+            kind="movie"
+            tmdbId={movie.tmdbId}
+            stored={movie.available}
+          />
         }
       />
       <CastAndCrew cast={details.cast} crew={details.crew} />

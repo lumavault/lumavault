@@ -19,6 +19,7 @@ import { useQuery } from '@lumavault/ui/rpc'
 import { EpisodeList } from '#/components/series/episode-list'
 import { EpisodeRequest } from '#/components/sources/episode-request'
 import { SeasonRequest } from '#/components/sources/season-request'
+import { useEpisodeAudioTexts } from '#/components/sources/title-audio'
 import {
   episodeTarget,
   useRefreshWhenReady,
@@ -164,6 +165,13 @@ export function SeriesSeasons({
     ),
   )
   useRefreshWhenReady(statuses.anyReady)
+  const audioTexts = useEpisodeAudioTexts(
+    tmdbSeriesId,
+    seasonNumber,
+    season.episodes
+      .filter((episode) => episode.available)
+      .map((episode) => episode.episodeNumber),
+  )
 
   if (seasonNumbers.length === 0) {
     return null
@@ -208,6 +216,7 @@ export function SeriesSeasons({
           tmdbSeriesId={tmdbSeriesId}
           statuses={statuses}
           checks={checks}
+          audioTexts={audioTexts}
         />
       )}
     </section>
