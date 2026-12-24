@@ -1,10 +1,7 @@
 import * as React from 'react'
+import type { AudioTitleKind } from '#/components/sources/audio-language-dialog'
+import { ChangeAudioDialog } from '#/components/sources/change-audio-dialog'
 import {
-  ChangeAudioDialog,
-  type AudioTitleKind,
-} from '#/components/sources/audio-language-dialog'
-import {
-  mainAudioOf,
   titleAudioText,
   useSetTitleAudio,
   useTitleAudio,
@@ -48,9 +45,9 @@ export function TitleAudioLine({
       <ChangeAudioDialog
         open={changing}
         kind={kind}
+        tmdbId={tmdbId}
         stored={stored}
-        originalLanguage={audio.originalLanguage}
-        language={mainAudioOf(audio)}
+        audio={audio}
         onConfirm={setAudio}
         onClose={() => setChanging(false)}
       />

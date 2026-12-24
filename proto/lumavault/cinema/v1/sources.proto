@@ -63,6 +63,12 @@ service CinemaSourcesService {
   // are, and stored copies without it are replaced later, once a release has it.
   rpc SetTitleAudio(SetTitleAudioRequest) returns (SetTitleAudioResponse);
 
+  // Counts the downloads on their way that SetTitleAudio would affect with the same title and
+  // language, so a viewer can be warned first. Changes nothing.
+  rpc CheckTitleAudioChange(CheckTitleAudioChangeRequest) returns (CheckTitleAudioChangeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Lists the seasons of a catalog series with their episodes, so a viewer can request one.
   rpc ListCatalogSeasons(ListCatalogSeasonsRequest) returns (ListCatalogSeasonsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -674,6 +680,22 @@ message SetTitleAudioRequest {
 }
 
 message SetTitleAudioResponse {}
+
+message CheckTitleAudioChangeRequest {
+  // The movie or series, in the library or not. A series covers every episode.
+  TmdbTitleRef title = 1;
+  // The language to change to, as a lowercase ISO 639-1 code, such as "hi". Required.
+  string audio_language = 2;
+}
+
+// Counts downloads any viewer has a request on. Background upgrades and re-downloads that nobody
+// requested, and downloads already in the language, are left out.
+message CheckTitleAudioChangeResponse {
+  // Queued downloads, which switch to the language.
+  uint32 waiting_downloads = 1;
+  // Running downloads, which finish in the language they are in.
+  uint32 running_downloads = 2;
+}
 
 message GetRequestStatusesRequest {
   repeated SourceTarget targets = 1;

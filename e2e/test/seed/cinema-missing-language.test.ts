@@ -17,14 +17,23 @@ describe('cinema-missing-language seed scenario', () => {
     await stack?.close()
   }, 60_000)
 
-  it('adds a queued episode that follows the setting and two stored movies, and a second run changes nothing', async () => {
+  it('adds a queued and a running episode that a change of language affects and two stored movies, and a second run changes nothing', async () => {
     await scenarios['cinema-missing-language'](stack.ctx)
     await scenarios['cinema-missing-language'](stack.ctx)
 
     const { cinemaSources } = await signInSuperAdmin(stack.ctx)
-    await cinemaSources.setTitleAudio({
+    const change = {
       title: { kind: CatalogKind.SERIES, tmdbId: SEED_SHOW.tmdbId },
       audioLanguage: 'hi',
+    }
+    expect(await cinemaSources.checkTitleAudioChange(change)).toMatchObject({
+      waitingDownloads: 1,
+      runningDownloads: 1,
+    })
+    await cinemaSources.setTitleAudio(change)
+    expect(await cinemaSources.checkTitleAudioChange(change)).toMatchObject({
+      waitingDownloads: 0,
+      runningDownloads: 1,
     })
     const { jobs } = await cinemaSources.listDownloadJobs({})
     expect(

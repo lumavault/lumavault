@@ -13,11 +13,7 @@ export function mainAudioSelect(dialog: HTMLElement) {
   return within(dialog).getByRole('combobox', { name: 'Main audio' })
 }
 
-async function answerDialog(
-  dialog: HTMLElement,
-  language: string,
-  buttonName: string,
-) {
+export async function pickMainAudio(dialog: HTMLElement, language: string) {
   fireEvent.click(mainAudioSelect(dialog))
   const option = await screen.findByRole('option', { name: language })
   // Base UI selects an option on the full pointer sequence, not on click alone.
@@ -25,6 +21,14 @@ async function answerDialog(
   fireEvent.mouseDown(option)
   fireEvent.pointerUp(option)
   fireEvent.click(option)
+}
+
+async function answerDialog(
+  dialog: HTMLElement,
+  language: string,
+  buttonName: string,
+) {
+  await pickMainAudio(dialog, language)
   const button = within(dialog).getByRole('button', { name: buttonName })
   await waitFor(() => expect(button).toBeEnabled())
   fireEvent.click(button)

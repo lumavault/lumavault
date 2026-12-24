@@ -1,8 +1,8 @@
 import pg from 'pg'
 
-import { LOOPBACK_HOSTS } from './constants'
+import { LOOPBACK_HOSTS, SEED_MEMBER } from './constants'
 import type { SeedContext } from './context'
-import { signInSuperAdmin } from './session'
+import { householdMember } from './household-member'
 
 /** Frieren, a real Japanese show, so sources can be asked about it. */
 export const SEED_SHOW = { tmdbId: 209867, title: 'Frieren' } as const
@@ -19,11 +19,15 @@ export const SEED_MOVIES = {
   arrival: { tmdbId: 329865, title: 'Arrival', language: 'en' },
 } as const
 
+// Episodes on their way, both requested by the seed member.
 const QUEUED_EPISODE = 3
-// So far off that the queued episode is never searched for or downloaded.
-const RELEASE_AT = '2099-01-01T00:00:00Z'
+const RUNNING_EPISODE = 4
+// So far off that the queued episode is never searched for or downloaded, and that the running
+// one, which no downloader holds, is never taken back.
+const FAR_OFF = '2099-01-01T00:00:00Z'
 
-async function insertId(
+/** Runs a statement that gives one row and returns its ID. */
+async function rowId(
   db: pg.Client,
   sql: string,
   values: unknown[],
@@ -37,14 +41,14 @@ async function addStoredEpisode(
   seriesId: string,
   { number, languages }: (typeof STORED_EPISODES)[number],
 ): Promise<void> {
-  const episodeId = await insertId(
+  const episodeId = await rowId(
     db,
     `insert into cinema.episodes
        (series_id, tmdb_id, season_number, episode_number, title)
      values ($1, $2, 1, $3, $4) returning id`,
     [seriesId, 990_200_000 + number, number, `Episode ${number}`],
   )
-  const fileId = await insertId(
+  const fileId = await rowId(
     db,
     `insert into cinema.media_files
        (filename, container, episode_id, height, video_codec, duration_ms, matched_preset,
@@ -73,13 +77,13 @@ async function addStoredMovie(
   db: pg.Client,
   { tmdbId, title, language }: (typeof SEED_MOVIES)[keyof typeof SEED_MOVIES],
 ): Promise<void> {
-  const movieId = await insertId(
+  const movieId = await rowId(
     db,
     `insert into cinema.movies (tmdb_id, title, original_language)
      values ($1, $2, $3) returning id`,
     [tmdbId, title, language],
   )
-  const fileId = await insertId(
+  const fileId = await rowId(
     db,
     `insert into cinema.media_files
        (filename, container, movie_id, height, video_codec, duration_ms, matched_preset,
@@ -98,6 +102,44 @@ async function addStoredMovie(
      values ($1, $2, 'medium', 'ready', $3, $4)`,
     [tmdbId, title, fileId, language],
   )
+}
+
+async function addRequestedEpisodes(
+  db: pg.Client,
+  userId: string,
+): Promise<void> {
+  const queuedId = await rowId(
+    db,
+    `insert into cinema.download_jobs
+       (tmdb_series_id, season_number, episode_number, display_title, priority,
+        original_language, release_at, next_rank_at)
+     values ($1, 1, $2, $3, 'medium', 'ja', $4, $4) returning id`,
+    [
+      SEED_SHOW.tmdbId,
+      QUEUED_EPISODE,
+      `${SEED_SHOW.title} S01E0${QUEUED_EPISODE}`,
+      FAR_OFF,
+    ],
+  )
+  const runningId = await rowId(
+    db,
+    `insert into cinema.download_jobs
+       (tmdb_series_id, season_number, episode_number, display_title, priority,
+        original_language, status, lease_token, lease_expires_at)
+     values ($1, 1, $2, $3, 'medium', 'ja', 'downloading', gen_random_uuid(), $4) returning id`,
+    [
+      SEED_SHOW.tmdbId,
+      RUNNING_EPISODE,
+      `${SEED_SHOW.title} S01E0${RUNNING_EPISODE}`,
+      FAR_OFF,
+    ],
+  )
+  for (const jobId of [queuedId, runningId]) {
+    await db.query(
+      `insert into cinema.requests (user_id, job_id, priority) values ($1, $2, 'medium')`,
+      [userId, jobId],
+    )
+  }
 }
 
 async function addMissingMovies(
@@ -121,16 +163,17 @@ async function addMissingMovies(
 }
 
 /**
- * A Japanese show with a Japanese-only episode, one with an untagged track beside it, and a
- * queued episode that is not out yet, plus a Telugu and an English movie, each stored in its own
- * language. The upgrade worker looks for English for the first episode only. The stored files
- * have no video, so they do not play.
+ * A Japanese show with a Japanese-only episode, one with an untagged track beside it, a queued
+ * episode that is not out yet and a running one, plus a Telugu and an English movie, each stored
+ * in its own language. The household-member scenario's member requested the two episodes on their
+ * way. The upgrade worker looks for English for the first episode only. The stored files have no
+ * video, so they do not play, and the running download never moves.
  */
 export async function cinemaMissingLanguage(ctx: SeedContext): Promise<void> {
   if (!LOOPBACK_HOSTS.has(new URL(ctx.databaseUrl).hostname)) {
     throw new Error('this scenario only writes to a Postgres on this machine')
   }
-  await signInSuperAdmin(ctx)
+  await householdMember(ctx)
 
   const db = new pg.Client({ connectionString: ctx.databaseUrl })
   await db.connect()
@@ -145,7 +188,7 @@ export async function cinemaMissingLanguage(ctx: SeedContext): Promise<void> {
       return
     }
     await db.query('begin')
-    const seriesId = await insertId(
+    const seriesId = await rowId(
       db,
       `insert into cinema.series (tmdb_id, title, original_language)
        values ($1, $2, 'ja') returning id`,
@@ -154,21 +197,15 @@ export async function cinemaMissingLanguage(ctx: SeedContext): Promise<void> {
     for (const episode of STORED_EPISODES) {
       await addStoredEpisode(db, seriesId, episode)
     }
-    await db.query(
-      `insert into cinema.download_jobs
-         (tmdb_series_id, season_number, episode_number, display_title, priority,
-          original_language, release_at, next_rank_at)
-       values ($1, 1, $2, $3, 'medium', 'ja', $4, $4)`,
-      [
-        SEED_SHOW.tmdbId,
-        QUEUED_EPISODE,
-        `${SEED_SHOW.title} S01E0${QUEUED_EPISODE}`,
-        RELEASE_AT,
-      ],
+    const memberId = await rowId(
+      db,
+      'select id from auth."user" where email = $1',
+      [SEED_MEMBER.email],
     )
+    await addRequestedEpisodes(db, memberId)
     await db.query('commit')
     ctx.log(
-      `Added ${SEED_SHOW.title} with two stored episodes and a queued one`,
+      `Added ${SEED_SHOW.title} with two stored episodes, a queued one and a running one`,
     )
   } finally {
     await db.end()

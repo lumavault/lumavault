@@ -1,13 +1,27 @@
 import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, asc, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  inArray,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
 
 import type {
   DownloadJobKindValue,
   DownloadJobRow,
   DownloadTarget,
   RedownloadReasonValue,
+  RequestedTitleJob,
 } from './types.js'
 
 /** Matches jobs for one movie or episode. */
@@ -114,6 +128,43 @@ export async function getLatestDownloadJobs(
     )
 }
 
+/** Matches a movie's jobs, or those of every episode of a show. */
+function isTitleJob(title: AudioTitle): SQL {
+  const t = cinemaDownloadJobs
+  return eq(
+    title.kind === 'movie' ? t.tmdbMovieId : t.tmdbSeriesId,
+    title.tmdbId,
+  )
+}
+
+/** The status and languages of a title's queued and downloading jobs that a viewer requested. */
+export async function getRequestedTitleDownloadJobs(
+  db: DbOrTx,
+  title: AudioTitle,
+): Promise<RequestedTitleJob[]> {
+  const t = cinemaDownloadJobs
+  return db
+    .select({
+      status: t.status,
+      originalLanguage: t.originalLanguage,
+      audioLanguage: t.audioLanguage,
+      requestedAudioLanguage: t.requestedAudioLanguage,
+    })
+    .from(t)
+    .where(
+      and(
+        isTitleJob(title),
+        isActiveJob(),
+        exists(
+          db
+            .select({ id: cinemaRequests.id })
+            .from(cinemaRequests)
+            .where(eq(cinemaRequests.jobId, t.id)),
+        ),
+      ),
+    )
+}
+
 /**
  * Locks a movie's queued job, or those of every episode of a show, in episode order, so the
  * caller can change them before any is claimed.
@@ -126,15 +177,7 @@ export async function getQueuedTitleDownloadJobsForUpdate(
   return tx
     .select()
     .from(t)
-    .where(
-      and(
-        eq(
-          title.kind === 'movie' ? t.tmdbMovieId : t.tmdbSeriesId,
-          title.tmdbId,
-        ),
-        eq(t.status, 'queued'),
-      ),
-    )
+    .where(and(isTitleJob(title), eq(t.status, 'queued')))
     .orderBy(...episodeOrder())
     .for('update')
 }

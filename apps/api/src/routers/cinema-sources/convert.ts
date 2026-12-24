@@ -348,8 +348,10 @@ const requiredAudioLanguageSchema = audioLanguageSchema.min(
   'audio_language is required',
 )
 
-/** Validates the title and main audio language of a SetTitleAudio request. */
-export function titleAudioFromWire(req: SetTitleAudioRequest): {
+/** Validates the title and main audio language of a request to change it, or to check a change. */
+export function titleAudioFromWire(
+  req: Pick<SetTitleAudioRequest, 'title' | 'audioLanguage'>,
+): {
   title: AudioTitle
   language: string
 } {

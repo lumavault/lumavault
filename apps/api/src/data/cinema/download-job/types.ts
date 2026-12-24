@@ -109,3 +109,9 @@ export type LeasedDownloadJobChanges = Partial<
     | 'notBefore'
   >
 >
+
+/** What a change of the title's main audio needs to know about a job. */
+export type RequestedTitleJob = Pick<
+  DownloadJobRow,
+  'status' | 'originalLanguage' | 'audioLanguage' | 'requestedAudioLanguage'
+>

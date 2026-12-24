@@ -7,17 +7,26 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CheckRequestableResponseSchema,
+  CheckTitleAudioChangeResponseSchema,
   GetRequestStatusesResponseSchema,
   ListMyRequestsResponseSchema,
   RequestStatus,
   SetTitleAudioResponseSchema,
+  type CheckTitleAudioChangeRequest,
   type SetTitleAudioRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import {
   changeAudio,
   findChangeAudioDialog,
   mainAudioSelect,
+  pickMainAudio,
 } from '#test/support/audio-language'
 import { makeMovie } from '#test/support/cinema-catalog'
 import { makeEpisode, makeFullSeries } from '#test/support/cinema-series'
@@ -51,7 +60,9 @@ function fakeServer(
   stored: string[] | Record<number, string[]> = [],
 ) {
   const changes: SetTitleAudioRequest[] = []
-  const state = { failing: false }
+  const checks: CheckTitleAudioChangeRequest[] = []
+  // The downloads on their way that any change affects, and whether saving or checking fails.
+  const state = { failing: false, checkFailing: false, waiting: 0, running: 0 }
   let mainAudioLanguage = audio.mainAudioLanguage ?? ''
   const open = (initialPath: string) =>
     renderCinema({
@@ -83,6 +94,16 @@ function fakeServer(
                   : [],
             })),
           }),
+        checkTitleAudioChange: (req) => {
+          checks.push(req)
+          if (state.checkFailing) {
+            throw new ConnectError('denied', Code.PermissionDenied)
+          }
+          return create(CheckTitleAudioChangeResponseSchema, {
+            waitingDownloads: state.waiting,
+            runningDownloads: state.running,
+          })
+        },
         setTitleAudio: (req) => {
           if (state.failing) {
             throw new ConnectError('down', Code.Internal)
@@ -93,7 +114,7 @@ function fakeServer(
         },
       },
     })
-  return { open, changes, state }
+  return { open, changes, checks, state }
 }
 
 function findLine(text: string) {
@@ -250,5 +271,89 @@ describe('The audio line of a show', () => {
     expect(
       await findLine('Audio: English · Original: Japanese'),
     ).toBeInTheDocument()
+  })
+})
+
+describe('Changing audio while downloads are on their way', () => {
+  async function openChange(server: ReturnType<typeof fakeServer>) {
+    server.open('/series/s-frieren')
+    fireEvent.click(await screen.findByRole('button', { name: 'Change audio' }))
+    return findChangeAudioDialog()
+  }
+
+  it.each([
+    [
+      { waiting: 3, running: 1 },
+      [
+        '3 waiting downloads switch to Hindi.',
+        '1 running download finishes in its current language, and is replaced once a Hindi copy is found.',
+      ],
+    ],
+    [{ waiting: 1, running: 0 }, ['1 waiting download switches to Hindi.']],
+    [
+      { waiting: 0, running: 2 },
+      [
+        '2 running downloads finish in their current language, and are replaced once Hindi copies are found.',
+      ],
+    ],
+  ])('warns about %o before saving', async (downloads, sentences) => {
+    const server = fakeServer(storedShow, { originalLanguage: 'ja' })
+    Object.assign(server.state, downloads)
+    const dialog = await openChange(server)
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+
+    await pickMainAudio(dialog, 'Hindi')
+
+    const warning = await within(dialog).findByRole('alert')
+    expect(
+      [...warning.querySelectorAll('p')].map((line) => line.textContent),
+    ).toEqual(sentences)
+    expect(server.checks[0]).toMatchObject({
+      title: { kind: CatalogKind.SERIES, tmdbId: FRIEREN },
+      audioLanguage: 'hi',
+    })
+    expect(server.changes).toHaveLength(0)
+
+    const confirm = within(dialog).getByRole('button', {
+      name: 'Change anyway',
+    })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() => expect(server.changes).toHaveLength(1))
+  })
+
+  it('does not warn when nothing is on its way, or after picking the current language again', async () => {
+    const server = fakeServer(storedShow, { originalLanguage: 'ja' })
+    const dialog = await openChange(server)
+    await pickMainAudio(dialog, 'Hindi')
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole('button', { name: 'Save' }),
+      ).toBeEnabled(),
+    )
+    expect(server.checks).toHaveLength(1)
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+
+    server.state.waiting = 1
+    await pickMainAudio(dialog, 'Tamil')
+    await within(dialog).findByRole('alert')
+    await pickMainAudio(dialog, 'Japanese')
+    await waitFor(() => expect(within(dialog).queryByRole('alert')).toBeNull())
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it('says when it could not check, and still saves', async () => {
+    const server = fakeServer(storedShow, { originalLanguage: 'ja' })
+    server.state.checkFailing = true
+    const dialog = await openChange(server)
+    await pickMainAudio(dialog, 'Hindi')
+
+    expect(
+      await within(dialog).findByText(
+        "Couldn't check if this affects downloads on their way.",
+      ),
+    ).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(server.changes).toHaveLength(1))
   })
 })

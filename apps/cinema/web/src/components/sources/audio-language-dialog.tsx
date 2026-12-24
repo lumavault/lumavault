@@ -21,17 +21,9 @@ export type TitleAudio = Pick<
 // Movies and shows word the question differently, since a show's answer covers every episode.
 export type AudioTitleKind = 'movie' | 'series'
 
-const DESCRIPTION: Record<AudioTitleKind, string> = {
+export const AUDIO_DESCRIPTION: Record<AudioTitleKind, string> = {
   movie: 'Everyone gets this movie in this language.',
   series: 'Every episode uses this language, for everyone.',
-}
-
-// Added when changing a title that has stored copies, which are replaced later or never.
-const STORED_COPY_NOTE: Record<AudioTitleKind, string> = {
-  movie:
-    'A copy already in the library stays until one in the new language is found.',
-  series:
-    'Episodes already in the library stay until copies in the new language are found.',
 }
 
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' })
@@ -54,17 +46,28 @@ function languageItems(original: string, current: string) {
   return [...codes].map((code) => ({ value: code, label: languageName(code) }))
 }
 
-function AudioLanguageForm({
-  originalLanguage,
-  language,
-  submitLabel,
-  onConfirm,
-  onCancel,
-}: {
+interface AudioFormProps {
   originalLanguage: string
   // The language the dropdown starts on, empty when none is known, so the viewer has to pick.
   language: string
   submitLabel: string
+  // Shown under the dropdown, such as what the picked language would affect.
+  notice?: React.ReactNode
+  // Keeps the picked language from being sent for now.
+  waiting?: boolean
+  onPick?: (language: string) => void
+}
+
+function AudioLanguageForm({
+  originalLanguage,
+  language,
+  submitLabel,
+  notice,
+  waiting = false,
+  onPick,
+  onConfirm,
+  onCancel,
+}: AudioFormProps & {
   onConfirm: (language: string) => void
   onCancel: () => void
 }) {
@@ -83,7 +86,10 @@ function AudioLanguageForm({
       className="flex flex-col gap-4"
     >
       <form.AppForm>
-        <form.AppField name="language">
+        <form.AppField
+          name="language"
+          listeners={{ onChange: ({ value }) => onPick?.(value) }}
+        >
           {(field) => (
             <field.SelectField
               label="Main audio"
@@ -92,13 +98,14 @@ function AudioLanguageForm({
             />
           )}
         </form.AppField>
+        {notice}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
           <form.Subscribe selector={(state) => state.values.language === ''}>
             {(empty) => (
-              <form.SubmitButton disabled={empty}>
+              <form.SubmitButton disabled={empty || waiting}>
                 {submitLabel}
               </form.SubmitButton>
             )}
@@ -109,20 +116,18 @@ function AudioLanguageForm({
   )
 }
 
-function AudioLanguageDialog({
+// The main audio dropdown in a dialog, which closes once a language is confirmed.
+export function AudioLanguageDialog({
   open,
   title,
   description,
   onConfirm,
   onClose,
   ...form
-}: {
+}: AudioFormProps & {
   open: boolean
   title: string
   description: string
-  originalLanguage: string
-  language: string
-  submitLabel: string
   onConfirm: (language: string) => void
   onClose: () => void
 }) {
@@ -181,7 +186,7 @@ export function useAudioQuestion(
       <AudioLanguageDialog
         open={pending !== undefined}
         title="Choose the main audio"
-        description={DESCRIPTION[kind]}
+        description={AUDIO_DESCRIPTION[kind]}
         originalLanguage={asked}
         language={asked}
         submitLabel="Request"
@@ -190,43 +195,4 @@ export function useAudioQuestion(
       />
     ),
   }
-}
-
-/**
- * Asks for a title's new main audio, starting on the current one. stored tells whether the library
- * has a copy, which the dialog then says is kept for now.
- */
-export function ChangeAudioDialog({
-  open,
-  kind,
-  stored,
-  originalLanguage,
-  language,
-  onConfirm,
-  onClose,
-}: {
-  open: boolean
-  kind: AudioTitleKind
-  stored: boolean
-  originalLanguage: string
-  language: string
-  onConfirm: (language: string) => void
-  onClose: () => void
-}) {
-  return (
-    <AudioLanguageDialog
-      open={open}
-      title="Change the main audio"
-      description={
-        stored
-          ? `${DESCRIPTION[kind]} ${STORED_COPY_NOTE[kind]}`
-          : DESCRIPTION[kind]
-      }
-      originalLanguage={originalLanguage}
-      language={language}
-      submitLabel="Save"
-      onConfirm={onConfirm}
-      onClose={onClose}
-    />
-  )
 }

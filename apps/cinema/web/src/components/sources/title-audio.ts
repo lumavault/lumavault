@@ -144,6 +144,27 @@ export function useEpisodeAudioTexts(
   return texts
 }
 
+function titleRef(kind: AudioTitleKind, tmdbId: number) {
+  return {
+    kind: kind === 'movie' ? CatalogKind.MOVIE : CatalogKind.SERIES,
+    tmdbId,
+  }
+}
+
+/** Counts the downloads on their way that changing to the language affects, asked anew each time. */
+export function useAudioChangeCheck(
+  kind: AudioTitleKind,
+  tmdbId: number,
+  audioLanguage: string,
+  enabled: boolean,
+) {
+  return useQuery(
+    CinemaSourcesService.method.checkTitleAudioChange,
+    { title: titleRef(kind, tmdbId), audioLanguage },
+    { enabled, staleTime: 0 },
+  )
+}
+
 /** Changes the main audio of a movie or whole show for every viewer, then reloads the page's. */
 export function useSetTitleAudio(kind: AudioTitleKind, tmdbId: number) {
   const queryClient = useQueryClient()
@@ -160,10 +181,7 @@ export function useSetTitleAudio(kind: AudioTitleKind, tmdbId: number) {
   return {
     setAudio: (audioLanguage: string) =>
       mutation.mutate({
-        title: {
-          kind: kind === 'movie' ? CatalogKind.MOVIE : CatalogKind.SERIES,
-          tmdbId,
-        },
+        title: titleRef(kind, tmdbId),
         audioLanguage,
       }),
     isPending: mutation.isPending,
