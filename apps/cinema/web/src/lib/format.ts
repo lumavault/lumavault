@@ -24,3 +24,21 @@ export function formatClock(totalSeconds: number): string {
   const s = String(seconds % 60).padStart(2, '0')
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
+
+const calendarDayFormat = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+})
+
+// Formats a calendar date (YYYY-MM-DD) such as "Dec 24". It is read and shown in UTC, so it is
+// the same day in every time zone.
+export function formatCalendarDay(date: string): string {
+  return calendarDayFormat.format(new Date(`${date}T00:00:00Z`))
+}
+
+// True when a calendar date (YYYY-MM-DD) is after the viewer's own today. False when empty.
+export function isAfterToday(date: string, now = new Date()): boolean {
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
+  return date > local.toISOString().slice(0, 10)
+}

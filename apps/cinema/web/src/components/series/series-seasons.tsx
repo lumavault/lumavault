@@ -28,7 +28,7 @@ import { useEpisodesRequestable } from '#/components/sources/use-requestable'
 import { NotAvailableLabel } from '#/components/title/not-available'
 import { OutsideSeriesActions } from '#/components/title/title-actions'
 import { RetryButton } from '#/components/title/title-buttons'
-import { episodeCode } from '#/lib/format'
+import { episodeCode, isAfterToday } from '#/lib/format'
 import { seasonLabel, seasonOrder } from '#/lib/series'
 
 // Every season of a series: the stored ones and the ones TMDB lists, specials last.
@@ -156,7 +156,7 @@ export function SeriesSeasons({
   const checks = useEpisodesRequestable(
     tmdbSeriesId,
     seasonNumber,
-    unplayableNumbers,
+    season.unplayable,
   )
   const statuses = useRequestStatuses(
     unplayableNumbers.map((episodeNumber) =>
@@ -187,7 +187,14 @@ export function SeriesSeasons({
             seasonNumber={seasonNumber}
             episodeNumbers={unplayableNumbers}
             statuses={statuses}
-            disabled={!checkValues.includes('yes')}
+            // A season Request takes only episodes that are out.
+            disabled={
+              !season.unplayable.some(
+                (episode) =>
+                  !isAfterToday(episode.airDate) &&
+                  checks.get(episode.episodeNumber) === 'yes',
+              )
+            }
           />
         ) : null}
       </div>
@@ -236,7 +243,7 @@ export function SeriesRequestAction({
   const checks = useEpisodesRequestable(
     tmdbSeriesId,
     seasonNumber ?? 0,
-    season.unplayable.map((episode) => episode.episodeNumber),
+    season.unplayable,
   )
   const first = season.unplayable.find(
     (episode) => checks.get(episode.episodeNumber) !== 'no',
@@ -279,6 +286,7 @@ export function SeriesRequestAction({
         inLibrary={first.id !== ''}
         requestable={requestable}
         autoQueued={first.autoQueued}
+        airDate={first.airDate}
       />
       {requestable === 'unknown' ? <RetryButton /> : null}
     </>

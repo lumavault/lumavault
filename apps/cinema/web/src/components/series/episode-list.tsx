@@ -169,6 +169,7 @@ function RequestableEpisodeRow({
             inLibrary={stored}
             requestable={requestable}
             autoQueued={episode.autoQueued}
+            airDate={episode.airDate}
             menuItems={stored ? <WatchedMenuItem episode={episode} /> : null}
           />
         </div>

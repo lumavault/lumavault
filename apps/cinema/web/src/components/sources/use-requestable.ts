@@ -1,7 +1,9 @@
 import { createQueryOptions } from '@connectrpc/connect-query'
+import type { Episode } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { useQuery, useTransport } from '@lumavault/ui/rpc'
 import { useQueries } from '@tanstack/react-query'
+import { isAfterToday } from '#/lib/format'
 
 export type Requestable = 'checking' | 'yes' | 'no' | 'unknown'
 
@@ -35,16 +37,17 @@ export function useRequestable(
 }
 
 // Checks each episode of one season, keyed by episode number. Rows and the series header ask for
-// the same episodes, so each episode is checked once.
+// the same episodes, so each episode is checked once. An episode that has not aired can be
+// requested without a check, since the sources have nothing for it yet.
 export function useEpisodesRequestable(
   tmdbSeriesId: number,
   seasonNumber: number,
-  episodeNumbers: number[],
+  episodes: Pick<Episode, 'episodeNumber' | 'airDate'>[],
 ): Map<number, Requestable> {
   const transport = useTransport()
   const results = useQueries({
-    queries: episodeNumbers.map((episodeNumber) =>
-      createQueryOptions(
+    queries: episodes.map(({ episodeNumber, airDate }) => ({
+      ...createQueryOptions(
         CinemaSourcesService.method.checkRequestable,
         {
           target: {
@@ -56,12 +59,13 @@ export function useEpisodesRequestable(
         },
         { transport },
       ),
-    ),
+      enabled: !isAfterToday(airDate),
+    })),
   })
   return new Map(
-    episodeNumbers.map((episodeNumber, index) => [
+    episodes.map(({ episodeNumber, airDate }, index) => [
       episodeNumber,
-      toRequestable(results[index]!),
+      isAfterToday(airDate) ? 'yes' : toRequestable(results[index]!),
     ]),
   )
 }
