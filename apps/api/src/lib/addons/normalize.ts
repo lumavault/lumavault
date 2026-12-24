@@ -45,6 +45,8 @@ import {
 
 const MEDIA_KINDS: readonly AddonMediaKind[] = ['movie', 'series']
 const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/
+// Torrentio writes seeders, size and tracker after these signs. None of it names a title.
+const STREAM_DETAILS_RE = /[\u{1F464}\u{1F4BE}\u{2699}].*$/u
 
 /** Checks a manifest and keeps only what callers need. Throws unless it serves streams. */
 export function normalizeManifest(body: unknown): AddonManifest {
@@ -172,12 +174,15 @@ function toCandidate(
         : 'pack'
   // The filename names the exact file, so it beats a collection name for non-pack releases.
   // Season and series packs often omit the series name in the file basename, so check the body too.
+  const nameLines = bodyLines
+    .map((line) => line.replace(STREAM_DETAILS_RE, '').trim())
+    .filter(Boolean)
   const titleLines =
     filename && !isPack
       ? [filename]
       : filename
-        ? [filename, ...bodyLines]
-        : bodyLines
+        ? [filename, ...nameLines]
+        : nameLines
 
   const resolution = isPreRelease(releaseType) ? null : parseResolution(hints)
   const videoCodec = parseVideoCodec(text)

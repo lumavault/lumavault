@@ -265,6 +265,20 @@ describe('parseLanguages and isMultiAudio', () => {
     expect(parseLanguages(hintText(name, null), 'The Italian Job')).toEqual([])
   })
 
+  it('ignores the title when the release spells it another way', () => {
+    const name = 'French.Connection.2.1975.1080p.BluRay.x264'
+    expect(matchesTitle([name], 'French Connection II', 1975)).toBe(true)
+    expect(
+      parseLanguages(hintText(name, null), 'French Connection II'),
+    ).toEqual([])
+    expect(
+      parseLanguages(
+        hintText('French.Connection.2.1975.FRENCH.1080p.BluRay', null),
+        'French Connection II',
+      ),
+    ).toEqual(['fr'])
+  })
+
   it('does not count multi-subtitle releases as multi audio', () => {
     expect(isMultiAudio('Parasite.2019.1080p.BluRay.Multi.Subs.x264')).toBe(
       false,
@@ -372,6 +386,294 @@ describe('matchesTitle', () => {
         ['The.Matrix.1999.1080p/The.Matrix.Reloaded.2003.1080p.mkv'],
         'The Matrix',
       ),
+    ).toBe(false)
+  })
+
+  it.each([
+    [
+      'The Fantastic 4: First Steps',
+      2025,
+      'The.Fantastic.Four.First.Steps.2025.2160p.MA.WEB-DL.DDP5.1.Atmos.DV.HDR-DVT.mkv',
+    ],
+    [
+      'Iron Man 3',
+      2013,
+      'Iron.Man.Three.2013.REPACK.2160p.4K.BluRay.x265.10bit.AAC5.1-[YTS.MX].mkv',
+    ],
+    [
+      'Iron Man 3',
+      2013,
+      'Iron Man III (2013) MULTi-VF2 [1080p] BluRay x264-PopHD.mkv',
+    ],
+    [
+      'Men in Black II',
+      2002,
+      'Men In Black 2 (2002) (4K Bluray HDR10 AV1).mkv',
+    ],
+    ['Seven Samurai', 1954, '7_samurai_1954.mkv'],
+    [
+      'Born on the Fourth of July',
+      1989,
+      'Born.on.The.4th.of.July.1989.1080p.Bluray.VC1.Remux.mkv',
+    ],
+    ['The 13th Warrior', 1999, 'The Thirteenth Warrior'],
+  ])(
+    'matches %s (%i) when the name writes its number another way',
+    (title, year, name) => {
+      expect(matchesTitle([name], title, year)).toBe(true)
+    },
+  )
+
+  it('judges the word after the title as written', () => {
+    expect(
+      matchesTitle(['Toy.Story.2.1999.1080p.BRrip.x264.YIFY.mp4'], 'Toy Story'),
+    ).toBe(false)
+    expect(
+      matchesTitle(['Rocky.II.1979.1080p.BrRip.x264.YIFY.mp4'], 'Rocky', 1976),
+    ).toBe(false)
+    expect(
+      matchesTitle(
+        [
+          'Iron.Man.Three.2013.REPACK.2160p.4K.BluRay.x265.10bit.AAC5.1-[YTS.MX].mkv',
+        ],
+        'Iron Man',
+      ),
+    ).toBe(false)
+    expect(
+      matchesTitle(['Oceans.Thirteen.2007.1080p.BluRay.x264'], 'Oceans'),
+    ).toBe(false)
+  })
+
+  it('reads a single I, V or X as a numeral only as the last word of a title', () => {
+    expect(
+      matchesTitle(
+        [
+          '07. Harry Potter and the Deathly Hallows - Part I (2010) 2160p 10Bit UHD BDRIP x265 AC3.mkv',
+        ],
+        'Harry Potter and the Deathly Hallows: Part 1',
+        2010,
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(['Fast.Ten.2023.1080p.WEBRip.x264'], 'Fast X', 2023),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        ['V.For.Vendetta.2005.2160p.4K.BluRay.x265.10bit.AAC5.1-[YTS.MX].mkv'],
+        'V for Vendetta',
+        2005,
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        ['5.For.Vendetta.2005.2160p.4K.BluRay.x265.10bit.AAC5.1-[YTS.MX].mkv'],
+        'V for Vendetta',
+        2005,
+      ),
+    ).toBe(false)
+    expect(
+      matchesTitle(['10.Men.2000.720p.DTheater.x264.mkv'], 'X-Men', 2000),
+    ).toBe(false)
+    expect(
+      matchesTitle(['Rocky V 4Kreescalado2160.pctfenix.com.mkv'], 'Rocky'),
+    ).toBe(false)
+  })
+
+  it('lets Part, Chapter and Volume before a number be missing on either side', () => {
+    expect(
+      matchesTitle(
+        ['IT PART 2 2019 WEB-DL H264 BONE.mp4'],
+        'IT Chapter Two',
+        2019,
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        [
+          'The Hunger Games Mockingjay 2 2015 BDRip ITA ENG 1080p x265 Paso77.mkv',
+        ],
+        'The Hunger Games: Mockingjay - Part 2',
+        2015,
+      ),
+    ).toBe(true)
+    expect(matchesTitle(['Rambo.Part.III.720p.mkv'], 'Rambo III', 1988)).toBe(
+      true,
+    )
+    expect(
+      matchesTitle(
+        [
+          'Kill.Bill.Volume.1.2003.UNCUT.2160p.UpsUHD.HEVC.HDR.DTS-HD.MA.5.1-BLKFLX.mkv',
+        ],
+        'Kill Bill: Vol. 1',
+        2003,
+      ),
+    ).toBe(true)
+  })
+
+  it('refuses another part of the same series', () => {
+    expect(matchesTitle(['IT PART 2 2019 WEB-DL H264 BONE.mp4'], 'It')).toBe(
+      false,
+    )
+    expect(matchesTitle(['Rambo.Part.III.720p.mkv'], 'Rambo')).toBe(false)
+    expect(
+      matchesTitle(
+        [
+          '08. Harry Potter and the Deathly Hallows - Part II (2011) 2160p 10Bit UHD BDRIP x265 AC3.mkv',
+        ],
+        'Harry Potter and the Deathly Hallows: Part 1',
+      ),
+    ).toBe(false)
+  })
+
+  it('keeps a part word that is the whole name beside its number', () => {
+    expect(matchesTitle(['Part.One.2020.1080p.WEB'], 'Part One')).toBe(true)
+    expect(matchesTitle(['Dune.2021.Disc.1.1080p'], 'Part One')).toBe(false)
+  })
+
+  it('still matches a name that spells out a title ending in a part word', () => {
+    expect(
+      matchesTitle(
+        ['[Group] The Final Chapter - 12 [1080p].mkv'],
+        'The Final Chapter',
+      ),
+    ).toBe(true)
+  })
+
+  it('lets and, & and + be missing, and reads v, vs and versus as one word', () => {
+    expect(
+      matchesTitle(
+        [
+          'Deadpool.Wolverine.2024.REPACK.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4',
+        ],
+        'Deadpool & Wolverine',
+        2024,
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        ['Romeo.And.Juliet.1996.1080p.BluRay.x264-Japhson'],
+        'Romeo + Juliet',
+        1996,
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        ['Kramer.Versus.Kramer.1979.1080p.BluRay.H264.AAC-RARBG.mp4'],
+        'Kramer vs. Kramer',
+        1979,
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        [
+          'Godzilla.v.Kong.2021.WEB-DL.4K.HDR10.2160p.x265.DUAL.5.1.COMANDO.TO.mkv',
+        ],
+        'Godzilla vs. Kong',
+        2021,
+      ),
+    ).toBe(true)
+  })
+
+  it('refuses a longer name that only adds and or versus', () => {
+    expect(
+      matchesTitle(
+        [
+          'Deadpool.Wolverine.2024.REPACK.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4',
+        ],
+        'Deadpool',
+      ),
+    ).toBe(false)
+    expect(
+      matchesTitle(['Deadpool.and.Wolverine.2024.1080p.WEB'], 'Deadpool'),
+    ).toBe(false)
+    expect(
+      matchesTitle(
+        [
+          'Godzilla.v.Kong.2021.WEB-DL.4K.HDR10.2160p.x265.DUAL.5.1.COMANDO.TO.mkv',
+        ],
+        'Godzilla',
+      ),
+    ).toBe(false)
+  })
+
+  it.each([
+    ['Spider-Man 3', 2007, 'Spiderman 3 2007 1080p.mkv'],
+    [
+      'How to Train Your Dragon',
+      2010,
+      'How.toTrain.Your.Dragon.2010.WEB-DL.1080p.mkv',
+    ],
+    [
+      'E.T. the Extra-Terrestrial',
+      1982,
+      'ET_The Extra Terrestrial (1982) 1080p BRRip x264 {inyd}',
+    ],
+    ['WALL·E', 2008, 'hd1080-walle.mkv'],
+    ['(500) Days of Summer', 2009, '500Days of Summer 2009 1080p.mp4'],
+    [
+      'Rocky II',
+      1979,
+      'Rocky2.1979.BDRip.720p.2xMVO.Gavilov.eng.sub.Voland_.mkv',
+    ],
+  ])(
+    'matches %s (%i) when the name joins or splits its words',
+    (title, year, name) => {
+      expect(matchesTitle([name], title, year)).toBe(true)
+    },
+  )
+
+  it('never joins single letters of a release name into a title word', () => {
+    expect(
+      matchesTitle(
+        [
+          "Marvel's Agents of S.H.I.E.L.D. (2013) - S01E01 - Pilot (1080p BluRay x265 Ghost).mkv",
+        ],
+        'The Shield',
+      ),
+    ).toBe(false)
+    expect(
+      matchesTitle(
+        ['The SHIELD - S01 E01 - Pilot (720p - BluRay).mp4'],
+        'The Shield',
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        [
+          'Marvels.Agents.of.SHIELD.S01E01.Pilot.1080p.BluRay.REMUX.DTS-HD.AVC-NA.mkv',
+        ],
+        "Marvel's Agents of S.H.I.E.L.D.",
+      ),
+    ).toBe(true)
+  })
+
+  it('never joins two numbers of a release name', () => {
+    expect(
+      matchesTitle(['300.2006.bluray.hdr.2160p.av1.7.1.opus-Dust.mkv'], '21'),
+    ).toBe(false)
+    expect(matchesTitle(['Tenet.2020.TrueHD.7.1.2160p'], "'71")).toBe(false)
+    expect(matchesTitle(['2 1.37 GB'], '21')).toBe(false)
+    expect(
+      matchesTitle(['21.2008.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4'], '21'),
+    ).toBe(true)
+  })
+
+  it('joins numbers the title writes apart', () => {
+    expect(
+      matchesTitle(
+        ['Fahrenheit.911.2004.1080p.BluRay.H264.AAC-RARBG.mp4'],
+        'Fahrenheit 9/11',
+        2004,
+      ),
+    ).toBe(true)
+  })
+
+  it('does not join words past the end of the title', () => {
+    expect(matchesTitle(['Spiderman 3 2007 1080p.mkv'], 'Spider-Man')).toBe(
+      false,
+    )
+    expect(
+      matchesTitle(['ToyStory2M1080.www.newpct.com.mkv'], 'Toy Story'),
     ).toBe(false)
   })
 })
