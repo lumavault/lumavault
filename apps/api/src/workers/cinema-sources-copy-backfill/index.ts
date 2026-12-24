@@ -1,5 +1,6 @@
 import { log } from '#/lib/logger.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import { REDOWNLOAD_ACTIVE_CAP } from '#/workers/cinema-sources-redownload/index.js'
 
 import { COPY_BACKFILL_INTERVAL_MS } from './constants.js'
 import { backfillCopies, type CopyBackfillSummary } from './sweep.js'
@@ -65,7 +66,7 @@ function createCopyBackfillWorker(ctx: ModuleContext): CopyBackfillWorker {
 /** The worker's run summary for the Portal's Workers page. */
 function formatCopyBackfillSummary(summary: CopyBackfillSummary): string {
   if (summary.busy) {
-    return 'Waiting for a re-download to finish'
+    return `Already ${REDOWNLOAD_ACTIVE_CAP} re-downloads queued or running`
   }
   const parts = [
     `Queued ${summary.queued} ${summary.queued === 1 ? 're-download' : 're-downloads'}`,
@@ -99,7 +100,7 @@ export const module: ApiModule = {
       id: CINEMA_SOURCES_COPY_BACKFILL_WORKER_ID,
       name: 'Cinema copy backfill',
       description:
-        'Downloads stored titles that lack quality copies again, one at a time, so the downloader can make them. HEVC and AV1 titles go first, then the newest, with 4K remuxes last in each group. It waits while any re-download is queued or running, and stops before the library would start eviction. Each title is downloaded for its copies only once.',
+        'Downloads stored titles that lack quality copies again, so the downloader can make them, while fewer than 6 re-downloads of any kind are queued or running and at most 2 are from one show. HEVC and AV1 titles go first, then the newest, with 4K remuxes last in each group. It stops before the library would start eviction. Each title is downloaded for its copies only once.',
       schedule: 'Every 5 minutes',
       async run(ctx) {
         return formatCopyBackfillSummary(

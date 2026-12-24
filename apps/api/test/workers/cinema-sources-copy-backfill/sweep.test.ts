@@ -29,6 +29,10 @@ import {
   COPY_BACKFILL_SHOW_MISS_CAP,
 } from '#/workers/cinema-sources-copy-backfill/index.js'
 import {
+  REDOWNLOAD_ACTIVE_CAP,
+  REDOWNLOAD_SHOW_CAP,
+} from '#/workers/cinema-sources-redownload/index.js'
+import {
   addEpisode,
   addMovie,
   claimObject,
@@ -172,6 +176,23 @@ async function jobs() {
     .select()
     .from(cinemaDownloadJobs)
     .where(eq(cinemaDownloadJobs.kind, 'redownload'))
+    .orderBy(cinemaDownloadJobs.createdAt)
+}
+
+/** Adds that many re-downloads of titles the library does not hold. */
+async function addOtherRedownloads(
+  amount: number,
+  values: Partial<typeof cinemaDownloadJobs.$inferInsert> = {},
+) {
+  await ctx.db.insert(cinemaDownloadJobs).values(
+    Array.from({ length: amount }, () => ({
+      tmdbMovieId: nextTmdbId++,
+      displayTitle: 'Another title',
+      kind: 'redownload' as const,
+      priority: 'low' as const,
+      ...values,
+    })),
+  )
 }
 
 /** The movie queued for its copies, whose job is then ended so another may be. */
@@ -287,21 +308,15 @@ describe('backfillCopies', () => {
       age: 7,
     })
 
-    const order = []
-    for (let i = 0; i < 6; i++) {
-      expect(await backfillCopies(ctx)).toMatchObject({ queued: 1, errors: 0 })
-      order.push(await takeQueuedMovie())
-    }
+    expect(await backfillCopies(ctx)).toMatchObject({ queued: 6, errors: 0 })
 
-    expect(order).toEqual(
+    expect((await jobs()).map((job) => job.tmdbMovieId)).toEqual(
       [av1, hevc, hevcRemux, h264, h264Old, h264Remux].map((f) => f.tmdbId),
     )
-    expect(await backfillCopies(ctx)).toMatchObject({ queued: 0 })
   })
 
-  it('queues one lowest-priority job a pass and records why on the file', async () => {
+  it('queues a lowest-priority job and records why on the file', async () => {
     const { fileId } = await addMovieFile()
-    await addMovieFile({ age: 2 })
 
     expect((await backfillCopies(ctx)).queued).toBe(1)
 
@@ -322,27 +337,47 @@ describe('backfillCopies', () => {
     ['queued', null],
     ...COPY_STEPS.map((step) => ['downloading', step] as const),
   ] as const)(
-    'queues nothing while a re-download is %s at step %s',
+    'counts re-downloads that are %s at step %s toward the most at once',
     async (status, downloaderStep) => {
       await addMovieFile()
-      await ctx.db.insert(cinemaDownloadJobs).values({
-        tmdbMovieId: nextTmdbId++,
-        displayTitle: 'Another title',
-        kind: 'redownload',
-        priority: 'low',
+      await addMovieFile({ age: 2 })
+      await addOtherRedownloads(REDOWNLOAD_ACTIVE_CAP - 1, {
         status,
         downloaderStep,
       })
 
+      expect(await backfillCopies(ctx)).toMatchObject({
+        busy: false,
+        queued: 1,
+      })
       expect(await backfillCopies(ctx)).toMatchObject({ busy: true, queued: 0 })
-      expect(await jobs()).toHaveLength(1)
+      expect(await jobs()).toHaveLength(REDOWNLOAD_ACTIVE_CAP)
     },
   )
+
+  it('queues at most a few episodes of one show, and goes on to other titles', async () => {
+    const showId = nextTmdbId++
+    for (const episodeId of await addShow(showId, REDOWNLOAD_SHOW_CAP + 1)) {
+      await addFile({ episodeId })
+    }
+    const movie = await addMovieFile({ age: 2 })
+
+    expect(await backfillCopies(ctx)).toMatchObject({
+      queued: REDOWNLOAD_SHOW_CAP + 1,
+    })
+    const queued = await jobs()
+    expect(queued.filter((job) => job.tmdbSeriesId === showId)).toHaveLength(
+      REDOWNLOAD_SHOW_CAP,
+    )
+    expect(queued.at(-1)!.tmdbMovieId).toBe(movie.tmdbId)
+    // The show's queued episodes still count on the next pass.
+    expect(await backfillCopies(ctx)).toMatchObject({ busy: false, queued: 0 })
+  })
 
   it('stops at a title whose new original and copies would cross the eviction line', async () => {
     // Its replacement adds 10 GB and 4.05 GB of copies to the 10 GB held, so 24.05 GB in all.
     const { fileId } = await addMovieFile({ sizeBytes: 10n * GB })
-    // Fits, but comes after.
+    // Fits by itself, but not on top of the first: its copies take another 4.05 GB.
     await addMovieFile({ age: 5 })
 
     await setSharedLibraryCapBytes(ctx.db, 'cinema', 26n * GB)
@@ -351,6 +386,11 @@ describe('backfillCopies', () => {
     expect((await backfillOf(fileId))!.state).toBeNull()
 
     await setSharedLibraryCapBytes(ctx.db, 'cinema', 27n * GB)
+    expect(await backfillCopies(ctx)).toMatchObject({ full: true, queued: 1 })
+    // The first is not stored yet, so the next pass still counts it.
+    expect(await backfillCopies(ctx)).toMatchObject({ full: true, queued: 0 })
+
+    await setSharedLibraryCapBytes(ctx.db, 'cinema', 40n * GB)
     expect(await backfillCopies(ctx)).toMatchObject({ full: false, queued: 1 })
   })
 
@@ -405,10 +445,11 @@ describe('backfillCopies', () => {
       values: { backfillState: 'done' },
     })
 
-    expect((await backfillCopies(ctx)).queued).toBe(1)
-    expect(await takeQueuedMovie()).toBe(oldRule.tmdbId)
-    expect((await backfillCopies(ctx)).queued).toBe(1)
-    expect(await takeQueuedMovie()).toBe(missingAudio.tmdbId)
+    expect((await backfillCopies(ctx)).queued).toBe(2)
+    expect((await jobs()).map((job) => job.tmdbMovieId)).toEqual([
+      oldRule.tmdbId,
+      missingAudio.tmdbId,
+    ])
     expect((await backfillCopies(ctx)).queued).toBe(0)
   })
 
