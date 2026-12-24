@@ -538,8 +538,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
         database.db,
         job.id,
         { mode: 'when_ready', audioLanguage },
-        [],
-        'ja',
+        { candidates: [], originalLanguage: 'ja', firstOfferedAt: new Date() },
       )
     expect(await store(null)).toBeNull()
     expect(
@@ -1244,6 +1243,176 @@ describe('an episode job queued before its release', () => {
     const job = await queueUnaired(airDateIn(3))
     expect(await chooseCandidatesForJob(ctx, job)).toBe('unchanged')
     expect(asks.series).toBe(0)
+  })
+})
+
+describe("a fresh episode's Download job", () => {
+  const HOUR_MS = 60 * 60 * 1000
+  const DAY_MS = 24 * HOUR_MS
+  const sd = candidate('720', { resolution: '720p' })
+  const hd = candidate('1080')
+
+  // An episode job queued after its release time, which was the given time ago.
+  async function queueFresh(
+    releasedAgoMs: number,
+    mode: DownloadJobRow['mode'] = 'when_ready',
+  ): Promise<DownloadJobRow> {
+    const row = await createDownloadJobIfNoneActive(database.db, {
+      target: {
+        kind: 'episode',
+        tmdbSeriesId: SERIES_TMDB_ID,
+        seasonNumber: 1,
+        episodeNumber: 1,
+      },
+      displayTitle: 'Title',
+      priority: 'high',
+      mode,
+      releaseAt: new Date(Date.now() - releasedAgoMs),
+    })
+    return row!
+  }
+
+  async function setJob(
+    id: string,
+    changes: Partial<typeof cinemaDownloadJobs.$inferInsert>,
+  ): Promise<void> {
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set(changes)
+      .where(eq(cinemaDownloadJobs.id, id))
+  }
+
+  it('holds out for 1080p, then takes the 720p copy 13 hours on', async () => {
+    streams.set(ALPHA_URL, [sd])
+    const job = await queueFresh(HOUR_MS)
+    const first = new Date()
+
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => first }),
+    ).toMatchObject({ waiting: 1, ranked: 0, unavailable: 0 })
+    expect(await readJob(job.id)).toMatchObject({
+      status: 'queued',
+      candidates: null,
+      error: null,
+      firstOfferedAt: first,
+      rankFailures: 1,
+    })
+    expect((await eventsOf(job.id)).map((e) => e.kind)).toEqual(['ranked'])
+
+    const later = new Date(first.getTime() + 13 * HOUR_MS)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => later }),
+    ).toMatchObject({ ranked: 1 })
+    expect(await readJob(job.id)).toMatchObject({
+      candidates: [expect.objectContaining({ streamTitle: '720' })],
+      firstOfferedAt: first,
+      rankFailures: 0,
+      nextRankAt: null,
+    })
+    expect((await eventsOf(job.id)).map((e) => e.kind)).toEqual([
+      'ranked',
+      'ranked',
+    ])
+  })
+
+  it('stores only the 1080p copy while it holds out', async () => {
+    streams.set(ALPHA_URL, [sd, hd])
+    const job = await queueFresh(HOUR_MS)
+
+    expect(await chooseCandidatesForQueuedJobs(ctx)).toMatchObject({
+      ranked: 1,
+    })
+    expect((await readJob(job.id)).candidates).toEqual([
+      expect.objectContaining({ streamTitle: '1080' }),
+    ])
+  })
+
+  it('counts the hold from the first offer, not the release', async () => {
+    const job = await queueFresh(20 * HOUR_MS)
+    const start = new Date()
+
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => start }),
+    ).toMatchObject({ waiting: 1, unavailable: 0 })
+    expect(await readJob(job.id)).toMatchObject({
+      status: 'queued',
+      firstOfferedAt: null,
+    })
+    expect(await eventsOf(job.id)).toEqual([
+      { kind: 'ranked', details: { mode: 'REQUEST_MODE_WHEN_READY' } },
+    ])
+
+    streams.set(ALPHA_URL, [sd])
+    const offered = new Date(start.getTime() + HOUR_MS)
+    expect(
+      await chooseCandidatesForQueuedJobs(ctx, { now: () => offered }),
+    ).toMatchObject({ waiting: 1, ranked: 0 })
+    expect((await readJob(job.id)).firstOfferedAt).toEqual(offered)
+  })
+
+  it('tries again no later than the end of the hold', async () => {
+    streams.set(ALPHA_URL, [sd])
+    const job = await queueFresh(HOUR_MS)
+    const now = new Date()
+    const firstOfferedAt = new Date(now.getTime() - 12 * HOUR_MS + 60_000)
+    await setJob(job.id, { firstOfferedAt, rankFailures: 5 })
+
+    await chooseCandidatesForQueuedJobs(ctx, { now: () => now })
+
+    expect(await readJob(job.id)).toMatchObject({
+      candidates: null,
+      nextRankAt: new Date(firstOfferedAt.getTime() + 12 * HOUR_MS),
+    })
+  })
+
+  it('waits at most 30 minutes until the day after the air date, then doubles on', async () => {
+    streams.set(ALPHA_URL, new AddonError('timeout', 'slow'))
+    streams.set(BETA_URL, new AddonError('unavailable', 'down'))
+    const job = await queueFresh(HOUR_MS)
+    await setJob(job.id, { rankFailures: 6 })
+    const now = new Date()
+
+    await chooseCandidatesForQueuedJobs(ctx, { now: () => now })
+    const steady = await readJob(job.id)
+    expect(steady.rankFailures).toBe(6)
+    const steadyMinutes =
+      (steady.nextRankAt!.getTime() - now.getTime()) / 60_000
+    expect(steadyMinutes).toBeGreaterThanOrEqual(0.8 * 32)
+    expect(steadyMinutes).toBeLessThanOrEqual(30)
+
+    // A release time 4 days ago means the day after the air date ended yesterday.
+    await setJob(job.id, {
+      releaseAt: new Date(now.getTime() - 4 * DAY_MS),
+      nextRankAt: null,
+    })
+    await chooseCandidatesForQueuedJobs(ctx, { now: () => now })
+    const doubling = await readJob(job.id)
+    expect(doubling.rankFailures).toBe(7)
+    const minutes = (doubling.nextRankAt!.getTime() - now.getTime()) / 60_000
+    expect(minutes).toBeGreaterThanOrEqual(0.8 * 64)
+    expect(minutes).toBeLessThanOrEqual(1.2 * 64)
+  })
+
+  it('ends Unavailable 15 days after its release with no offers', async () => {
+    const job = await queueFresh(15 * DAY_MS)
+
+    expect(await chooseCandidatesForQueuedJobs(ctx)).toMatchObject({
+      unavailable: 1,
+    })
+    expect(await readJob(job.id)).toMatchObject({
+      status: 'unavailable',
+      error: NO_ACCEPTABLE_CANDIDATE_REASON,
+    })
+  })
+
+  it('leaves a Play now job as it was', async () => {
+    streams.set(ALPHA_URL, [candidate('cam', { releaseType: 'cam' })])
+    const job = await queueFresh(HOUR_MS, 'asap')
+
+    expect(await chooseCandidatesForQueuedJobs(ctx)).toMatchObject({
+      unavailable: 1,
+    })
+    expect((await readJob(job.id)).status).toBe('unavailable')
   })
 })
 

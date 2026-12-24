@@ -4,6 +4,7 @@ import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create
 import type { NewDownloadJobEvent } from '#/data/cinema/download-job-event/types.js'
 import { lockTorrentChoice } from '#/data/cinema/download-job/get-fetching-download-jobs.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
+import { isFreshRelease } from '#/data/cinema/download-job/release.js'
 import type {
   DownloadJobRow,
   LeasedDownloadJobChanges,
@@ -22,6 +23,7 @@ import type { AddonPackScope } from '#/lib/addons/index.js'
 import { MAX_DOWNLOAD_ATTEMPTS } from '#/routers/cinema-sources/constants.js'
 
 import { getBusyTorrents, waitsForTorrent } from './busy-torrents.js'
+import { FRESH_RELEASE_REQUEUE_MS } from './constants.js'
 import { missingAudioPlan } from './missing-audio.js'
 
 type AttemptFailedDetails = MessageInitShape<typeof AttemptFailedEventSchema>
@@ -47,9 +49,10 @@ export type FailAttemptOutcome =
  * episodes, then moves the job to its next candidate or ends it Unavailable once it has used
  * every attempt. A race that failed before any winner instead falls back to its candidates one
  * at a time. A job that missingAudioPlan gives a fallback language goes back to the queue
- * instead, to have every release ranked again for it. So does a running job whose next candidate
- * is a torrent another job is downloading, to wait for it. FailDownloadJob and the lease sweep
- * both use it. Lock the job first.
+ * instead, to have every release ranked again for it. So does a fresh episode's Download job (see
+ * isFreshRelease) whose failures were not about audio, to be ranked again 30 minutes later, and a
+ * running job whose next candidate is a torrent another job is downloading, to wait for it.
+ * FailDownloadJob and the lease sweep both use it. Lock the job first.
  */
 export async function failDownloadAttempt(
   tx: DbOrTx,
@@ -76,8 +79,8 @@ export async function failDownloadAttempt(
 }
 
 // Moves the job to the candidate at attempts. Past the attempt limit or the candidate list, it
-// queues it again when missingAudioPlan gives a fallback language, and otherwise ends it
-// Unavailable.
+// queues it again when missingAudioPlan gives a fallback language or the episode is fresh, and
+// otherwise ends it Unavailable.
 async function moveToCandidate(
   tx: DbOrTx,
   job: DownloadJobRow,
@@ -91,25 +94,18 @@ async function moveToCandidate(
   }
   const plan = await missingAudioPlan(tx, job, input.details.kind)
   if (plan?.kind === 'fall_back') {
-    // The lease sweep has already put its jobs back in the queue, so they hold no lease.
-    if (job.leaseToken !== null) {
-      await releaseLeasedDownloadJob(tx, {
-        jobId: job.id,
-        leaseToken: job.leaseToken,
-      })
-    }
-    // Without candidates, the candidate worker asks every source again.
-    await updateDownloadJob(tx, job.id, {
-      candidates: null,
-      attempts: 0,
-      leaseExpirations: 0,
-      error: null,
-      raceWinner: null,
+    return rankAgain(tx, job, failed, {
       audioLanguage: plan.audioLanguage,
       audioCheck: plan.audioCheck,
     })
-    await createDownloadJobEvents(tx, [failed])
-    return { kind: 'requeued' }
+  }
+  // More copies of a fresh episode often turn up over its first days.
+  const now = new Date()
+  if (plan === null && isFreshRelease(job, now)) {
+    return rankAgain(tx, job, failed, {
+      rankFailures: 0,
+      nextRankAt: new Date(now.getTime() + FRESH_RELEASE_REQUEUE_MS),
+    })
   }
   const error = plan?.error ?? input.details.error
   await updateDownloadJob(tx, job.id, {
@@ -122,6 +118,33 @@ async function moveToCandidate(
     { jobId: job.id, kind: 'unavailable', details: { error } },
   ])
   return { kind: 'unavailable' }
+}
+
+// Puts the job back in the queue without candidates, so the candidate worker asks every source
+// again.
+async function rankAgain(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  failed: NewDownloadJobEvent,
+  changes: LeasedDownloadJobChanges,
+): Promise<FailAttemptOutcome> {
+  // The lease sweep has already put its jobs back in the queue, so they hold no lease.
+  if (job.leaseToken !== null) {
+    await releaseLeasedDownloadJob(tx, {
+      jobId: job.id,
+      leaseToken: job.leaseToken,
+    })
+  }
+  await updateDownloadJob(tx, job.id, {
+    candidates: null,
+    attempts: 0,
+    leaseExpirations: 0,
+    error: null,
+    raceWinner: null,
+    ...changes,
+  })
+  await createDownloadJobEvents(tx, [failed])
+  return { kind: 'requeued' }
 }
 
 async function startCandidate(

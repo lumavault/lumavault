@@ -406,3 +406,58 @@ describe('failDownloadAttempt when no release has the chosen audio', () => {
     expect([...(context.badInfoHashes ?? [])]).not.toContain(pack.infoHash)
   })
 })
+
+describe('failDownloadAttempt on a fresh episode', () => {
+  const HOUR_MS = 60 * 60 * 1000
+
+  // A Download episode job whose release time was the given time ago.
+  async function freshJob(
+    releasedAgoMs: number,
+    whenAudioMissing?: MissingAudioValue,
+  ): Promise<DownloadJobRow> {
+    const job = await episodeJob(1, [torrent('1')], { whenAudioMissing })
+    const [row] = await database.db
+      .update(cinemaDownloadJobs)
+      .set({ releaseAt: new Date(Date.now() - releasedAgoMs) })
+      .where(eq(cinemaDownloadJobs.id, job.id))
+      .returning()
+    return row!
+  }
+
+  it('ranks the job again 30 minutes after its only copy fails', async () => {
+    const job = await freshJob(HOUR_MS)
+    const before = Date.now()
+
+    expect(await failAs(job, RELEASE)).toEqual({ kind: 'requeued' })
+
+    const row = await jobRow(job.id)
+    expect(row).toMatchObject({
+      status: 'queued',
+      leaseToken: null,
+      candidates: null,
+      attempts: 0,
+      error: null,
+      rankFailures: 0,
+    })
+    const waitMs = row.nextRankAt!.getTime() - before
+    expect(waitMs).toBeGreaterThanOrEqual(30 * 60_000)
+    expect(waitMs).toBeLessThan(31 * 60_000)
+    const history = await database.db.select().from(cinemaReleaseHistory)
+    expect(history.map((r) => r.infoHash)).toEqual(['1'.repeat(40)])
+    const events = await getDownloadJobEvents(database.db, job.id)
+    expect(events.map((e) => e.event.kind)).toEqual(['attempt_failed'])
+  })
+
+  it('ends the job Unavailable 15 days after its release', async () => {
+    const job = await freshJob(15 * 24 * HOUR_MS)
+
+    expect(await failAs(job, RELEASE)).toEqual({ kind: 'unavailable' })
+  })
+
+  it('still ends the job Unavailable when no release has its audio under stop', async () => {
+    const job = await freshJob(HOUR_MS, 'stop')
+
+    expect(await failAs(job, WRONG_AUDIO)).toEqual({ kind: 'unavailable' })
+    expect((await jobRow(job.id)).error).toBe('No release has Japanese audio')
+  })
+})

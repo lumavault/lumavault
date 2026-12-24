@@ -63,6 +63,7 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     rankFailures: 0,
     nextRankAt: null,
     releaseAt: null,
+    firstOfferedAt: null,
     downloadedBytes: 250n,
     totalBytes: 1000n,
     copyTicketBytes: 0n,
