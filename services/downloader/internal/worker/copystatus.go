@@ -7,31 +7,60 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/convert"
 )
 
-// copyView is what the status shows of an entry, guarded by the queue's mu. It has its own list of
-// kinds, since the runner changes Copies without mu.
+// copyView is what the status shows of an entry, guarded by the queue's mu.
 type copyView struct {
 	state copyState
-	// kinds are the copies state is about, and laterKinds those that come after.
-	kinds, laterKinds []cinemav1.CopyKind
-	// stats is how far the current encode is, zero outside one.
-	stats convert.CopyStats
+	// rows are the title's copies as they were at the last show, since the runner changes the entry
+	// without mu. A save's own files are more recent.
+	rows []*cinemav1.CopyQueueFile
 }
 
-// show sets what the status shows of e, and the step of its open job. Callers hold mu and are the one
-// that may change Copies now.
+// show sets what the status shows of e, and the step of its open job. stats is how far the current
+// encode is, zero outside one. Callers hold mu and are the one that may change e now.
 func (e *copyEntry) show(s copyState, stats convert.CopyStats) {
-	start := 0
-	if e.Upgrade != nil {
-		// Those made already wait for the finish, which stores all of them together.
-		start = slices.IndexFunc(e.Copies, func(c queuedCopy) bool { return c.File == "" })
+	var rows []*cinemav1.CopyQueueFile
+	for _, c := range e.Stored {
+		rows = append(rows, &cinemav1.CopyQueueFile{Kind: c.Kind, State: &cinemav1.CopyQueueFile_StoredInMs{StoredInMs: c.TookMs}})
 	}
-	now, later := e.Copies, []queuedCopy(nil)
-	if start >= 0 && len(e.Copies) > 0 {
-		now = firstRun(e.Copies[start:])
-		later = e.Copies[start+len(now):]
+	encoding := 0
+	if stats.Length > 0 {
+		encoding = len(e.nextRun())
 	}
-	e.copyView = copyView{state: s, kinds: kindsOf(now), laterKinds: kindsOf(later), stats: stats}
+	for _, c := range e.Copies {
+		row := &cinemav1.CopyQueueFile{Kind: c.Kind}
+		switch {
+		case c.File != "":
+			row.State = madeState
+		case encoding > 0:
+			// The copies not made yet begin with the current run's.
+			encoding--
+			p := copyProgress(c.Kind, stats)
+			row.State = &cinemav1.CopyQueueFile_Encoding{Encoding: &cinemav1.CopyEncoding{Percent: p.Percent, SecondsLeft: p.SecondsLeft}}
+		}
+		rows = append(rows, row)
+	}
+	e.copyView = copyView{state: s, rows: rows}
 	e.showStep()
+}
+
+var madeState = &cinemav1.CopyQueueFile_Made{Made: &cinemav1.CopyMade{}}
+
+// status lists e's files: the original of an upgrade being saved, then every copy. Callers hold mu.
+func (e *copyEntry) status() []*cinemav1.CopyQueueFile {
+	if e.state != copySaving {
+		return slices.Clone(e.rows)
+	}
+	var files []*cinemav1.CopyQueueFile
+	if original := e.file(cinemav1.CopyKind_COPY_KIND_UNSPECIFIED); original != nil {
+		files = append(files, original.status())
+	}
+	for _, row := range e.rows {
+		if f := e.file(row.GetKind()); f != nil {
+			row = f.status()
+		}
+		files = append(files, row)
+	}
+	return files
 }
 
 // showStep sets the step of e's open job, if any, to whether its copies are encoded now or wait. The
@@ -61,16 +90,7 @@ func (q *copyQueue) status() []*cinemav1.CopyQueueEntry {
 	defer q.mu.Unlock()
 	var titles, upgrades []*cinemav1.CopyQueueEntry
 	for _, e := range q.entries {
-		s := &cinemav1.CopyQueueEntry{JobId: e.JobID, Step: copySteps[e.state], Kinds: e.kinds, LaterKinds: e.laterKinds}
-		if e.stats.Length > 0 {
-			p := copyProgress(cinemav1.CopyKind_COPY_KIND_UNSPECIFIED, e.stats)
-			s.Percent, s.SecondsLeft = &p.Percent, p.SecondsLeft
-		}
-		if e.state == copySaving {
-			for _, f := range e.files {
-				s.Files = append(s.Files, f.status())
-			}
-		}
+		s := &cinemav1.CopyQueueEntry{JobId: e.JobID, Step: copySteps[e.state], Files: e.status()}
 		switch {
 		case e.Upgrade != nil:
 			upgrades = append(upgrades, s)

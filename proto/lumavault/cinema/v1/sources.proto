@@ -1412,29 +1412,38 @@ message CopyQueueEntry {
   // Filled in by the API from the job. The downloader leaves it empty.
   string display_title = 2;
   CopyQueueStep step = 3;
-  // The copies the step is about: those one encode makes together, or those being stored.
-  repeated CopyKind kinds = 4;
-  // The copies made after those.
-  repeated CopyKind later_kinds = 5;
-  // Whole percent of the current encode done, 0 to 100, shared by every copy in kinds. Unset
-  // before the encode starts and once it has ended.
-  optional uint32 percent = 6;
-  // Time left for the current encode only. Unset until its speed is known, and while it waits.
-  optional uint32 seconds_left = 7;
-  // Each file of the current save, in the order they are stored. Empty outside the Saving step.
-  repeated CopyQueueFile files = 8;
+  // Every copy of the title, from its first encode until the title leaves the queue: made ones first,
+  // then those still to be made. A copy that will not come leaves the list. At the Saving step of an
+  // upgrade or re-download, its original comes first.
+  repeated CopyQueueFile files = 4;
 }
 
-// How far one file of a title is through its save. With neither field set below, it waits for its
-// turn, for storage room, or for another try.
+// How far one file of a title in the copy queue is.
 message CopyQueueFile {
   // Unset for an upgrade's or re-download's original, which counts its audio too.
   CopyKind kind = 1;
-  // Set while the file is hashed or uploaded, each counted from 0.
-  SavingProgress progress = 2;
-  // How long hashing and uploading it took, without those waits. Set once it is stored.
-  optional uint32 stored_in_ms = 3;
+  // Unset for a copy whose encode has not started, and for an original that waits for its save.
+  oneof state {
+    CopyEncoding encoding = 2;
+    CopyMade made = 3;
+    // The file is hashed or uploaded, each counted from 0.
+    SavingProgress saving = 4;
+    // The file is stored. How long hashing and uploading took, without the waits.
+    uint32 stored_in_ms = 5;
+  }
 }
+
+// An encode under way. It stays while the encode waits for its turn between two chunks. Copies made
+// in one ffmpeg run are always equally far.
+message CopyEncoding {
+  // Whole percent done, 0 to 100. Drops when the encode starts over.
+  uint32 percent = 1;
+  // Unset until the speed is known, and while the encode waits.
+  optional uint32 seconds_left = 2;
+}
+
+// The copy is made and waits for its save, for storage room, or for another try.
+message CopyMade {}
 
 // A job's average speed per 5 seconds over the last 10 minutes.
 message SpeedHistory {
