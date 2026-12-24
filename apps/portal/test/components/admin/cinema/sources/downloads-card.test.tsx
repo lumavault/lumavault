@@ -522,7 +522,7 @@ describe('Cinema downloads card', () => {
     expect(within(card).getByText('from #1')).toBeInTheDocument()
   })
 
-  it('lists each job in the History tab with its priority, status, progress, source, attempts, and error', async () => {
+  it('lists each job in the History tab with its request, priority, status, progress, source, attempts, and error', async () => {
     const calls = renderDownloads()
     await openHistoryTab()
 
@@ -530,6 +530,12 @@ describe('Cinema downloads card', () => {
     expect(calls.list[0]?.pageToken).toBe('')
 
     const arrival = jobRow('Arrival')
+    expect(within(arrival).getByText('Play now')).toBeInTheDocument()
+    expect(
+      within(arrival).getByText(
+        'Watchable floor · English, asked for Hindi · Ada',
+      ),
+    ).toBeInTheDocument()
     expect(within(arrival).getByText('High')).toBeInTheDocument()
     expect(within(arrival).getByText('Downloading')).toBeInTheDocument()
     expect(within(arrival).getByText('1 GB of 4 GB')).toBeInTheDocument()
@@ -547,6 +553,7 @@ describe('Cinema downloads card', () => {
     ).toBeInTheDocument()
 
     const dune = jobRow('Dune')
+    expect(within(dune).getByText('Download')).toBeInTheDocument()
     expect(within(dune).getByText('Medium')).toBeInTheDocument()
     expect(within(dune).getByText('Queued')).toBeInTheDocument()
     expect(within(dune).getAllByText('—')).toHaveLength(3)

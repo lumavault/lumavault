@@ -14,6 +14,7 @@ import {
   ListDownloadJobsResponseSchema,
   ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
+  QualityPreset,
   RequestMode,
   RequestPriority,
   SourceTransport,
@@ -201,6 +202,16 @@ function renderJob(kind = DownloadJobKind.REQUEST) {
               priority: RequestPriority.HIGH,
               status: DownloadJobStatus.READY,
               kind,
+              mode:
+                kind === DownloadJobKind.REQUEST
+                  ? RequestMode.ASAP
+                  : RequestMode.UNSPECIFIED,
+              originalLanguage: 'en',
+              requesterNames: kind === DownloadJobKind.REQUEST ? ['Ada'] : [],
+              targetPreset:
+                kind === DownloadJobKind.REQUEST
+                  ? QualityPreset.QUALITY_PRESET_PLAY_NOW
+                  : QualityPreset.QUALITY_PRESET_4K,
               attempts: 1,
               downloadedBytes: 4_000_000_000n,
               totalBytes: 4_000_000_000n,
@@ -288,6 +299,13 @@ describe('Download job sheet', () => {
     ).toBeInTheDocument()
     await within(sheet).findByRole('region', { name: 'Timings' })
     expect(calls.events[0]?.jobId).toBe('job-arrival')
+
+    // The sheet opens on what the job is after and who asked for it.
+    const request = within(sheet).getByLabelText('Request')
+    expect(request).toHaveTextContent('TypePlay now')
+    expect(request).toHaveTextContent('Quality targetWatchable floor')
+    expect(request).toHaveTextContent('AudioEnglish (original)')
+    expect(request).toHaveTextContent('Asked byAda')
 
     // Timings come from the log: the total, then each offer's wall time and its steps.
     expect(timing(sheet, 'Total since request')).toBe('45 s')
@@ -432,6 +450,11 @@ describe('Download job sheet', () => {
   it('starts an automatic upgrade on upgrade rules', async () => {
     const calls = renderJob(DownloadJobKind.UPGRADE)
     const sheet = await openJob()
+    // No viewer asked for an automatic job, so its request has no Asked by row.
+    const request = within(sheet).getByLabelText('Request')
+    expect(request).toHaveTextContent('TypeAutomatic upgrade')
+    expect(request).toHaveTextContent('Quality target4K')
+    expect(request).not.toHaveTextContent('Asked by')
     const section = await openSection(sheet, 'Check sources')
     expect(within(section).getByLabelText('Ranking rules')).toHaveTextContent(
       'Automatic upgrade',
