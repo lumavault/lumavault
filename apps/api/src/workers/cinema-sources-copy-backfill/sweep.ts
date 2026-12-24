@@ -1,6 +1,7 @@
 import { getActiveDownloadJobShows } from '#/data/cinema/download-job/get-download-job.js'
 import { getCopyBackfillMediaFiles } from '#/data/cinema/media-file/get-copy-backfill-media-file.js'
 import { listStoredMediaFileObjects } from '#/data/cinema/media-file/get-media-file-objects.js'
+import { getMediaFilesBeingRedownloaded } from '#/data/cinema/media-file/get-redownloadable-media-file.js'
 import type { RedownloadableMediaFile } from '#/data/cinema/media-file/types.js'
 import { setMediaFileBackfillState } from '#/data/cinema/media-file/update-media-file.js'
 import type { DbOrTx } from '#/db/index.js'
@@ -16,6 +17,10 @@ import {
 } from '#/services/cinema-sources/index.js'
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 import { evictionShouldStart } from '#/workers/cinema-sources-eviction/index.js'
+import {
+  REDOWNLOAD_ACTIVE_CAP,
+  REDOWNLOAD_SHOW_CAP,
+} from '#/workers/cinema-sources-redownload/index.js'
 
 import {
   COPY_BACKFILL_BATCH_SIZE,
@@ -23,11 +28,11 @@ import {
 } from './constants.js'
 
 export interface CopyBackfillSummary {
-  /** True when a re-download was already queued or running, so nothing was looked at. */
+  /** True when enough re-downloads were already queued or running, so nothing was looked at. */
   busy: boolean
   /** True when the next title would take the library past the eviction line. */
   full: boolean
-  /** Re-download jobs queued, at most one a pass. */
+  /** Re-download jobs created and queued. */
   queued: number
   /** Re-download jobs that ended Unavailable at once, with no release at the stored quality. */
   unavailable: number
@@ -44,11 +49,11 @@ export interface CopyBackfillOptions {
 }
 
 /**
- * Runs one pass of the copy backfill: queues a re-download of the next file that wants quality
- * copies. It queues nothing while any re-download is queued or running, the old-rule sweep's
- * included, so the downloader's copy queue never holds more than one title from here. It also
- * stops at a title that would take the library past the eviction line, since the backfill must
- * not push other titles out. A queued file whose job ends without replacing it is marked failed
+ * Runs one pass of the copy backfill: queues re-downloads of the next files that want quality
+ * copies until REDOWNLOAD_ACTIVE_CAP re-downloads are queued or running, whatever they are for,
+ * at most REDOWNLOAD_SHOW_CAP of them from one show. It stops at a title that would take the
+ * library past the eviction line once every active re-download is stored too, since the backfill
+ * must not push other titles out. A queued file whose job ends without replacing it is marked failed
  * by the old-rule sweep, which does so for both.
  */
 export async function backfillCopies(
@@ -63,7 +68,9 @@ export async function backfillCopies(
     waiting: 0,
     errors: 0,
   }
-  if ((await getActiveDownloadJobShows(ctx.db, 'redownload')).length > 0) {
+  const active = await getActiveDownloadJobShows(ctx.db, 'redownload')
+  const room = REDOWNLOAD_ACTIVE_CAP - active.length
+  if (room <= 0) {
     summary.busy = true
     return summary
   }
@@ -78,6 +85,23 @@ export async function backfillCopies(
     now: options.now?.() ?? new Date(),
   })
   const storage = await getCinemaLibraryStorage(ctx)
+  let expectedBytes = storage.usedBytes
+  for (const file of await getMediaFilesBeingRedownloaded(ctx.db)) {
+    expectedBytes += await replacementBytes(
+      ctx.db,
+      file,
+      copiesOf.get(file.mediaFileId) ?? [],
+    )
+  }
+  const activeByShow = new Map<number, number>()
+  const addActive = (show: number | null) => {
+    if (show !== null) {
+      activeByShow.set(show, (activeByShow.get(show) ?? 0) + 1)
+    }
+  }
+  for (const { tmdbSeriesId } of active) {
+    addActive(tmdbSeriesId)
+  }
   const missesByShow = new Map<number, number>()
   const addMiss = (show: number | null) => {
     if (show !== null) {
@@ -86,7 +110,11 @@ export async function backfillCopies(
   }
   let asked = 0
   for (const file of files) {
-    if (options.shouldStop?.() || asked >= COPY_BACKFILL_BATCH_SIZE) {
+    if (
+      options.shouldStop?.() ||
+      summary.queued >= room ||
+      asked >= COPY_BACKFILL_BATCH_SIZE
+    ) {
       break
     }
     const copies = copiesOf.get(file.mediaFileId)
@@ -95,13 +123,14 @@ export async function backfillCopies(
     if (
       !copies ||
       (show !== null &&
-        (missesByShow.get(show) ?? 0) >= COPY_BACKFILL_SHOW_MISS_CAP)
+        ((activeByShow.get(show) ?? 0) >= REDOWNLOAD_SHOW_CAP ||
+          (missesByShow.get(show) ?? 0) >= COPY_BACKFILL_SHOW_MISS_CAP))
     ) {
       continue
     }
     try {
       const usedBytes =
-        storage.usedBytes + (await replacementBytes(ctx.db, file, copies))
+        expectedBytes + (await replacementBytes(ctx.db, file, copies))
       if (evictionShouldStart({ ...storage, usedBytes })) {
         summary.full = true
         break
@@ -127,7 +156,8 @@ export async function backfillCopies(
         summary.unavailable += 1
       } else {
         summary.queued += 1
-        break
+        expectedBytes = usedBytes
+        addActive(show)
       }
     } catch (err) {
       options.onError?.(err)
