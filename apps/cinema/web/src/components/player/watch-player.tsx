@@ -21,7 +21,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
 import { detectPlaybackCapabilities } from './capabilities'
-import { HLS_MIME_TYPE, NO_PLAYABLE_SOURCE_MESSAGES } from './constants'
+import { NO_PLAYABLE_SOURCE_MESSAGES } from './constants'
 import {
   Player,
   type PlayerSource,
@@ -62,12 +62,10 @@ function nowPlayingOf(playback: GetPlaybackResponse): NowPlaying | undefined {
   }
 }
 
-// Library sources are HLS playlists or files played with byte ranges, told apart by MIME type.
 function toPlayerSources(playback: GetPlaybackResponse): PlayerSource[] {
   return playback.sources.map((source) => ({
     url: source.url,
     expiresAt: source.expiresAt ? timestampDate(source.expiresAt) : undefined,
-    format: source.mimeType === HLS_MIME_TYPE ? 'hls' : 'file',
     airplayUrl: playback.airplaySource?.url,
   }))
 }
@@ -81,7 +79,6 @@ export function toRefreshedPlayback(
   }
   return {
     sources: toPlayerSources(playback),
-    subtitles: playback.subtitles,
     audioTracks: playback.audioTracks,
     qualityTiers: playback.qualityTiers,
     fileId: playback.mediaFileId,
@@ -183,7 +180,6 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
   return (
     <Player
       initialSources={toPlayerSources(latest)}
-      initialSubtitles={latest.subtitles}
       initialAudioTracks={audioTracks}
       initialQualityTiers={latest.qualityTiers}
       originalLanguage={latest.originalLanguage}

@@ -227,7 +227,7 @@ async function lookupOriginalForTarget(
   }
   return {
     status: 'ok',
-    source: { file: row.file, hasMp4: row.hasMp4 },
+    source: { file: row.file },
   }
 }
 

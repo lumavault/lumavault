@@ -114,10 +114,10 @@ function respond(url: string, init?: RequestInit): Response {
   return new Response(null, { status: 404 })
 }
 
-function renderSeekBar(format: 'hls' | 'file' = 'hls') {
+function renderSeekBar() {
   render(
     <SeekBar
-      previewSource={{ url: MASTER_URL, format }}
+      previewUrl={MASTER_URL}
       currentTime={0}
       duration={10}
       bufferedEnd={0}
@@ -270,15 +270,5 @@ describe('SeekBar I-frame previews', () => {
     fireEvent.pointerMove(seek, { clientX: 700 })
 
     await waitFor(() => expect(canvas()).not.toHaveClass('invisible'))
-  })
-
-  it('keeps the hidden-video preview for a file', () => {
-    const createElement = vi.spyOn(document, 'createElement')
-    const seek = renderSeekBar('file')
-
-    fireEvent.pointerMove(seek, { clientX: 700 })
-
-    expect(createElement).toHaveBeenCalledWith('video')
-    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

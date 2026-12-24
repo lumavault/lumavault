@@ -179,7 +179,7 @@ function renderPlayNow(
           sources: [
             {
               url: LIBRARY_URL,
-              mimeType: 'video/mp4',
+              mimeType: 'application/vnd.apple.mpegurl',
               expiresAt: timestampFromDate(new Date(Date.now() + 6 * HOUR_MS)),
             },
           ],

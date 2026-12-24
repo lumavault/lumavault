@@ -79,17 +79,9 @@ const VARIANT_PATTERNS: ReadonlyArray<{ name: string; pattern: RegExp }> = [
   { name: 'US', pattern: /\b(?:us|usa|american|united\s+states)\b/i },
 ]
 
-const SIGNS_AND_SONGS_RE =
-  /\b(?:signs?\s*(?:&|and|\/|\+)\s*songs?|songs?\s*(?:&|and|\/|\+)\s*signs?)\b/i
-const SIGNS_ONLY_RE = /\bsigns\b/i
-const SONGS_ONLY_RE = /\bsongs\b/i
 const COMMENTARY_RE = /\bcommentary\b/i
 const AUDIO_DESCRIPTION_RE =
   /\b(?:audio\s+description|descriptive(?:\s+audio)?|visually\s+impaired|ad)\b/i
-const NON_CC_RE = /\b(?:non|no)[\s-]*(?:sdh|cc|hi)\b/i
-const CC_RE = /\b(?:sdh|cc|hi|hoh|hearing[- ]impaired|closed\s+captions?)\b/i
-const FORCED_RE =
-  /\b(?:forced(?:\s+only)?|foreign(?:\s+(?:only|parts|dialogue))?|non-english\s+parts)\b/i
 const ORIGINAL_AUDIO_RE = /\boriginal\b/i
 
 const CHANNELS_71_RE = /\b7\.1\b/
@@ -311,74 +303,6 @@ function numberDuplicateLabels(labels: readonly string[]): string[] {
     seen.set(label, index)
     return `${label} (${index})`
   })
-}
-
-// MP4 file playback only, down to subtitleTrackLabels, with the signs, songs, CC and forced
-// patterns above: playlists name tracks on the server. LUM-495 deletes it with file playback.
-export interface SubtitleLabelInput {
-  label: string
-  language: string
-  isForced: boolean
-}
-
-// Formats a clean subtitle track label, stripping noisy release, provider, bracket, and
-// redundant language metadata while keeping meaningful qualifiers in a consistent order.
-export function subtitleTrackLabel(track: SubtitleLabelInput): string {
-  const rawLabel = track.label.trim().replace(LEADING_TRACK_NUMBER_RE, '')
-  const folded = foldText(rawLabel)
-
-  let { language, variant } = formatLanguageParts(track.language)
-  if (!language && rawLabel) {
-    const inferred = inferLanguageFromLabel(rawLabel)
-    if (inferred) {
-      ;({ language, variant } = formatLanguageParts(inferred))
-    }
-  }
-
-  if (!variant && folded) {
-    variant = detectVariant(folded)
-  }
-
-  const qualifiers: string[] = []
-  if (variant) {
-    qualifiers.push(variant)
-  }
-  if (SIGNS_AND_SONGS_RE.test(folded)) {
-    qualifiers.push('Signs & Songs')
-  } else if (SIGNS_ONLY_RE.test(folded)) {
-    qualifiers.push('Signs')
-  } else if (SONGS_ONLY_RE.test(folded)) {
-    qualifiers.push('Songs')
-  }
-  if (COMMENTARY_RE.test(folded)) {
-    qualifiers.push('Commentary')
-  }
-  if (AUDIO_DESCRIPTION_RE.test(folded)) {
-    qualifiers.push('Audio Description')
-  }
-  const withoutNegatedCc = folded.replace(NON_CC_RE, '')
-  if (CC_RE.test(withoutNegatedCc)) {
-    qualifiers.push('CC')
-  }
-  if (track.isForced || FORCED_RE.test(folded)) {
-    qualifiers.push('Forced')
-  }
-
-  const base = language || 'Unknown'
-  return formatWithQualifiers(base, qualifiers)
-}
-
-// Builds display labels for a video's subtitle tracks, numbering duplicates when two tracks
-// produce the same normalized label.
-export function subtitleTrackLabels(
-  tracks: readonly (SubtitleLabelInput & { id: string })[],
-): Map<string, string> {
-  const numbered = numberDuplicateLabels(tracks.map(subtitleTrackLabel))
-  const labels = new Map<string, string>()
-  tracks.forEach((track, i) => {
-    labels.set(track.id, numbered[i]!)
-  })
-  return labels
 }
 
 export interface AudioLabelInput {

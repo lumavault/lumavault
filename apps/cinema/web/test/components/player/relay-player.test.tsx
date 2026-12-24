@@ -70,10 +70,9 @@ vi.mock('hls.js', () => {
 const HOUR_MS = 60 * 60 * 1000
 
 function relaySource(
-  format: PlayerSource['format'],
   url = 'https://relay.example.test/v1/jobs/j1/index.m3u8?token=a',
 ): PlayerSource {
-  return { url, format, expiresAt: new Date(Date.now() + 6 * HOUR_MS) }
+  return { url, expiresAt: new Date(Date.now() + 6 * HOUR_MS) }
 }
 
 // Pretends to be Safari (native HLS without MSE hls.js) or Chromium (needs hls.js).
@@ -133,7 +132,7 @@ afterEach(() => {
 describe('Player with a relay stream', () => {
   it('plays an HLS link through hls.js in Chromium', async () => {
     browserPlaysHls(false)
-    const source = relaySource('hls')
+    const source = relaySource()
     renderRelayPlayer(source)
 
     const video = await findVideo()
@@ -145,21 +144,7 @@ describe('Player with a relay stream', () => {
 
   it('plays an HLS link natively in Safari, without hls.js', async () => {
     browserPlaysHls(true)
-    const source = relaySource('hls')
-    renderRelayPlayer(source)
-
-    const video = await findVideo()
-    await waitFor(() => expect(video).toHaveAttribute('src', source.url))
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(hls.instances).toHaveLength(0)
-  })
-
-  it('plays a direct relay file like a library file', async () => {
-    browserPlaysHls(false)
-    const source = relaySource(
-      'file',
-      'https://relay.example.test/v1/jobs/j1/file?token=a',
-    )
+    const source = relaySource()
     renderRelayPlayer(source)
 
     const video = await findVideo()
@@ -171,7 +156,7 @@ describe('Player with a relay stream', () => {
   it('says the browser cannot play it when hls.js is not supported', async () => {
     browserPlaysHls(false)
     hls.supported = false
-    renderRelayPlayer(relaySource('hls'))
+    renderRelayPlayer(relaySource())
 
     expect(
       await screen.findByRole('heading', {
@@ -184,7 +169,7 @@ describe('Player with a relay stream', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     browserPlaysHls(true)
     const onCheckWaiting = vi.fn(async () => true)
-    renderRelayPlayer(relaySource('hls'), { onCheckWaiting })
+    renderRelayPlayer(relaySource(), { onCheckWaiting })
 
     const video = await vi.waitFor(findVideo)
     loadVideo(video)
@@ -211,7 +196,7 @@ describe('Player with a relay stream', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     browserPlaysHls(true)
     const onCheckWaiting = vi.fn(async () => false)
-    renderRelayPlayer(relaySource('hls'), { onCheckWaiting })
+    renderRelayPlayer(relaySource(), { onCheckWaiting })
 
     const video = await vi.waitFor(findVideo)
     loadVideo(video)
@@ -225,9 +210,8 @@ describe('Player with a relay stream', () => {
 
   it('asks for a new link on a stream error and resumes at the same time', async () => {
     browserPlaysHls(false)
-    const first = relaySource('hls')
+    const first = relaySource()
     const second = relaySource(
-      'hls',
       'https://relay.example.test/v1/jobs/j1/index.m3u8?token=b',
     )
     const onRefreshPlayback = vi.fn(async () => ({
@@ -259,9 +243,9 @@ describe('Player with a relay stream', () => {
   it('shows the error when the new link fails too', async () => {
     browserPlaysHls(false)
     const onRefreshPlayback = vi.fn(async () => ({
-      sources: [relaySource('hls')],
+      sources: [relaySource()],
     }))
-    renderRelayPlayer(relaySource('hls'), { onRefreshPlayback })
+    renderRelayPlayer(relaySource(), { onRefreshPlayback })
 
     const instance = await latestHls()
     act(() =>
@@ -281,24 +265,22 @@ describe('Player with a relay stream', () => {
 
   it('shows no frame previews, which would fetch far-off parts first', async () => {
     browserPlaysHls(false)
-    renderRelayPlayer(
-      relaySource('file', 'https://relay.example.test/v1/jobs/j1/file?token=a'),
-    )
+    renderRelayPlayer(relaySource())
 
     const video = await findVideo()
     loadVideo(video)
-    const createElement = vi.spyOn(document, 'createElement')
     fireEvent.pointerMove(await screen.findByRole('slider', { name: 'Seek' }), {
       clientX: 50,
     })
 
-    expect(screen.getByTestId('seek-preview')).not.toHaveClass('hidden')
-    expect(createElement).not.toHaveBeenCalledWith('video')
+    const preview = screen.getByTestId('seek-preview')
+    expect(preview).not.toHaveClass('hidden')
+    expect(preview.querySelector('canvas')).toBeNull()
   })
 
   it('ignores hls.js errors it can recover from', async () => {
     browserPlaysHls(false)
-    const { onRefreshPlayback } = renderRelayPlayer(relaySource('hls'))
+    const { onRefreshPlayback } = renderRelayPlayer(relaySource())
 
     const instance = await latestHls()
     act(() =>

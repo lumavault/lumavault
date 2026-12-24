@@ -82,7 +82,7 @@ export function playbackResponse(
     sources: sources ?? [
       {
         url: url ?? 'http://localhost:8080/v1/objects/o1/stream?token=a',
-        mimeType: 'video/mp4',
+        mimeType: 'application/vnd.apple.mpegurl',
         expiresAt: timestampFromDate(
           new Date(Date.now() + (expiresInMs ?? 6 * HOUR_MS)),
         ),
@@ -122,4 +122,11 @@ export async function findVideo() {
   const main = await screen.findByRole('main')
   await waitFor(() => expect(main.querySelector('video')).not.toBeNull())
   return main.querySelector('video')!
+}
+
+// The video once it plays its HLS link natively, which waits for hls.js to load and decline.
+export async function findNativeVideo() {
+  const video = await findVideo()
+  await waitFor(() => expect(video).toHaveAttribute('src'))
+  return video
 }

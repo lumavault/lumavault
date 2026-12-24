@@ -11,8 +11,6 @@ export interface SubtitleCue {
   nodes: CueNode[]
 }
 
-const TIMESTAMP_PATTERN = /^(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})$/
-const SKIPPED_BLOCK_PATTERN = /^(?:NOTE|STYLE|REGION)(?:[ \t]|$)/
 const ALLOWED_TAGS = new Set<CueStyleTag>(['i', 'b', 'u'])
 
 const VTT_ENTITIES: Record<string, string> = {
@@ -29,21 +27,6 @@ function decodeVttEntities(text: string): string {
     /&(amp|lt|gt|nbsp|lrm|rlm);/g,
     (match, name: string) => VTT_ENTITIES[name] ?? match,
   )
-}
-
-function parseTimestamp(token: string): number | null {
-  const match = TIMESTAMP_PATTERN.exec(token)
-  if (!match) {
-    return null
-  }
-  const hours = match[1] ? Number(match[1]) : 0
-  const minutes = Number(match[2])
-  const seconds = Number(match[3])
-  const millis = Number(match[4])
-  if (minutes >= 60 || seconds >= 60) {
-    return null
-  }
-  return hours * 3600 + minutes * 60 + seconds + millis / 1000
 }
 
 function isAllowedStyleTag(name: string): name is CueStyleTag {
@@ -124,77 +107,4 @@ export function parseCuePayload(payload: string): CueNode[] {
   }
 
   return root
-}
-
-// MP4 file playback only, from here to the end of the file, with parseTimestamp above.
-// LUM-495 deletes it with file playback.
-// Parses WebVTT into timed cues with safe inline nodes (i, b, u, line breaks, and decoded text).
-export function parseWebVtt(input: string): SubtitleCue[] {
-  const normalized = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-  const blocks = normalized
-    .split(/\n{2,}/)
-    .map((block) => block.replace(/^\n+|\n+$/g, ''))
-    .filter((block) => block.length > 0)
-
-  if (blocks.length === 0) {
-    return []
-  }
-
-  const headerLine = blocks[0]!.split('\n')[0] ?? ''
-  if (!/^WEBVTT(?:[ \t]|$)/.test(headerLine)) {
-    return []
-  }
-
-  const cues: SubtitleCue[] = []
-  for (let i = 1; i < blocks.length; i += 1) {
-    const lines = blocks[i]!.split('\n')
-    const firstLine = lines[0] ?? ''
-    if (SKIPPED_BLOCK_PATTERN.test(firstLine)) {
-      continue
-    }
-
-    let timingIndex = -1
-    if (firstLine.includes('-->')) {
-      timingIndex = 0
-    } else if (lines.length > 1 && lines[1]!.includes('-->')) {
-      timingIndex = 1
-    }
-    if (timingIndex === -1) {
-      continue
-    }
-
-    const timingParts = lines[timingIndex]!.split('-->')
-    if (timingParts.length !== 2) {
-      continue
-    }
-    const start = parseTimestamp(timingParts[0]!.trim())
-    const endToken = timingParts[1]!.trim().split(/[ \t]+/)[0] ?? ''
-    const end = parseTimestamp(endToken)
-    if (start === null || end === null || end <= start) {
-      continue
-    }
-
-    const payload = lines.slice(timingIndex + 1).join('\n')
-    if (payload.trim().length === 0) {
-      continue
-    }
-
-    cues.push({
-      start,
-      end,
-      nodes: parseCuePayload(payload),
-    })
-  }
-
-  return cues
-}
-
-export function activeCuesAt(
-  cues: readonly SubtitleCue[],
-  timeSeconds: number,
-): SubtitleCue[] {
-  if (!Number.isFinite(timeSeconds)) {
-    return []
-  }
-  return cues.filter((cue) => cue.start <= timeSeconds && timeSeconds < cue.end)
 }

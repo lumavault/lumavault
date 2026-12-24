@@ -1,6 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CinemaService,
+  NoPlayableSourceReason,
   type PlaybackCapabilities,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { DOWNLOAD_PLAYLIST_TTL_SECONDS } from '#/auth/constants.js'
@@ -20,6 +21,7 @@ import {
   audioTrackToWire,
   createArtUrlSigner,
   hlsPlaybackSourceToWire,
+  missingHlsReason,
   noPlayableSourceError,
   playableRefFromWire,
   playerProfileFromWire,
@@ -114,7 +116,7 @@ export const module: ApiModule = {
         throw targetNotFoundError(target)
       }
       if (lookup.status === 'no_file') {
-        throw noPlayableSourceError(target)
+        throw noPlayableSourceError(target, NoPlayableSourceReason.NO_FILE)
       }
       const mediaFileId = lookup.source.file.id
 
@@ -122,16 +124,24 @@ export const module: ApiModule = {
         listAudioTracksByMediaFileId(ctx.db, mediaFileId),
         listVideoVariantsByMediaFileId(ctx.db, mediaFileId),
       ])
-      // A variant holds video only, so HLS also needs audio stored on its own, and only those
-      // tracks reach the download.
+      const missing = missingHlsReason(videoVariants.length > 0, allAudioTracks)
+      if (missing !== null) {
+        throw noPlayableSourceError(
+          target,
+          missing,
+          `${target.kind} has no HLS file`,
+        )
+      }
+      // Only audio stored on its own reaches the download.
       const audioTracks = allAudioTracks.filter(
         (track) => track.objectId !== null,
       )
-      if (videoVariants.length === 0 || audioTracks.length === 0) {
-        throw noPlayableSourceError(target, `${target.kind} has no HLS file`)
-      }
       if (!capabilities || !supportsHlsContainer(capabilities)) {
-        throw noPlayableSourceError(target, 'device does not play HLS')
+        throw noPlayableSourceError(
+          target,
+          NoPlayableSourceReason.UNSPECIFIED,
+          'device does not play HLS',
+        )
       }
       const videos = await loadLadderVideos(
         ctx.db,
@@ -142,6 +152,7 @@ export const module: ApiModule = {
       if (choices.length === 0) {
         throw noPlayableSourceError(
           target,
+          NoPlayableSourceReason.UNSPECIFIED,
           `${target.kind} has no video this device plays`,
         )
       }

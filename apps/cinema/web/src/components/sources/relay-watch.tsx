@@ -44,7 +44,6 @@ function toPlayerSource(
   return {
     url: stream.url,
     expiresAt: stream.expiresAt ? timestampDate(stream.expiresAt) : undefined,
-    format: 'hls',
   }
 }
 

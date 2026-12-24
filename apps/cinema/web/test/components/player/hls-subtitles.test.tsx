@@ -483,7 +483,7 @@ describe('Player subtitles from the playlist', () => {
     expect(screen.queryByRole('option', { name: /Show more/ })).toBeNull()
   })
 
-  it('moves captions as the controls hide and show', async () => {
+  it('moves captions as the controls hide and show, and keeps them in full screen', async () => {
     rememberSubtitles(true, 'en')
     renderLibraryTitle()
     const { video, textTracks } = await playlistLoads([entry('English', 'en')])
@@ -499,6 +499,17 @@ describe('Player subtitles from the playlist', () => {
     act(() => vi.advanceTimersByTime(3_000))
     expect(overlay).toHaveAttribute('data-controls-visible', 'false')
     expect(overlay).toHaveClass('bottom-8')
+
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      value: document.documentElement,
+    })
+    fireEvent(document, new Event('fullscreenchange'))
+    expect(screen.getByTestId('subtitle-overlay')).toBeVisible()
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      value: null,
+    })
   })
 
   it('turns on English subtitles when the original audio is not English', async () => {
@@ -667,12 +678,10 @@ describe('Player subtitles on Play now', () => {
   const HOUR_MS = 60 * 60 * 1000
   const relay: PlayerSource = {
     url: 'https://relay.example.test/v1/jobs/j1/index.m3u8?token=a',
-    format: 'hls',
     expiresAt: new Date(Date.now() + 6 * HOUR_MS),
   }
   const library: PlayerSource = {
     url: 'http://localhost:4000/cinema/hls/f1/master.m3u8?token=b',
-    format: 'hls',
     expiresAt: new Date(Date.now() + 6 * HOUR_MS),
   }
 
