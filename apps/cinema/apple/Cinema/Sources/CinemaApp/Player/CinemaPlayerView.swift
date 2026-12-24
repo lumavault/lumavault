@@ -54,7 +54,7 @@ public struct CinemaPlayerView: View {
             _host = State(initialValue: nil)
             if let previous {
                 Task { @MainActor in
-                    await previous.teardown()
+                    previous.close()
                 }
             }
         }
@@ -103,16 +103,18 @@ public struct CinemaPlayerView: View {
             // When dismissed by Apple's built-in close button or swipe down (not Picture-in-Picture),
             // flush progress and tear down the player cleanly.
             if !coordinator.isPictureInPictureActive {
+                #if os(iOS)
+                host?.close()
+                #else
                 Task {
-                    #if os(iOS)
-                    await host?.teardown()
-                    #elseif os(tvOS)
+                    #if os(tvOS)
                     await tvHost?.teardown()
                     #else
                     await sessionModel.handleDismiss()
                     #endif
                     onDismiss()
                 }
+                #endif
             }
         }
         #if os(tvOS)
@@ -145,27 +147,20 @@ public struct CinemaPlayerView: View {
                 await loadTask
             }
 
-            #if os(iOS)
-            if let stream = sessionModel.currentStream {
-                ensureHost().applyStreamIfNeeded(stream)
-            }
-            #elseif os(tvOS)
+            // On iPhone and iPad the host follows the model's stream itself.
+            #if os(tvOS)
             if let stream = sessionModel.currentStream {
                 tvHost?.applyStreamIfNeeded(stream)
             }
             #endif
         }
+        #if os(tvOS)
         .onChange(of: sessionModel.currentStream) { _, stream in
-            #if os(iOS)
-            if let stream {
-                ensureHost().applyStreamIfNeeded(stream)
-            }
-            #elseif os(tvOS)
             if let stream {
                 tvHost?.applyStreamIfNeeded(stream)
             }
-            #endif
         }
+        #endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 Task { await sessionModel.handleEnterBackground() }
@@ -317,16 +312,18 @@ public struct CinemaPlayerView: View {
     #endif
 
     private func closePlayer() {
+        #if os(iOS)
+        ensureHost().close()
+        #else
         Task {
-            #if os(iOS)
-            await host?.teardown()
-            #elseif os(tvOS)
+            #if os(tvOS)
             await tvHost?.teardown()
             #else
             await sessionModel.handleDismiss()
             #endif
             onDismiss()
         }
+        #endif
     }
 
     private func failureIcon(_ failure: PlayerFailureKind) -> String {

@@ -75,6 +75,27 @@ public final class CinemaPlayerCoordinator {
     }
 
     public func endPlayback() {
+        clearPlayer()
+        router?.finishPlayback()
+    }
+
+    // Leaves the player at once, before the closing title's progress is saved. Only the player
+    // now retained can do this, so a close that arrives late never closes a title started since.
+    public func playerClosed(_ player: AnyObject) {
+        guard retainedPlaybackObject === player else { return }
+        clearPlayer()
+        // The screens behind reload in progressSaved, not here, so they show the new position.
+        router?.isPlayerPresented = false
+        router?.activePlayback = nil
+    }
+
+    // Reloads the screens behind the player once a closed title's progress is saved, or the
+    // save failed. It changes nothing else, so a title started since is left alone.
+    public func progressSaved() {
+        router?.noteTitleStateChanged()
+    }
+
+    private func clearPlayer() {
         if let completion = pendingPiPRestoreCompletion {
             pendingPiPRestoreCompletion = nil
             completion(false)
@@ -84,6 +105,5 @@ public final class CinemaPlayerCoordinator {
         retainedPlaybackObject = nil
         target = nil
         startsFromBeginning = false
-        router?.finishPlayback()
     }
 }

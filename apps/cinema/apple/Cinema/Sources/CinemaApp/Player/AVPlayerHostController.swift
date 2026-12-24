@@ -43,7 +43,12 @@ final class AVPlayerHostController {
     private var loadedGeneration: Int?
     private var loadedTitleKey: String?
     private var handledReadyGeneration: Int?
-    private var wantsAutoPlay = true
+    // True while a new item waits to seek to its start position, which keeps it paused.
+    private var isHoldingForSeek = false
+    // True while the stock controller mounts, which can pause the player by itself.
+    private var isMounting = false
+    // The rate the host last gave the player. Any other rate is the viewer's doing.
+    private var hostRate: Float = 0
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var isRestoringFromPiP = false
@@ -52,6 +57,7 @@ final class AVPlayerHostController {
     private nonisolated(unsafe) var timeObserver: Any?
     private nonisolated(unsafe) var endObserver: NSObjectProtocol?
     private nonisolated(unsafe) var failedToEndObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var rateObserver: NSObjectProtocol?
     private nonisolated(unsafe) var countdownTask: Task<Void, Never>?
     private nonisolated(unsafe) var artworkTask: Task<Void, Never>?
 
@@ -66,6 +72,9 @@ final class AVPlayerHostController {
         }
         if let failedToEndObserver {
             NotificationCenter.default.removeObserver(failedToEndObserver)
+        }
+        if let rateObserver {
+            NotificationCenter.default.removeObserver(rateObserver)
         }
         player.pause()
     }
@@ -121,6 +130,7 @@ final class AVPlayerHostController {
             self?.subtitles.audioLanguageChanged(language)
         }
         observeQualityCap()
+        followStream()
     }
 
     // The Account sheet can change the quality while a title plays in Picture in Picture.
@@ -132,36 +142,37 @@ final class AVPlayerHostController {
                 guard let self, !self.hasTornDown else { return }
                 self.observeQualityCap()
                 await self.model.reloadForQualityCap()
-                self.applyCurrentStream()
             }
         }
     }
 
-    // The player view applies new streams, but it is gone during Picture in Picture.
-    private func applyCurrentStream() {
-        guard !hasTornDown, let stream = model.currentStream else { return }
-        applyStreamIfNeeded(stream)
+    // Applies the model's stream now and each time it changes. Nothing else hands a stream to
+    // the player, so next episodes and reloads also arrive while the player screen is closed
+    // for Picture in Picture.
+    private func followStream() {
+        guard !hasTornDown else { return }
+        let stream = withObservationTracking {
+            model.currentStream
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.followStream()
+            }
+        }
+        if let stream {
+            apply(stream)
+        }
     }
 
-    var needsAutoPlayStart: Bool {
-        wantsAutoPlay
-            && !hasTornDown
-            && player.currentItem != nil
-            && (model.isItemReady || model.pendingSeekMs == 0)
-            && player.timeControlStatus == .paused
-    }
-
-    func applyStreamIfNeeded(_ stream: ActivePlaybackStream) {
+    private func apply(_ stream: ActivePlaybackStream) {
         guard loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
         handledReadyGeneration = nil
-        // A swap to another copy keeps the viewer's play or pause, and holds the new item still
-        // until it has sought to where the old one was. A swap during that wait keeps waiting to play.
-        wantsAutoPlay = stream.continuesPlayback ? player.rate != 0 || wantsAutoPlay : true
-        if stream.continuesPlayback {
-            player.pause()
+        // An item that must first seek, to the resume point or to where the old stream was,
+        // stays paused until it has.
+        isHoldingForSeek = stream.continuesPlayback || model.pendingSeekMs > 0
+        if isHoldingForSeek {
+            hold()
         }
-        hasTornDown = false
         coordinator?.replaceTarget(stream.target)
 
         Self.prepareAudioSessionAsync()
@@ -186,8 +197,8 @@ final class AVPlayerHostController {
 
         // Start buffering and playback immediately when starting from 0 so the player never
         // sits paused waiting for a second Play tap. Progress reporting remains gated on readyToPlay.
-        if model.pendingSeekMs == 0 && !stream.continuesPlayback {
-            player.play()
+        if !isHoldingForSeek {
+            startIfWanted()
         }
 
         artworkTask?.cancel()
@@ -236,19 +247,48 @@ final class AVPlayerHostController {
         }
     }
 
-    // Ensures playback starts after AVPlayerViewController finishes mounting if presentation
-    // momentarily paused the player before the user ever tapped Pause.
-    func ensureAutoPlayIfNeeded() {
-        guard needsAutoPlayStart else {
-            return
-        }
+    // Mounting the stock controller can pause the player before the viewer could have, so that
+    // pause is not taken as theirs, and playback starts again once the controller is up.
+    func controllerWillMount() {
+        isMounting = true
+    }
+
+    func controllerDidMount() {
+        isMounting = false
+        guard !hasTornDown, !isHoldingForSeek, player.currentItem != nil, player.rate == 0 else { return }
+        startIfWanted()
+    }
+
+    private func hold() {
+        hostRate = 0
+        player.pause()
+    }
+
+    // Plays unless the viewer paused. Play starts at the speed the viewer picked, which the
+    // player keeps as its default rate.
+    private func startIfWanted() {
+        guard model.wantsPlayback else { return }
+        hostRate = player.defaultRate
         player.play()
     }
 
-    func teardown() async {
+    // A rate the host did not set is the viewer playing, pausing or picking a speed.
+    private func playerRateChanged() {
+        let rate = player.rate
+        guard !isMounting, !hasTornDown, rate != hostRate else { return }
+        hostRate = rate
+        model.viewerSetPlayback(rate != 0)
+        if rate != 0, isHoldingForSeek {
+            hold()
+        }
+    }
+
+    // Stops the player and leaves the full-screen player at once, then saves progress. Runs
+    // once, however many ways the player was closed.
+    func close() {
         guard !hasTornDown else { return }
         hasTornDown = true
-        wantsAutoPlay = false
+        isHoldingForSeek = false
         loadedGeneration = nil
         loadedTitleKey = nil
         handledReadyGeneration = nil
@@ -278,8 +318,16 @@ final class AVPlayerHostController {
             NotificationCenter.default.removeObserver(failedToEndObserver)
             self.failedToEndObserver = nil
         }
+        if let rateObserver {
+            NotificationCenter.default.removeObserver(rateObserver)
+            self.rateObserver = nil
+        }
 
-        await model.handleDismiss()
+        coordinator?.playerClosed(self)
+        Task { @MainActor [model, coordinator] in
+            await model.handleDismiss()
+            coordinator?.progressSaved()
+        }
     }
 
     fileprivate func handleWillStartPictureInPicture() {
@@ -295,13 +343,10 @@ final class AVPlayerHostController {
     fileprivate func handleDidStopPictureInPicture() {
         let restored = isRestoringFromPiP
         isRestoringFromPiP = false
-        if !restored {
-            Task { @MainActor [weak self] in
-                await self?.teardown()
-                self?.coordinator?.didStopPictureInPicture(restoredUI: false)
-            }
-        } else {
+        if restored {
             coordinator?.didStopPictureInPicture(restoredUI: true)
+        } else {
+            close()
         }
     }
 
@@ -309,13 +354,13 @@ final class AVPlayerHostController {
         timeControlObservation = Self.observeTimeControlStatus(player) { [weak self] oldStatus, newStatus in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if newStatus == .playing {
-                    self.wantsAutoPlay = false
-                }
                 if oldStatus == .playing && newStatus == .paused {
                     await self.model.handlePause()
                 }
             }
+        }
+        rateObserver = Self.addRateObserver(for: player) { [weak self] in
+            self?.playerRateChanged()
         }
 
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
@@ -372,13 +417,11 @@ final class AVPlayerHostController {
                     }
                     let actualMs = Self.milliseconds(from: self.player.currentTime())
                     self.model.markReadyAfterSeek(positionMs: actualMs, durationMs: durationMs)
-                    if self.wantsAutoPlay {
-                        self.player.play()
-                    }
+                    self.isHoldingForSeek = false
+                    self.startIfWanted()
 
                 case .failed:
                     await self.model.handlePlaybackFailure(isUnsupportedDecode: isDecodeFailure)
-                    self.applyCurrentStream()
 
                 case .unknown:
                     break
@@ -400,7 +443,6 @@ final class AVPlayerHostController {
             Task { @MainActor [weak self] in
                 guard let self, self.loadedGeneration == generation else { return }
                 await self.model.handlePlaybackFailure(isUnsupportedDecode: isDecodeFailure)
-                self.applyCurrentStream()
             }
         }
     }
@@ -482,6 +524,28 @@ final class AVPlayerHostController {
         }
     }
 
+    // Reports the rate changes that came from a play, pause or rate call, by the stock controls
+    // or by the host. Pauses the system makes, such as for a phone call, are left out.
+    private nonisolated static func addRateObserver(
+        for player: AVPlayer,
+        onRateCall: @escaping @MainActor @Sendable () -> Void
+    ) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: AVPlayer.rateDidChangeNotification,
+            object: player,
+            queue: .main
+        ) { notification in
+            // The main queue delivers this, and the reason key can only be read on the main actor.
+            nonisolated(unsafe) let notification = notification
+            MainActor.assumeIsolated {
+                let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason
+                if reason == .setRateCalled {
+                    onRateCall()
+                }
+            }
+        }
+    }
+
     private nonisolated static func addPeriodicTimeObserver(
         player: AVPlayer,
         interval: CMTime,
@@ -548,20 +612,13 @@ struct AVPlayerControllerRepresentable: UIViewControllerRepresentable {
     let host: AVPlayerHostController
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
-        if host.needsAutoPlayStart {
-            DispatchQueue.main.async {
-                host.ensureAutoPlayIfNeeded()
-            }
+        host.controllerWillMount()
+        DispatchQueue.main.async {
+            host.controllerDidMount()
         }
         return host.controller
     }
 
-    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
-        if host.needsAutoPlayStart {
-            DispatchQueue.main.async {
-                host.ensureAutoPlayIfNeeded()
-            }
-        }
-    }
+    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {}
 }
 #endif
