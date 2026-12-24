@@ -423,12 +423,12 @@ func TestPlayNowCandidateStallsAfterGettingDiskSpace(t *testing.T) {
 }
 
 func TestRaceWaitsForASiblingToFreeDiskSpace(t *testing.T) {
-	// The harness disk is 1 GiB and each reservation is three times its source for what is
-	// converted from it, so the second racer waits for disk until the first one stalls out and
-	// gives its space back.
+	// The harness disk is 1 GiB and each reservation is twice its source for what is converted
+	// from it, so the second racer waits for disk until the first one stalls out and gives its
+	// space back.
 	path, _ := localFile(t, 128)
 	fetcher := fetchFunc(func(ctx context.Context, task *cinemav1.DownloadTask, dir string, space fetch.Space, report fetch.Reporter) (string, error) {
-		if err := space.Reserve(ctx, 200<<20); err != nil {
+		if err := space.Reserve(ctx, 300<<20); err != nil {
 			return "", err
 		}
 		if filepath.Base(dir) == constants.RaceDirPrefix+"0" {

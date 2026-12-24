@@ -1,9 +1,5 @@
 import * as React from 'react'
-import {
-  CinemaSourcesService,
-  RequestMode,
-  type SourceTarget,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { LoadingButton } from '@lumavault/ui/components/ui/custom/loading-button'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import {
@@ -16,59 +12,66 @@ import {
 } from '@lumavault/ui/components/ui/select'
 import { useQuery } from '@lumavault/ui/rpc'
 import { CandidateVerdictsTable } from '#/components/admin/cinema/sources/candidate-verdicts-table'
-import { MODE_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
+import {
+  RANKING_CLASSES,
+  type RankingClass,
+} from '#/components/admin/cinema/sources/download-job-labels'
 import { rpcErrorMessage } from '#/lib/format'
 
-const MODE_ITEMS = [RequestMode.WHEN_READY, RequestMode.ASAP].map((mode) => ({
-  value: mode,
-  label: MODE_LABELS[mode],
+const CLASS_ITEMS = RANKING_CLASSES.map((c) => ({
+  value: c.key,
+  label: c.label,
 }))
 
 interface CheckSourcesPanelProps {
-  target: SourceTarget | undefined
-  initialMode: RequestMode
+  jobId: string
+  /** The job's own class, which the picker starts on. */
+  initialClass: RankingClass
 }
 
-/** Asks every enabled source about the title now, judged by the rules of a picked mode. */
+/**
+ * Asks every enabled source about the job's title now, judged by the rules of a picked class of
+ * job and with the job's own audio choice.
+ */
 export function CheckSourcesPanel({
-  target,
-  initialMode,
+  jobId,
+  initialClass,
 }: CheckSourcesPanelProps) {
-  const [mode, setMode] = React.useState(
-    initialMode === RequestMode.UNSPECIFIED
-      ? RequestMode.WHEN_READY
-      : initialMode,
-  )
-  const [checkedMode, setCheckedMode] = React.useState<RequestMode | null>(null)
+  const [picked, setPicked] = React.useState(initialClass)
+  const [checked, setChecked] = React.useState<RankingClass | null>(null)
+  const judged = checked ?? picked
   const query = useQuery(
     CinemaSourcesService.method.listCandidates,
-    { target, mode: checkedMode ?? mode },
-    { enabled: checkedMode !== null && target !== undefined },
+    { jobId, kind: judged.kind, mode: judged.mode },
+    // Every check asks the sources again, and only the button does: a cached answer for a class
+    // checked a moment ago would pass for a fresh one.
+    { enabled: checked !== null, staleTime: 0, refetchOnWindowFocus: false },
   )
 
   function check() {
-    if (checkedMode === mode) {
+    if (checked === picked) {
       void query.refetch()
     }
-    setCheckedMode(mode)
+    setChecked(picked)
   }
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Select
-          items={MODE_ITEMS}
-          value={mode}
+          items={CLASS_ITEMS}
+          value={picked.key}
           onValueChange={(value) => {
-            if (value !== null) setMode(value)
+            const next = RANKING_CLASSES.find((c) => c.key === value)
+            if (next) setPicked(next)
           }}
         >
-          <SelectTrigger aria-label="Ranking mode">
+          <SelectTrigger aria-label="Ranking rules" className="w-56">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
-              {MODE_ITEMS.map((item) => (
+              {CLASS_ITEMS.map((item) => (
                 <SelectItem key={item.value} value={item.value}>
                   {item.label}
                 </SelectItem>
@@ -81,13 +84,12 @@ export function CheckSourcesPanel({
           variant="outline"
           size="sm"
           loading={query.isFetching}
-          disabled={target === undefined}
           onClick={check}
         >
           Check sources
         </LoadingButton>
       </div>
-      {checkedMode === null ? null : query.error ? (
+      {checked === null ? null : query.error ? (
         <StatusAlert
           variant="destructive"
           description={rpcErrorMessage(query.error, 'Could not check sources.')}

@@ -26,6 +26,12 @@ export type MediaFileQuality = {
   >
 }
 
+/** A stored copy's preset and runtime, both null when it was never probed. */
+export type StoredCopyQuality = Pick<
+  MediaFileRow,
+  'matchedPreset' | 'durationMs'
+>
+
 /**
  * What it takes to record a newly uploaded original media file. Downloaded copies carry their
  * quality and conversion rule version, and a swapped-in copy keeps the added time of the one it

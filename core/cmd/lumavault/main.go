@@ -1,5 +1,5 @@
 // Command lumavault runs the LumaVault storage server: the Gateway over local chunk and
-// metadata stores, plus a background chunk garbage collector.
+// metadata stores, plus a background chunk garbage collector and integrity check.
 package main
 
 import (
@@ -94,6 +94,10 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	wg.Go(func() { disk.Run(gcCtx, log, cfg.diskUsageInterval) })
 	if cfg.gcInterval > 0 {
 		wg.Go(func() { runGC(gcCtx, log, gc, cfg.gcInterval, cfg.gcGracePeriod) })
+	}
+	if cfg.integrityPassLength > 0 {
+		integrity := newIntegrityCheck(log, chunks, cfg.dataDir, cfg.integrityPassLength)
+		wg.Go(func() { integrity.run(gcCtx) })
 	}
 
 	serveErr := make(chan error, 1)

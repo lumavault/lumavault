@@ -1,6 +1,10 @@
 import { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 
-import { QUALITY_CAP_STORAGE_KEY, QUALITY_TIER_LABELS } from './constants'
+import {
+  QUALITY_CAP_STORAGE_KEY,
+  QUALITY_TIER_LABELS,
+  QUALITY_TIER_MIN_SIZES,
+} from './constants'
 
 // The highest quality this device plays, for every title. Unspecified means Auto.
 export function loadQualityCap(): QualityTier {
@@ -32,4 +36,16 @@ export function effectiveCap(
     return cap
   }
   return tiers.find((tier) => tier >= cap) ?? tiers.at(-1) ?? cap
+}
+
+// The tier a picture size reaches, by width or height, whichever gets there first, since widescreen
+// films are shorter than their tier. Unspecified until the size is known.
+export function tierOfSize(width: number, height: number): QualityTier {
+  if (width === 0 || height === 0) {
+    return QualityTier.QUALITY_TIER_UNSPECIFIED
+  }
+  const reached = QUALITY_TIER_MIN_SIZES.find(
+    (min) => width >= min.width || height >= min.height,
+  )
+  return reached?.tier ?? QualityTier.QUALITY_TIER_480P
 }

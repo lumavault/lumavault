@@ -23,6 +23,8 @@ final class TVPlayerHostController {
     private var playsWhenReady = true
     private var isTornDown = false
     private var itemStatusObservation: NSKeyValueObservation?
+    private var pictureSizeObservation: NSKeyValueObservation?
+    private var shownAutoLabel = ""
     private var timeControlObservation: NSKeyValueObservation?
     private nonisolated(unsafe) var timeObserver: Any?
     private nonisolated(unsafe) var endObserver: NSObjectProtocol?
@@ -69,7 +71,6 @@ final class TVPlayerHostController {
             player.pause()
         }
         coordinator?.replaceTarget(stream.target)
-        showQualityMenu(for: stream)
 
         // The stream URL has no file extension, so tell AVPlayer the type the server reported.
         var assetOptions: [String: Any] = [:]
@@ -89,6 +90,7 @@ final class TVPlayerHostController {
         subtitles.detach()
         observeItem(item, stream: stream, sameTitle: sameTitle)
         player.replaceCurrentItem(with: item)
+        showQualityMenu(for: stream)
 
         artworkTask?.cancel()
         if !stream.artworkURL.isEmpty {
@@ -115,8 +117,9 @@ final class TVPlayerHostController {
             return
         }
         let checked = model.qualityCap.cap.effective(among: stream.qualities)
+        shownAutoLabel = currentAutoLabel
         let actions = ([.auto] + stream.qualities).map { cap in
-            UIAction(title: cap.label, state: cap == checked ? .on : .off) { [weak self] _ in
+            UIAction(title: cap == .auto ? shownAutoLabel : cap.label, state: cap == checked ? .on : .off) { [weak self] _ in
                 // The checked row may stand for a higher saved choice, which picking it keeps.
                 guard let self, cap != checked else { return }
                 self.model.qualityCap.cap = cap
@@ -132,6 +135,13 @@ final class TVPlayerHostController {
                 children: actions
             ),
         ]
+    }
+
+    private var currentAutoLabel: String {
+        QualityCap.autoLabel(
+            choice: model.qualityCap.cap,
+            pictureSize: player.currentItem?.presentationSize ?? .zero
+        )
     }
 
     func syncCountdownTimer(active: Bool) {
@@ -176,6 +186,8 @@ final class TVPlayerHostController {
         player.replaceCurrentItem(with: nil)
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
+        pictureSizeObservation?.invalidate()
+        pictureSizeObservation = nil
         timeControlObservation?.invalidate()
         timeControlObservation = nil
 
@@ -229,6 +241,7 @@ final class TVPlayerHostController {
     private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream, sameTitle: Bool) {
         let generation = stream.generation
         itemStatusObservation?.invalidate()
+        pictureSizeObservation?.invalidate()
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
@@ -276,6 +289,15 @@ final class TVPlayerHostController {
                 @unknown default:
                     break
                 }
+            }
+        }
+
+        // Auto switches between copies of different sizes mid-film.
+        pictureSizeObservation = Self.observePictureSize(item) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isTornDown, self.loadedGeneration == generation,
+                      self.currentAutoLabel != self.shownAutoLabel else { return }
+                self.showQualityMenu(for: stream)
             }
         }
 
@@ -351,6 +373,13 @@ final class TVPlayerHostController {
             }
             onChange(observedItem.status, observedItem.duration, isDecodeFailure(observedItem.error))
         }
+    }
+
+    private nonisolated static func observePictureSize(
+        _ item: AVPlayerItem,
+        onChange: @escaping @Sendable () -> Void
+    ) -> NSKeyValueObservation {
+        item.observe(\.presentationSize, options: []) { _, _ in onChange() }
     }
 
     private nonisolated static func addPeriodicTimeObserver(

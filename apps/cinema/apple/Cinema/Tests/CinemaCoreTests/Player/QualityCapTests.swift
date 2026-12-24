@@ -20,6 +20,23 @@ struct QualityCapTests {
         #expect(QualityCap(tier: .unspecified) == nil)
     }
 
+    @Test func aPictureSizeCountsByWidthOrHeight() {
+        #expect(QualityCap(pictureSize: CGSize(width: 3840, height: 1600)) == .uhd)
+        #expect(QualityCap(pictureSize: CGSize(width: 1920, height: 800)) == .p1080)
+        #expect(QualityCap(pictureSize: CGSize(width: 1440, height: 1080)) == .p1080)
+        #expect(QualityCap(pictureSize: CGSize(width: 1280, height: 534)) == .p720)
+        #expect(QualityCap(pictureSize: CGSize(width: 854, height: 480)) == .p480)
+        #expect(QualityCap(pictureSize: .zero) == nil)
+    }
+
+    @Test func autoNamesTheQualityOnScreenOnlyWhileItIsTheChoice() {
+        let fullHD = CGSize(width: 1920, height: 800)
+        #expect(QualityCap.autoLabel(choice: .auto, pictureSize: .zero) == "Auto")
+        #expect(QualityCap.autoLabel(choice: .auto, pictureSize: fullHD) == "Auto (1080p)")
+        #expect(QualityCap.autoLabel(choice: .auto, pictureSize: CGSize(width: 854, height: 356)) == "Auto (480p)")
+        #expect(QualityCap.autoLabel(choice: .p720, pictureSize: fullHD) == "Auto")
+    }
+
     @Test @MainActor func theDeviceKeepsTheChoice() throws {
         let suite = "QualityCapTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
