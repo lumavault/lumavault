@@ -6,6 +6,7 @@ import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create
 import type {
   DownloadJobRow,
   DownloadTarget,
+  RedownloadReasonValue,
 } from '#/data/cinema/download-job/types.js'
 import { markDownloadJobUnavailable } from '#/data/cinema/download-job/update-unranked-download-job.js'
 import type { QualityPresetValue } from '#/data/cinema/media-file/types.js'
@@ -93,6 +94,7 @@ export async function replacementAudioChoice(
 export async function queueRedownload(
   ctx: ModuleContext,
   input: RedownloadInput,
+  reason: Exclude<RedownloadReasonValue, 'missing_audio'>,
   onCreated?: (tx: DbOrTx, job: DownloadJobRow) => Promise<void>,
 ): Promise<RedownloadOutcome> {
   const settings = await loadQualitySettings(ctx.db)
@@ -151,6 +153,7 @@ export async function queueRedownload(
             ),
       episodeTitle: input.episodeTitle,
       kind: 'redownload',
+      redownloadReason: reason,
       priority: REDOWNLOAD_JOB_PRIORITY,
       mode: 'when_ready',
       ...audioChoice,
@@ -167,7 +170,7 @@ export async function queueRedownload(
         results === null
           ? noLookupRedownloadReason
           : noReleaseAtTargetReason(preset)
-      job = (await markDownloadJobUnavailable(tx, job.id, error))!
+      job = (await markDownloadJobUnavailable(tx, job.id, job, error))!
       await createDownloadJobEvents(tx, [
         { jobId: job.id, kind: 'unavailable', details: { error } },
       ])

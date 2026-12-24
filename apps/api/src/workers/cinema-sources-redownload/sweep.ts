@@ -112,7 +112,7 @@ function queueFile(
   ctx: ModuleContext,
   file: RedownloadableMediaFile,
 ): Promise<RedownloadOutcome> {
-  return queueRedownload(ctx, file, (tx, job) =>
+  return queueRedownload(ctx, file, 'conversion_rule', (tx, job) =>
     setMediaFileBackfillState(
       tx,
       file.mediaFileId,

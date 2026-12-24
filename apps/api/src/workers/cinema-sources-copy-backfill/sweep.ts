@@ -108,13 +108,17 @@ export async function backfillCopies(
       }
       asked += 1
       // The file's backfill state is set with its job, so a job is never made without it.
-      const outcome = await queueRedownload(ctx, file, (tx, job) =>
-        setMediaFileBackfillState(
-          tx,
-          file.mediaFileId,
-          job.status === 'unavailable' ? 'failed' : 'queued',
-          'missing_copies',
-        ),
+      const outcome = await queueRedownload(
+        ctx,
+        file,
+        'missing_copies',
+        (tx, job) =>
+          setMediaFileBackfillState(
+            tx,
+            file.mediaFileId,
+            job.status === 'unavailable' ? 'failed' : 'queued',
+            'missing_copies',
+          ),
       )
       if (outcome.kind !== 'created') {
         summary.waiting += 1

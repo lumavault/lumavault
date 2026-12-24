@@ -7,16 +7,20 @@ import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog
 import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { cn } from '@lumavault/ui/lib/utils'
+import type { TitleAudio } from '#/components/sources/audio-language-dialog'
 import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import {
   groupRequests,
+  isEndedStep,
   seriesCountLabel,
   seriesStatusSummary,
   useCancelMyRequest,
+  type RequestGroup,
   type SeriesRequestGroup,
 } from '#/components/sources/my-requests'
 import { RowActions, StepText } from '#/components/sources/request-row-actions'
 import { SeriesRequestsDialog } from '#/components/sources/series-requests-dialog'
+import { useRequestStatuses } from '#/components/sources/use-request-status'
 import { TitleArt } from '#/components/title/title-art'
 import { CheckIcon, ChevronRightIcon } from 'lucide-react'
 
@@ -24,11 +28,13 @@ const POSTER_CLASS = 'w-11 shrink-0 sm:w-12'
 
 function MovieRequestRow({
   request,
+  audio,
   pendingId,
   onCancel,
   onDismiss,
 }: {
   request: MyRequest
+  audio: TitleAudio | undefined
   pendingId: string | undefined
   onCancel: (request: MyRequest, label: string) => void
   onDismiss: (request: MyRequest) => void
@@ -66,6 +72,7 @@ function MovieRequestRow({
       <div className="flex flex-wrap items-center gap-2">
         <RowActions
           request={request}
+          audio={audio}
           label={label}
           busy={pendingId === request.id}
           onCancel={() => onCancel(request, label)}
@@ -127,16 +134,30 @@ function SeriesRequestRow({
   )
 }
 
+// One ended request stands for its whole group, since every episode of a show has the same audio.
+function endedTargetOf(group: RequestGroup) {
+  const requests = group.kind === 'movie' ? [group.request] : group.episodes
+  return requests.find(({ step }) => isEndedStep(step))?.target
+}
+
 // The viewer's requests, newest first, with each series opening a compact season and episode dialog.
 export function RequestsList({ requests }: { requests: MyRequest[] }) {
   const { cancel, pendingId } = useCancelMyRequest()
+  const groups = groupRequests(requests)
+  // Tells Request again whether the title still needs its main audio chosen.
+  const statuses = useRequestStatuses(
+    groups.flatMap((group) => endedTargetOf(group) ?? []),
+  )
+  const audioOf = (group: RequestGroup) => {
+    const target = endedTargetOf(group)
+    return target && statuses.audioOf(target)
+  }
   const [openSeriesId, setOpenSeriesId] = React.useState<number>()
   const [confirming, setConfirming] = React.useState<{
     request: MyRequest
     label: string
   }>()
 
-  const groups = groupRequests(requests)
   const openSeries = groups.find(
     (group): group is SeriesRequestGroup =>
       group.kind === 'series' && group.tmdbSeriesId === openSeriesId,
@@ -154,6 +175,7 @@ export function RequestsList({ requests }: { requests: MyRequest[] }) {
             <MovieRequestRow
               key={group.request.id}
               request={group.request}
+              audio={audioOf(group)}
               pendingId={pendingId}
               onCancel={handleCancel}
               onDismiss={handleDismiss}
@@ -170,6 +192,7 @@ export function RequestsList({ requests }: { requests: MyRequest[] }) {
 
       <SeriesRequestsDialog
         series={openSeries}
+        audio={openSeries && audioOf(openSeries)}
         pendingId={pendingId}
         onClose={() => setOpenSeriesId(undefined)}
         onCancel={handleCancel}

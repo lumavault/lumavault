@@ -55,6 +55,7 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     originalLanguage: null,
     audioLanguage: null,
     requestedAudioLanguage: null,
+    redownloadReason: null,
     whenAudioMissing: 'fall_back_to_english',
     audioCheck: true,
     attempts: 0,

@@ -4,6 +4,7 @@ import type {
   cinemaDownloadJobStatus,
   cinemaDownloadStep,
   cinemaMissingAudio,
+  cinemaRedownloadReason,
   cinemaRequestMode,
   cinemaRequestPriority,
   StoredCandidate,
@@ -25,6 +26,10 @@ export type MissingAudioValue = (typeof cinemaMissingAudio.enumValues)[number]
 /** request, upgrade, or redownload, in claim order. */
 export type DownloadJobKindValue =
   (typeof cinemaDownloadJobKind.enumValues)[number]
+
+/** conversion_rule, missing_audio, or missing_copies. */
+export type RedownloadReasonValue =
+  (typeof cinemaRedownloadReason.enumValues)[number]
 
 export type DownloadJobStatusValue =
   (typeof cinemaDownloadJobStatus.enumValues)[number]
@@ -54,6 +59,8 @@ export interface NewDownloadJob {
   stillPath?: string | null
   /** Omitted for a viewer's request. */
   kind?: DownloadJobKindValue
+  /** Set for a re-download only. */
+  redownloadReason?: RedownloadReasonValue
   priority: RequestPriorityValue
   mode: RequestModeValue
   /** ISO 639-1 audio language the viewer asked for; omitted for the title's original language. */

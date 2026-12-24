@@ -31,6 +31,7 @@ import {
 } from '#/lib/storage-gateway.js'
 import type { TmdbClient } from '#/lib/tmdb/index.js'
 import {
+  DELETE_BATCH_MAX_IDS,
   SUBTITLE_MAX_BYTES,
   SUBTITLE_RELEASE_DELAY_MS,
 } from '#/routers/cinema/constants.js'
@@ -52,7 +53,7 @@ import {
 } from '#test/support/gateway.js'
 import { captureLogs } from '#test/support/logs.js'
 import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
   afterAll,
@@ -370,7 +371,7 @@ describe('subtitle permissions', () => {
       ).toBe(expected)
       expect(
         await codeOf(
-          client.deleteSubtitleTrack({ subtitleTrackId: randomUUID() }),
+          client.deleteSubtitleTracks({ subtitleTrackIds: [randomUUID()] }),
         ),
       ).toBe(expected)
     }
@@ -433,7 +434,7 @@ describe('subtitle permissions', () => {
   })
 })
 
-describe('AddSubtitleTrack, ListSubtitleTracks, and DeleteSubtitleTrack', () => {
+describe('AddSubtitleTrack, ListSubtitleTracks, and DeleteSubtitleTracks', () => {
   it('adds tracks with normalized languages, allows empty labels, and stays idempotent on retry', async () => {
     const { file } = await addMp4()
     const admin = cinemaClient(app, superAdmin.headers)
@@ -610,7 +611,7 @@ describe('AddSubtitleTrack, ListSubtitleTracks, and DeleteSubtitleTrack', () => 
     const admin = cinemaClient(app, superAdmin.headers)
 
     const before = Date.now()
-    await admin.deleteSubtitleTrack({ subtitleTrackId: trackId })
+    await admin.deleteSubtitleTracks({ subtitleTrackIds: [trackId] })
     expect(await getSubtitleTrackById(database.db, trackId)).toBeNull()
     expect(
       (await admin.listSubtitleTracks({ mediaFileId: file.id })).tracks,
@@ -630,24 +631,87 @@ describe('AddSubtitleTrack, ListSubtitleTracks, and DeleteSubtitleTrack', () => 
 
     // Deleting an already-deleted or unknown track succeeds.
     await expect(
-      admin.deleteSubtitleTrack({ subtitleTrackId: trackId }),
+      admin.deleteSubtitleTracks({ subtitleTrackIds: [trackId] }),
     ).resolves.toEqual(expect.objectContaining({}))
     await expect(
-      admin.deleteSubtitleTrack({ subtitleTrackId: randomUUID() }),
+      admin.deleteSubtitleTracks({ subtitleTrackIds: [randomUUID()] }),
     ).resolves.toEqual(expect.objectContaining({}))
+  })
+
+  it('deletes several subtitle tracks in one call and rejects a bad list without deleting', async () => {
+    const { file } = await addMp4()
+    const subs = [
+      await uploadSubtitle({ mediaFileId: file.id, language: 'en' }),
+      await uploadSubtitle({ mediaFileId: file.id, language: 'es' }),
+      await uploadSubtitle({ mediaFileId: file.id, language: 'fr' }),
+    ]
+    const trackIds: string[] = []
+    for (const sub of subs) {
+      trackIds.push((await sub.call()).track!.id)
+    }
+    const admin = cinemaClient(app, superAdmin.headers)
+
+    expect(
+      await codeOf(
+        admin.deleteSubtitleTracks({
+          subtitleTrackIds: [trackIds[0]!, 'not-a-uuid'],
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(admin.deleteSubtitleTracks({ subtitleTrackIds: [] })),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(
+        admin.deleteSubtitleTracks({
+          subtitleTrackIds: Array.from(
+            { length: DELETE_BATCH_MAX_IDS + 1 },
+            () => randomUUID(),
+          ),
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      (await admin.listSubtitleTracks({ mediaFileId: file.id })).tracks,
+    ).toHaveLength(3)
+
+    // An unknown ID in the list is skipped, and a repeated one is deleted once.
+    await admin.deleteSubtitleTracks({
+      subtitleTrackIds: [
+        trackIds[0]!,
+        trackIds[1]!,
+        trackIds[0]!,
+        randomUUID(),
+      ],
+    })
+
+    const left = await admin.listSubtitleTracks({ mediaFileId: file.id })
+    expect(left.tracks.map((track) => track.id)).toEqual([trackIds[2]])
+    const pending = await database.db
+      .select()
+      .from(cinemaPendingReleases)
+      .where(
+        inArray(
+          cinemaPendingReleases.objectId,
+          subs.map((sub) => sub.objectId),
+        ),
+      )
+    expect(pending.map((row) => row.objectId).sort()).toEqual(
+      [subs[0]!.objectId, subs[1]!.objectId].sort(),
+    )
   })
 })
 
 describe('cleanup on media file delete and replacement', () => {
-  it('releases all attached subtitle objects when DeleteMediaFile runs', async () => {
+  it('releases all attached subtitle objects when DeleteMediaFiles runs', async () => {
     const { file } = await addMp4('delete-with-subs.mp4')
     const sub1 = await uploadSubtitle({ mediaFileId: file.id, language: 'en' })
     const sub2 = await uploadSubtitle({ mediaFileId: file.id, language: 'es' })
     await sub1.call()
     await sub2.call()
 
-    await cinemaClient(app, superAdmin.headers).deleteMediaFile({
-      mediaFileId: file.id,
+    await cinemaClient(app, superAdmin.headers).deleteMediaFiles({
+      mediaFileIds: [file.id],
     })
 
     expect(gateway.objects.has(file.objectId)).toBe(false)

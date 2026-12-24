@@ -1,9 +1,8 @@
+import { getAudioTracksByMediaFileIds } from '#/data/cinema/audio/get-audio-tracks.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
+import { countActiveRedownloads } from '#/data/cinema/download-job/get-download-job.js'
 import { getUpgradableMediaFiles } from '#/data/cinema/media-file/get-upgradable-media-file.js'
-import type {
-  QualityPresetValue,
-  UpgradableMediaFile,
-} from '#/data/cinema/media-file/types.js'
+import type { QualityPresetValue } from '#/data/cinema/media-file/types.js'
 import { setMediaFileUpgradeCheckedAt } from '#/data/cinema/media-file/update-media-file.js'
 import { deletePendingRelease } from '#/data/cinema/pending-release/delete-pending-release.js'
 import { getDuePendingReleaseObjectIds } from '#/data/cinema/pending-release/get-pending-release.js'
@@ -11,19 +10,23 @@ import { createQualitySettingsIfMissing } from '#/data/cinema/quality-settings/c
 import { getQualitySettings } from '#/data/cinema/quality-settings/get-quality-settings.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
 import {
-  isHigherPreset,
+  isKnownToLack,
   isThin4k,
   matchPreset,
+  offersMissingAudio,
   rankCandidates,
   STORED_CANDIDATE_COUNT,
   type AddonCandidate,
-  type LadderPreset,
 } from '#/lib/addons/index.js'
+import { wantedAudio } from '#/routers/cinema-sources/replacement-audio.js'
 import type { ModuleContext } from '#/server/modules.js'
 import { episodeDisplayTitle } from '#/services/cinema-library/index.js'
 import {
   candidateContextFor,
   fetchSourceStreams,
+  meetsPreset,
+  MISSING_AUDIO_MIN_PRESET,
+  REDOWNLOAD_JOB_PRIORITY,
   replacementAudioChoice,
   tmdbClientFor,
   toStoredCandidate,
@@ -35,12 +38,15 @@ import {
 import { evictionShouldStart } from '#/workers/cinema-sources-eviction/index.js'
 
 import {
+  MISSING_AUDIO_ACTIVE_CAP,
+  MISSING_AUDIO_MAX_AGE_MS,
   RELEASE_BATCH_SIZE,
   UPGRADE_BATCH_SIZE,
   UPGRADE_CHECK_INTERVAL_MS,
   UPGRADE_JOB_PRIORITY,
   UPGRADE_MAX_FILE_AGE_MS,
 } from './constants.js'
+import { climbs, planFiles, type PlannedFile } from './plan.js'
 
 export interface UpgradeSweepSummary {
   /** Objects of replaced copies deleted this pass. */
@@ -51,6 +57,8 @@ export interface UpgradeSweepSummary {
   checked: number
   /** Upgrade jobs created. */
   queued: number
+  /** Re-downloads created for an audio language the stored copy lacks. */
+  queuedAudio: number
   /** Files left for a later pass because no source answered. */
   waiting: number
   failed: number
@@ -63,12 +71,12 @@ export interface UpgradeSweepOptions {
   onError?: (err: unknown) => void
 }
 
-type FileOutcome = 'queued' | 'checked' | 'waiting'
+type FileOutcome = 'queued' | 'queuedAudio' | 'checked' | 'waiting'
 
 /**
  * Runs one pass: releases replaced copies whose links have expired, then, unless the library
- * is at the eviction threshold, queues an upgrade job for each downloaded file below the
- * upgrade preset that a source offers a better copy of.
+ * is at the eviction threshold, queues a job for each downloaded file that lacks a wanted audio
+ * language or is below the upgrade preset, and that a source offers a better copy of.
  */
 export async function upgradeLowCopies(
   ctx: ModuleContext,
@@ -80,6 +88,7 @@ export async function upgradeLowCopies(
     paused: false,
     checked: 0,
     queued: 0,
+    queuedAudio: 0,
     waiting: 0,
     failed: 0,
   }
@@ -115,25 +124,40 @@ export async function upgradeLowCopies(
     return summary
   }
   const at = now()
-  const files = await getUpgradableMediaFiles(ctx.db, {
+  const window = {
     upgradePreset: settings.upgradePreset,
     addedAfter: new Date(at.getTime() - UPGRADE_MAX_FILE_AGE_MS),
+    audioAfter: new Date(at.getTime() - MISSING_AUDIO_MAX_AGE_MS),
+  }
+  const files = await getUpgradableMediaFiles(ctx.db, {
+    ...window,
     checkedBefore: new Date(at.getTime() - UPGRADE_CHECK_INTERVAL_MS),
-    limit: options.batchSize ?? UPGRADE_BATCH_SIZE,
   })
-  for (const file of files) {
+  let audioRoom =
+    MISSING_AUDIO_ACTIVE_CAP -
+    (await countActiveRedownloads(ctx.db, 'missing_audio'))
+  const planned = planFiles(
+    files,
+    await getAudioTracksByMediaFileIds(
+      ctx.db,
+      files.map((file) => file.mediaFileId),
+    ),
+    { ...window, searchAudio: audioRoom > 0 },
+  ).slice(0, options.batchSize ?? UPGRADE_BATCH_SIZE)
+  for (const plan of planned) {
     if (options.shouldStop?.()) {
       break
     }
+    if (plan.missing && audioRoom <= 0) {
+      continue
+    }
     try {
-      const outcome = await upgradeFile(
-        ctx,
-        file,
-        settings.upgradePreset,
-        now(),
-      )
+      const outcome = await searchFile(ctx, plan, settings.upgradePreset, now())
       summary[outcome] += 1
-      if (outcome === 'queued') {
+      if (outcome === 'queuedAudio') {
+        audioRoom -= 1
+      }
+      if (outcome === 'queued' || outcome === 'queuedAudio') {
         summary.checked += 1
       }
     } catch (err) {
@@ -145,14 +169,15 @@ export async function upgradeLowCopies(
 }
 
 /**
- * Asks every enabled source for the file's title and queues a job with no requests when one
- * offers a copy at a higher preset. The job asks for the title's main audio language and never
- * falls back to another one. The check time is recorded whether or not a job is made,
+ * Asks every enabled source for the file's title and queues a job with no requests for the best
+ * replacement: a re-download from releases that promise the language the file lacks, or else an
+ * upgrade from ones at a higher preset. The job asks for the title's main audio language and
+ * never falls back to another one. The check time is recorded whether or not a job is made,
  * but not when no source answered, so the file is tried again next pass.
  */
-async function upgradeFile(
+async function searchFile(
   ctx: ModuleContext,
-  file: UpgradableMediaFile,
+  { file, missing, upgradable, keptSecond }: PlannedFile,
   upgradePreset: QualityPresetValue,
   now: Date,
 ): Promise<FileOutcome> {
@@ -169,33 +194,58 @@ async function upgradeFile(
     }
   }
   const audioChoice = await replacementAudioChoice(ctx.db, file.target)
+  let withAudio: AddonCandidate[] = []
   let better: AddonCandidate[] = []
   let originalLanguage: string | null = null
   if (sourceOf.size > 0) {
-    const context = await candidateContextFor(
-      ctx.db,
-      tmdbClientFor(ctx),
-      file.target,
-      { preset: upgradePreset },
-      audioChoice,
-    )
-    originalLanguage = context.originalLanguage
     // The stored copy's own duration judges sizes better than the TMDB runtime.
     const runtimeMinutes = Number(file.durationMs) / 60_000
-    better = rankCandidates([...sourceOf.keys()], {
-      ...context,
+    const context = {
+      ...(await candidateContextFor(
+        ctx.db,
+        tmdbClientFor(ctx),
+        file.target,
+        { preset: upgradePreset },
+        audioChoice,
+      )),
       runtimeMinutes,
-    })
+    }
+    originalLanguage = context.originalLanguage
+    const wanted = wantedAudio(audioChoice.audioLanguage, originalLanguage)
+    const ranked = rankCandidates([...sourceOf.keys()], context)
       .candidates.filter((r) => r.verdict.kind !== 'dropped')
       .map((r) => r.candidate)
-      .filter((c) => climbs(matchPreset(c, runtimeMinutes), file.matchedPreset))
-      // The file plays already, so a slow 4K torrent waits for more seeders.
-      .filter((c) => !isThin4k(c))
-      .slice(0, STORED_CANDIDATE_COUNT)
+      .filter((c) => !isKnownToLack(c, context, wanted.main))
+    if (missing) {
+      withAudio = ranked.filter(
+        (c) =>
+          offersMissingAudio(c, context, missing) &&
+          !isKnownToLack(c, context, wanted[missing]) &&
+          meetsPreset(
+            matchPreset(c, runtimeMinutes) ?? 'play_now',
+            MISSING_AUDIO_MIN_PRESET,
+          ),
+      )
+    }
+    if (upgradable) {
+      better = ranked
+        .filter((c) =>
+          climbs(matchPreset(c, runtimeMinutes), file.matchedPreset),
+        )
+        // It would be refused once downloaded, on every check.
+        .filter((c) => !isKnownToLack(c, context, keptSecond))
+        // The file plays already, so a slow 4K torrent waits for more seeders.
+        .filter((c) => !isThin4k(c))
+    }
   }
 
+  const forAudio = withAudio.length > 0
+  const chosen = (forAudio ? withAudio : better).slice(
+    0,
+    STORED_CANDIDATE_COUNT,
+  )
   let outcome: FileOutcome = 'checked'
-  if (better.length > 0) {
+  if (chosen.length > 0) {
     const job = await createDownloadJobIfNoneActive(ctx.db, {
       target: file.target,
       displayTitle:
@@ -207,29 +257,23 @@ async function upgradeFile(
               file.target.episodeNumber,
             ),
       episodeTitle: file.episodeTitle,
-      kind: 'upgrade',
-      priority: UPGRADE_JOB_PRIORITY,
+      ...(forAudio
+        ? {
+            kind: 'redownload',
+            redownloadReason: 'missing_audio',
+            priority: REDOWNLOAD_JOB_PRIORITY,
+          }
+        : { kind: 'upgrade', priority: UPGRADE_JOB_PRIORITY }),
       mode: 'when_ready',
       ...audioChoice,
       // Ranked here rather than by the candidate worker, so the job needs it for its audio check.
       originalLanguage,
-      candidates: better.map((c) => toStoredCandidate(sourceOf.get(c)!, c)),
+      candidates: chosen.map((c) => toStoredCandidate(sourceOf.get(c)!, c)),
     })
     if (job) {
-      outcome = 'queued'
+      outcome = forAudio ? 'queuedAudio' : 'queued'
     }
   }
   await setMediaFileUpgradeCheckedAt(ctx.db, file.mediaFileId, now)
   return outcome
-}
-
-// Only climbing presets is an upgrade. A stored Play now copy is below every ladder preset.
-function climbs(
-  candidate: LadderPreset | null,
-  stored: QualityPresetValue,
-): boolean {
-  if (candidate === null) {
-    return false
-  }
-  return stored === 'play_now' || isHigherPreset(candidate, stored)
 }

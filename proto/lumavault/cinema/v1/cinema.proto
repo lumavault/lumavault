@@ -160,9 +160,11 @@ service CinemaService {
   // If that movie or episode already has an original file, the old file is replaced and freed.
   rpc MatchMediaFile(MatchMediaFileRequest) returns (MatchMediaFileResponse);
 
-  // Deletes a media file and releases its stored object. Deleting an already-deleted file
-  // succeeds. Titles with no remaining files disappear from browse while keeping progress.
-  rpc DeleteMediaFile(DeleteMediaFileRequest) returns (DeleteMediaFileResponse);
+  // Deletes media files and releases their stored objects. Every file is tried, so one that
+  // fails does not stop the rest, and the response says which were deleted and which failed.
+  // An already-deleted file counts as deleted. Titles with no remaining files disappear from
+  // browse while keeping progress.
+  rpc DeleteMediaFiles(DeleteMediaFilesRequest) returns (DeleteMediaFilesResponse);
 
   // Finishes a shared-library Cinema upload reservation, verifies the stored object is valid
   // WebVTT with MIME type text/vtt, and attaches it as a subtitle track on a media file.
@@ -173,9 +175,9 @@ service CinemaService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Deletes a subtitle track and releases its stored object. Deleting an already-deleted
-  // track succeeds.
-  rpc DeleteSubtitleTrack(DeleteSubtitleTrackRequest) returns (DeleteSubtitleTrackResponse);
+  // Deletes subtitle tracks and releases their stored objects. Either every track is deleted
+  // or none is. An already-deleted track counts as deleted.
+  rpc DeleteSubtitleTracks(DeleteSubtitleTracksRequest) returns (DeleteSubtitleTracksResponse);
 }
 
 // Shared references and progress.
@@ -1079,11 +1081,24 @@ message MatchMediaFileResponse {
   bool replaced_existing = 2;
 }
 
-message DeleteMediaFileRequest {
-  string media_file_id = 1;
+message DeleteMediaFilesRequest {
+  // Between 1 and 500 media file IDs. Repeated IDs are deleted once.
+  repeated string media_file_ids = 1;
 }
 
-message DeleteMediaFileResponse {}
+message DeleteMediaFilesResponse {
+  // IDs that are gone after the call, including ones that were already deleted.
+  repeated string deleted_media_file_ids = 1;
+  // One entry per file that could not be deleted. Those files are still in the library.
+  repeated MediaFileDeleteFailure failures = 2;
+}
+
+// Why one media file in a DeleteMediaFiles call was not deleted.
+message MediaFileDeleteFailure {
+  string media_file_id = 1;
+  // Reason in words meant for the caller.
+  string message = 2;
+}
 
 message AddSubtitleTrackRequest {
   string media_file_id = 1;
@@ -1115,11 +1130,12 @@ message ListSubtitleTracksResponse {
   repeated SubtitleTrack tracks = 1;
 }
 
-message DeleteSubtitleTrackRequest {
-  string subtitle_track_id = 1;
+message DeleteSubtitleTracksRequest {
+  // Between 1 and 500 subtitle track IDs. Repeated IDs are deleted once.
+  repeated string subtitle_track_ids = 1;
 }
 
-message DeleteSubtitleTrackResponse {}
+message DeleteSubtitleTracksResponse {}
 
 // Typed Connect error detail messages.
 

@@ -513,7 +513,7 @@ describe('backfill reason migration', () => {
   it('gives every file the old-rule sweep touched its reason', async () => {
     const legacy = await createEmptyTestDatabase()
     try {
-      await migrateBefore(legacy, 'cinema', '0053_media_file_backfill_reason')
+      await migrateBefore(legacy, 'cinema', '0054_media_file_backfill_reason')
       await legacy.pool.query(
         `insert into cinema.media_files
            (filename, container, backfill_state, failed_copy_kinds, pending_copy_kinds)

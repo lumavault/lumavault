@@ -57,6 +57,14 @@ export const cinemaDownloadJobKind = cinemaSchema.enum('download_job_kind', [
   'redownload',
 ])
 
+// Why a re-download was queued: the stored copy was made by an older conversion rule, or it
+// lacks an audio language its title wants, or it lacks quality copies.
+export const cinemaRedownloadReason = cinemaSchema.enum('redownload_reason', [
+  'conversion_rule',
+  'missing_audio',
+  'missing_copies',
+])
+
 // What the downloader last reported doing with a job. Steps the API works out from other
 // columns, such as finding a copy or waiting in line, are not stored.
 export const cinemaDownloadStep = cinemaSchema.enum('download_step', [
@@ -149,6 +157,8 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // Relative TMDB still path for an episode, saved at request time. Null for a movie or when unknown.
     stillPath: text('still_path'),
     kind: cinemaDownloadJobKind('kind').notNull().default('request'),
+    // Null for other kinds, and for re-downloads queued before reasons were stored.
+    redownloadReason: cinemaRedownloadReason('redownload_reason'),
     // Highest priority among the job's requests.
     priority: cinemaRequestPriority('priority').notNull(),
     status: cinemaDownloadJobStatus('status').notNull().default('queued'),
@@ -159,10 +169,10 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     originalLanguage: text('original_language'),
     // The audio language (ISO 639-1) the job downloads in, null to use the original language.
     // Viewers who join later share it. It changes when the job falls back to the original
-    // language or English.
+    // language or English, and when the title's main audio changes while the job is queued.
     audioLanguage: text('audio_language'),
     // The title's main audio language when the job was queued, null for the original language.
-    // Unlike audio language it never changes, even when the job falls back.
+    // Unlike audio language it stays when the job falls back.
     requestedAudioLanguage: text('requested_audio_language'),
     whenAudioMissing: cinemaMissingAudio('when_audio_missing')
       .notNull()

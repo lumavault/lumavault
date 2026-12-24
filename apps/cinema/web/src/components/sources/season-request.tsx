@@ -24,9 +24,10 @@ export function SeasonRequest({
   disabled?: boolean
 }) {
   const { request, isPending } = useRequestTitle()
-  const episodeStatuses = episodeNumbers.map((episodeNumber) =>
-    statuses.statusOf(episodeTarget(tmdbSeriesId, seasonNumber, episodeNumber)),
+  const targets = episodeNumbers.map((episodeNumber) =>
+    episodeTarget(tmdbSeriesId, seasonNumber, episodeNumber),
   )
+  const episodeStatuses = targets.map(statuses.statusOf)
   const loaded = episodeStatuses.every((status) => status !== undefined)
   const ready = episodeStatuses.filter(
     (status) => status === RequestStatus.READY,
@@ -47,12 +48,15 @@ export function SeasonRequest({
         <RequestControl
           size="sm"
           status={RequestStatus.NOT_REQUESTED}
+          kind="series"
+          // Every episode carries the show's audio.
+          audio={targets[0] && statuses.audioOf(targets[0])}
           disabled={isPending || disabled}
           label={seasonLabel(seasonNumber)}
-          onRequest={(audio) =>
+          onRequest={(audioLanguage) =>
             request(
               { case: 'season', value: { tmdbSeriesId, seasonNumber } },
-              audio,
+              audioLanguage,
             )
           }
         />

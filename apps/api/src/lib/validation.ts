@@ -26,6 +26,15 @@ export function requiredUuidSchema(field: string) {
     )
 }
 
+/** Schema for a repeated field of one to max UUIDs, with repeats dropped. */
+export function requiredUuidListSchema(field: string, max: number) {
+  return z
+    .array(z.uuid(`${field} must all be valid IDs`))
+    .min(1, `${field} is required`)
+    .max(max, `${field} must have at most ${max} entries`)
+    .transform((ids) => [...new Set(ids)])
+}
+
 /** Schema for a required, trimmed absolute URL string field. */
 export function requiredUrlSchema(field: string) {
   return z

@@ -22,8 +22,27 @@ export async function listAudioTracksByMediaFileId(
     .select()
     .from(cinemaAudioTracks)
     .where(eq(cinemaAudioTracks.mediaFileId, uuid(mediaFileId)))
-    .orderBy(desc(cinemaAudioTracks.isDefault), asc(cinemaAudioTracks.streamIndex))
+    .orderBy(
+      desc(cinemaAudioTracks.isDefault),
+      asc(cinemaAudioTracks.streamIndex),
+    )
     .catch(noRowsOnBadUuid)
+}
+
+/** The audio tracks of the given media files, by media file ID. Files without any are left out. */
+export async function getAudioTracksByMediaFileIds(
+  db: DbOrTx,
+  mediaFileIds: string[],
+): Promise<Map<string, AudioTrackRow[]>> {
+  const rows = await db
+    .select()
+    .from(cinemaAudioTracks)
+    .where(inArray(cinemaAudioTracks.mediaFileId, mediaFileIds))
+  const byFile = new Map<string, AudioTrackRow[]>()
+  for (const row of rows) {
+    byFile.set(row.mediaFileId, [...(byFile.get(row.mediaFileId) ?? []), row])
+  }
+  return byFile
 }
 
 /**

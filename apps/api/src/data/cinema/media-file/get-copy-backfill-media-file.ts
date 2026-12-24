@@ -38,7 +38,11 @@ export async function getCopyBackfillMediaFiles(
         gte(f.conversionRuleVersion, filter.ruleVersion),
         or(
           isNull(f.backfillState),
-          and(eq(f.backfillState, 'done'), eq(f.backfillReason, 'old_rule')),
+          // No reason means a re-download for a missing audio language, not one for copies.
+          and(
+            eq(f.backfillState, 'done'),
+            or(isNull(f.backfillReason), eq(f.backfillReason, 'old_rule')),
+          ),
         ),
         or(
           isNull(f.pendingCopiesUntil),

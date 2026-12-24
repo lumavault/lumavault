@@ -214,11 +214,13 @@ async function queueJob(options: {
   audioLanguage?: string | null
   audioCheck?: boolean
   kind?: 'request' | 'upgrade' | 'redownload'
+  redownloadReason?: 'conversion_rule' | 'missing_audio'
 }): Promise<string> {
   const [row] = await ctx.db
     .insert(cinemaDownloadJobs)
     .values({
       kind: options.kind,
+      redownloadReason: options.redownloadReason,
       tmdbMovieId: options.episode
         ? null
         : (options.tmdbMovieId ?? MOVIE_TMDB_ID),
@@ -1627,8 +1629,8 @@ describe('swapping in an upgraded copy', () => {
       const task = await claim()
       const objectId = await store(task)
 
-      await cinemaClient(admin.headers).deleteMediaFile({
-        mediaFileId: old.file.id,
+      await cinemaClient(admin.headers).deleteMediaFiles({
+        mediaFileIds: [old.file.id],
       })
       expect((await jobRow(jobId)).status).toBe('cancelled')
 
@@ -1947,6 +1949,174 @@ describe('swapping in an upgraded copy', () => {
         expect(files.map((f) => f.id)).toEqual([storedId])
       },
     )
+  })
+
+  describe('replacing a copy that lacks a language', () => {
+    const PACK: StoredCandidate = {
+      sourceId: '00000000-0000-4000-8000-000000000001',
+      sourceName: 'Test Source',
+      streamTitle: 'Dual Audio pack',
+      transport: 'bittorrent',
+      infoHash: 'a'.repeat(40),
+      trackers: [],
+      sizeBytes: 2_000_000,
+      packScope: 'season',
+    }
+    const SPARE = { ...PACK, infoHash: 'b'.repeat(40) }
+
+    // Stores an episode of a Japanese show, then starts a re-download of it from PACK.
+    async function startReplacement(
+      stored: string[],
+      preset = QualityPreset.QUALITY_PRESET_4K,
+    ) {
+      await queueJob({ episode: [1, 1], originalLanguage: 'ja' })
+      const first = await claim()
+      const { mediaFileId } = await sourcesClient(
+        admin.headers,
+      ).finishDownloadJob({
+        jobId: first.jobId,
+        leaseToken: first.leaseToken,
+        objectId: await store(first),
+        quality: storedQuality(preset),
+        audioTracks: audioTracks(stored),
+      })
+      const jobId = await queueJob({
+        episode: [1, 1],
+        kind: 'redownload',
+        redownloadReason: 'missing_audio',
+        originalLanguage: 'ja',
+        candidates: [PACK, SPARE],
+      })
+      const task = await claim()
+      expect(task.jobId).toBe(jobId)
+      return { storedId: mediaFileId, jobId, task }
+    }
+
+    async function finish(
+      task: DownloadTask,
+      languages: string[],
+      preset = QualityPreset.QUALITY_PRESET_1080P,
+    ) {
+      return sourcesClient(admin.headers).finishDownloadJob({
+        jobId: task.jobId,
+        leaseToken: task.leaseToken,
+        objectId: await store(task, copyBytes(1)),
+        quality: storedQuality(preset),
+        audioTracks: audioTracks(languages),
+      })
+    }
+
+    async function lacked() {
+      const rows = await ctx.db.select().from(cinemaReleaseHistory)
+      return rows.map((r) => [
+        r.infoHash[0],
+        r.seasonNumber,
+        r.status,
+        [...r.missingAudio].sort(),
+      ])
+    }
+
+    it('takes a lower-quality copy that adds the language', async () => {
+      const { storedId, jobId, task } = await startReplacement(['ja'])
+      const res = await finish(task, ['ja', 'en'])
+      expect(res.duplicate).toBe(false)
+      expect(res.mediaFileId).not.toBe(storedId)
+      expect(await jobRow(jobId)).toMatchObject({
+        status: 'ready',
+        mediaFileId: res.mediaFileId,
+      })
+      expect(await lacked()).toEqual([['a', 1, 'good', []]])
+    })
+
+    it('refuses a copy below 1080p and moves on', async () => {
+      const { task } = await startReplacement(['ja'])
+      expect(
+        await codeOf(
+          finish(task, ['ja', 'en'], QualityPreset.QUALITY_PRESET_720P),
+        ),
+      ).toBe(Code.InvalidArgument)
+    })
+
+    it.each([
+      ['lacks it after all', ['ja'], ['en']],
+      ['has an untagged track instead', ['ja', ''], ['en']],
+      ['swaps the languages', ['en'], ['ja']],
+    ])(
+      'keeps the stored copy when the new one %s, and remembers the release for the season',
+      async (_case, languages, missing) => {
+        const { storedId, jobId, task } = await startReplacement(['ja'])
+        const waiting = await queueJob({
+          episode: [1, 2],
+          kind: 'redownload',
+          redownloadReason: 'missing_audio',
+          candidates: [PACK, SPARE],
+        })
+        const request = await queueJob({
+          episode: [1, 3],
+          candidates: [PACK, SPARE],
+        })
+
+        expect(await codeOf(finish(task, languages))).toBe(
+          Code.FailedPrecondition,
+        )
+
+        expect((await jobRow(jobId)).status).toBe('unavailable')
+        expect(await lacked()).toEqual([['a', 1, null, missing]])
+        const files = await ctx.db.select().from(cinemaMediaFiles)
+        expect(files.map((f) => f.id)).toEqual([storedId])
+        // Only episodes waiting for a language drop the release.
+        expect((await jobRow(waiting)).candidates).toEqual([SPARE])
+        expect((await jobRow(request)).candidates).toEqual([PACK, SPARE])
+      },
+    )
+
+    it('remembers a release the downloader dropped for its audio', async () => {
+      const { task } = await startReplacement(['en'])
+      await sourcesClient(admin.headers).failDownloadJob({
+        jobId: task.jobId,
+        leaseToken: task.leaseToken,
+        error: 'no ja audio',
+        kind: DownloadFailureKind.WRONG_AUDIO,
+      })
+      expect(await lacked()).toEqual([['a', 1, null, ['ja']]])
+    })
+
+    it('blames no release when a Play now race ends without a winner', async () => {
+      await queueJob({
+        episode: [1, 1],
+        mode: 'asap',
+        originalLanguage: 'ja',
+        candidates: [PACK, SPARE],
+      })
+      const task = await claim()
+      await sourcesClient(admin.headers).failDownloadJob({
+        jobId: task.jobId,
+        leaseToken: task.leaseToken,
+        error: 'no ja audio',
+        kind: DownloadFailureKind.WRONG_AUDIO,
+      })
+      expect(await lacked()).toEqual([])
+    })
+
+    it('remembers the second language a first download lacks', async () => {
+      await queueJob({
+        episode: [1, 1],
+        originalLanguage: 'ja',
+        candidates: [PACK],
+      })
+      await finish(await claim(), ['ja'])
+      expect(await lacked()).toEqual([['a', 1, 'good', ['en']]])
+    })
+
+    it('does not judge an untagged track of a first download', async () => {
+      await queueJob({
+        episode: [1, 1],
+        originalLanguage: 'ja',
+        candidates: [PACK],
+      })
+      await finish(await claim(), [''])
+      expect(await lacked()).toEqual([['a', 1, 'good', []]])
+    })
   })
 
   describe('finishing with quality copies', () => {

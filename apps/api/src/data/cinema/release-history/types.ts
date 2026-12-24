@@ -51,3 +51,10 @@ export interface RecordReleaseFailureInput extends ReleaseHistoryMetadata {
   infoHash: string
   now?: Date
 }
+
+/** Input for recording the audio languages a torrent lacks. */
+export interface RecordReleaseMissingAudioInput {
+  target: ReleaseHistoryTarget
+  infoHash: string
+  languages: string[]
+}

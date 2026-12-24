@@ -19,6 +19,7 @@ import {
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
+import { RPC_INTERNAL_MESSAGE } from '#/constants.js'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
@@ -41,6 +42,7 @@ import {
   type StoredObject,
   type UploadObjectInput,
 } from '#/lib/storage-gateway.js'
+import { DELETE_BATCH_MAX_IDS } from '#/routers/cinema/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
@@ -353,8 +355,8 @@ describe('Super-Admin access', () => {
     ],
     ['ListMediaFiles', (c) => c.listMediaFiles({})],
     [
-      'DeleteMediaFile',
-      (c) => c.deleteMediaFile({ mediaFileId: randomUUID() }),
+      'DeleteMediaFiles',
+      (c) => c.deleteMediaFiles({ mediaFileIds: [randomUUID()] }),
     ],
   ]
 
@@ -1286,7 +1288,7 @@ describe('ListMediaFiles', () => {
   })
 })
 
-describe('DeleteMediaFile', () => {
+describe('DeleteMediaFiles', () => {
   async function addMp4(filename: string, sizeBytes = 512n) {
     const upload = await prepareSharedCinemaUpload(
       superAdmin,
@@ -1301,8 +1303,8 @@ describe('DeleteMediaFile', () => {
     const file = await addMp4('unmatched.mp4', 1024n)
 
     // A Super-Admin without a household can also delete shared library files.
-    await cinemaClient(app, otherSuperAdmin.headers).deleteMediaFile({
-      mediaFileId: file.id,
+    await cinemaClient(app, otherSuperAdmin.headers).deleteMediaFiles({
+      mediaFileIds: [file.id],
     })
 
     expect(gateway.deleted).toContain(file.objectId)
@@ -1331,24 +1333,98 @@ describe('DeleteMediaFile', () => {
     const file = await addMp4('twice.mp4')
     const client = cinemaClient(app, superAdmin.headers)
 
-    await client.deleteMediaFile({ mediaFileId: file.id })
-    await expect(
-      client.deleteMediaFile({ mediaFileId: file.id }),
-    ).resolves.toEqual(expect.objectContaining({}))
-    await expect(
-      client.deleteMediaFile({ mediaFileId: randomUUID() }),
-    ).resolves.toEqual(expect.objectContaining({}))
+    await client.deleteMediaFiles({ mediaFileIds: [file.id] })
+    const unknownId = randomUUID()
+    const again = await client.deleteMediaFiles({
+      mediaFileIds: [file.id, unknownId],
+    })
+    expect(again.deletedMediaFileIds).toEqual([file.id, unknownId])
+    expect(again.failures).toEqual([])
 
-    expect(await codeOf(client.deleteMediaFile({ mediaFileId: '' }))).toBe(
+    expect(await codeOf(client.deleteMediaFiles({ mediaFileIds: [] }))).toBe(
       Code.InvalidArgument,
     )
-    expect(await codeOf(client.deleteMediaFile({ mediaFileId: '   ' }))).toBe(
+    expect(await codeOf(client.deleteMediaFiles({ mediaFileIds: [''] }))).toBe(
       Code.InvalidArgument,
     )
     expect(
-      await codeOf(client.deleteMediaFile({ mediaFileId: 'not-a-uuid' })),
+      await codeOf(client.deleteMediaFiles({ mediaFileIds: ['not-a-uuid'] })),
     ).toBe(Code.InvalidArgument)
     expect(await deleteMediaFile(database.db, 'not-a-uuid')).toBeNull()
+  })
+
+  it('deletes several files in one call and deletes a repeated ID once', async () => {
+    const first = await addMp4('batch-1.mp4')
+    const second = await addMp4('batch-2.mp4')
+    const third = await addMp4('batch-3.mp4')
+    const client = cinemaClient(app, superAdmin.headers)
+
+    const res = await client.deleteMediaFiles({
+      mediaFileIds: [first.id, second.id, first.id, third.id],
+    })
+
+    expect(res.deletedMediaFileIds).toEqual([first.id, second.id, third.id])
+    expect(res.failures).toEqual([])
+    expect((await client.listMediaFiles({})).files).toHaveLength(0)
+    for (const file of [first, second, third]) {
+      expect(gateway.objects.has(file.objectId)).toBe(false)
+    }
+  })
+
+  it('rejects more IDs than the batch limit and one bad ID without deleting anything', async () => {
+    const file = await addMp4('kept.mp4')
+    const client = cinemaClient(app, superAdmin.headers)
+
+    expect(
+      await codeOf(
+        client.deleteMediaFiles({
+          mediaFileIds: Array.from({ length: DELETE_BATCH_MAX_IDS + 1 }, () =>
+            randomUUID(),
+          ),
+        }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      await codeOf(
+        client.deleteMediaFiles({ mediaFileIds: [file.id, 'not-a-uuid'] }),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(await getMediaFileById(database.db, file.id)).not.toBeNull()
+  })
+
+  it('reports a file whose Gateway delete fails and still deletes the rest', async () => {
+    const first = await addMp4('partial-1.mp4')
+    const failing = await addMp4('partial-2.mp4')
+    const third = await addMp4('partial-3.mp4')
+    const client = cinemaClient(app, superAdmin.headers)
+    const realDelete = gateway.delete.bind(gateway)
+    const deleteSpy = vi
+      .spyOn(gateway, 'delete')
+      .mockImplementation(async (objectId) => {
+        if (objectId === failing.objectId) {
+          throw new ConnectError('gateway unavailable', Code.Unavailable)
+        }
+        return realDelete(objectId)
+      })
+
+    try {
+      const res = await client.deleteMediaFiles({
+        mediaFileIds: [first.id, failing.id, third.id],
+      })
+
+      expect(res.deletedMediaFileIds).toEqual([first.id, third.id])
+      expect(res.failures).toEqual([
+        expect.objectContaining({
+          mediaFileId: failing.id,
+          message: 'gateway unavailable',
+        }),
+      ])
+      expect(await getMediaFileById(database.db, failing.id)).not.toBeNull()
+      expect(await getMediaFileById(database.db, first.id)).toBeNull()
+      expect(await getMediaFileById(database.db, third.id)).toBeNull()
+    } finally {
+      deleteSpy.mockRestore()
+    }
   })
 
   it('releases HLS video and audio rendition objects and cascades audio_tracks rows on delete', async () => {
@@ -1395,7 +1471,7 @@ describe('DeleteMediaFile', () => {
       ],
     })
 
-    await client.deleteMediaFile({ mediaFileId: added.file!.id })
+    await client.deleteMediaFiles({ mediaFileIds: [added.file!.id] })
 
     expect(gateway.deleted).toContain(added.file!.objectId)
     expect(gateway.deleted).toContain(hlsVideoUpload.objectId)
@@ -1422,6 +1498,23 @@ describe('DeleteMediaFile', () => {
     expect(remainingTracks).toHaveLength(0)
   })
 
+  it('reports an unexpected error with a generic reason, not its own text', async () => {
+    const file = await addMp4('hidden-reason.mp4')
+    const client = cinemaClient(app, superAdmin.headers)
+    const deleteSpy = vi
+      .spyOn(gateway, 'delete')
+      .mockRejectedValueOnce(new Error('select secret from internals'))
+
+    try {
+      const res = await client.deleteMediaFiles({ mediaFileIds: [file.id] })
+      expect(res.failures.map((failure) => failure.message)).toEqual([
+        RPC_INTERNAL_MESSAGE,
+      ])
+    } finally {
+      deleteSpy.mockRestore()
+    }
+  })
+
   it('keeps the media file row when Gateway deletion fails so a retry completes cleanly', async () => {
     const file = await addMp4('retry-delete.mp4')
     const client = cinemaClient(app, superAdmin.headers)
@@ -1432,13 +1525,15 @@ describe('DeleteMediaFile', () => {
       )
 
     try {
-      expect(
-        await codeOf(client.deleteMediaFile({ mediaFileId: file.id })),
-      ).toBe(Code.Unavailable)
+      const failed = await client.deleteMediaFiles({ mediaFileIds: [file.id] })
+      expect(failed.deletedMediaFileIds).toEqual([])
+      expect(failed.failures.map((failure) => failure.mediaFileId)).toEqual([
+        file.id,
+      ])
       expect(await getMediaFileById(database.db, file.id)).not.toBeNull()
       expect(gateway.objects.has(file.objectId)).toBe(true)
 
-      await client.deleteMediaFile({ mediaFileId: file.id })
+      await client.deleteMediaFiles({ mediaFileIds: [file.id] })
       expect(await getMediaFileById(database.db, file.id)).toBeNull()
       expect(gateway.objects.has(file.objectId)).toBe(false)
 
@@ -1481,8 +1576,8 @@ describe('DeleteMediaFile', () => {
     expect(continueWatchingOf(beforeHome)).toHaveLength(1)
     expect(cwMovie(continueWatchingOf(beforeHome)[0])?.available).toBe(true)
 
-    await cinemaClient(app, superAdmin.headers).deleteMediaFile({
-      mediaFileId: file.id,
+    await cinemaClient(app, superAdmin.headers).deleteMediaFiles({
+      mediaFileIds: [file.id],
     })
 
     expect(gateway.objects.has(file.objectId)).toBe(false)
@@ -1613,7 +1708,7 @@ describe('DeleteMediaFile', () => {
     })
 
     // Deleting episode 2 keeps it on the series page, marked not available.
-    await admin.deleteMediaFile({ mediaFileId: file2.id })
+    await admin.deleteMediaFiles({ mediaFileIds: [file2.id] })
     const partial = await viewer.getSeries({ seriesId: series!.id })
     expect(partial.series?.totalEpisodeCount).toBe(2)
     expect(partial.series?.watchedEpisodeCount).toBe(1)
@@ -1650,7 +1745,7 @@ describe('DeleteMediaFile', () => {
 
     // Deleting the last episode hides the entire series from library lists, but Continue
     // Watching still shows the episode the viewer is on.
-    await admin.deleteMediaFile({ mediaFileId: file1.id })
+    await admin.deleteMediaFiles({ mediaFileIds: [file1.id] })
     const afterHome = await viewer.getHome({})
     expect(afterHome.heroes).toHaveLength(0)
     expect(continueWatchingOf(afterHome)).toHaveLength(1)
@@ -1706,7 +1801,7 @@ describe('DeleteMediaFile', () => {
   })
 })
 
-describe('DeleteMediaFile against a running Gateway', () => {
+describe('DeleteMediaFiles against a running Gateway', () => {
   let gwDatabase: TestDatabase
   let gw: TestGateway
   let gwCtx: ModuleContext
@@ -1778,7 +1873,7 @@ describe('DeleteMediaFile against a running Gateway', () => {
     expect(beforeStream.status).toBe(200)
     expect(new Uint8Array(await beforeStream.arrayBuffer())).toEqual(mp4)
 
-    await cinema.deleteMediaFile({ mediaFileId })
+    await cinema.deleteMediaFiles({ mediaFileIds: [mediaFileId] })
 
     expect(await gwCtx.gateway.stat(uploaded.id)).toBeNull()
     expect((await fetch(streamUrl)).status).toBe(404)
@@ -1794,8 +1889,7 @@ describe('DeleteMediaFile against a running Gateway', () => {
     )
 
     // Deleting the same file ID a second time succeeds.
-    await expect(cinema.deleteMediaFile({ mediaFileId })).resolves.toEqual(
-      expect.objectContaining({}),
-    )
+    const again = await cinema.deleteMediaFiles({ mediaFileIds: [mediaFileId] })
+    expect(again.deletedMediaFileIds).toEqual([mediaFileId])
   })
 })

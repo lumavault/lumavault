@@ -57,9 +57,9 @@ import {
   REQUEST_STATS_REFRESH_MS,
 } from './constants.js'
 import {
-  audioChoiceFromWire,
   libraryFullError,
   myRequestToWire,
+  requestAudioFromWire,
   requestModeFromWire,
   requestTargetFromWire,
   statusTargetsFromWire,
@@ -69,7 +69,7 @@ import {
 } from './convert.js'
 import { joinOrQueueJob, lockActiveJob } from './join-job.js'
 import { inLibraryKeys, planRequest, targetKey } from './request-plan.js'
-import { loadTitleAudio } from './title-audio.js'
+import { loadTitleAudio, switchQueuedJobs } from './title-audio.js'
 
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 const requestIdSchema = requiredUuidSchema('request_id')
@@ -250,10 +250,7 @@ export const module: ApiModule = {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const target = requestTargetFromWire(req.target)
       const mode = requestModeFromWire(req.mode)
-      const { audioLanguage, whenAudioMissing } = audioChoiceFromWire(
-        req.audioLanguage,
-        req.whenAudioMissing,
-      )
+      const audioLanguage = requestAudioFromWire(req.audioLanguage)
       const jobs = await planRequest(ctx, target, viewer.userId, mode)
       // Soft cap: a full library refuses the whole request, including any auto-queued next
       // episode. Jobs already queued still run, and the eviction worker frees space.
@@ -265,11 +262,16 @@ export const module: ApiModule = {
       const title = audioTitleOf(target)
       // Jobs are taken in title order, so concurrent requests lock rows in the same order.
       const rows = await ctx.db.transaction(async (tx) => {
-        if (audioLanguage) {
-          await createTitleAudioIfNone(tx, title, audioLanguage)
+        // The first language chosen for a title is a change from its original one, so the
+        // title's queued jobs switch to it.
+        if (
+          audioLanguage &&
+          (await createTitleAudioIfNone(tx, title, audioLanguage))
+        ) {
+          await switchQueuedJobs(tx, title, audioLanguage, viewer.userId)
         }
-        // The title's language covers every job the request queues, including a next episode. An
-        // active job keeps the language it started with.
+        // The title's language covers every job the request queues, including a next episode. A
+        // running job keeps the language it started with.
         const audio = await getTitleAudio(tx, title)
         const joined: DownloadJobRow[] = []
         for (const job of jobs) {
@@ -284,7 +286,6 @@ export const module: ApiModule = {
             await joinOrQueueJob(tx, viewer.userId, {
               ...job,
               audioLanguage: audio?.language ?? null,
-              whenAudioMissing,
             }),
           )
         }

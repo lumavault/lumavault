@@ -3,8 +3,13 @@
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { listStoredAudioTracks } from '#/data/cinema/audio/get-audio-tracks.js'
 import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
+import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
+import { getQueuedTitleDownloadJobsForUpdate } from '#/data/cinema/download-job/get-download-job.js'
 import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
+import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
+import { setQueuedDownloadJobAudio } from '#/data/cinema/download-job/update-download-job.js'
 import { getMovieLanguagesByTmdbIds } from '#/data/cinema/movie/get-movie.js'
+import { getRemainingRequests } from '#/data/cinema/request/get-request.js'
 import { getSeriesLanguagesByTmdbIds } from '#/data/cinema/series/get-series.js'
 import {
   audioTitleOf,
@@ -13,6 +18,7 @@ import {
 import { getTitleAudios } from '#/data/cinema/title-audio/get-title-audio.js'
 import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import { upsertTitleAudio } from '#/data/cinema/title-audio/upsert-title-audio.js'
+import type { DbOrTx } from '#/db/index.js'
 import { log } from '#/lib/logger.js'
 import { TmdbError, type TmdbClient } from '#/lib/tmdb/index.js'
 import { requireCinemaAccess } from '#/routers/cinema/convert.js'
@@ -123,13 +129,55 @@ export async function loadTitleAudio(
   )
 }
 
+/**
+ * Moves a title's queued jobs to its new main audio language. Requests are ranked again for it,
+ * and so is an upgrade a viewer joined, since its stored file may be gone. Other upgrades and
+ * re-downloads for a missing language are cancelled, since the upgrade worker searches their
+ * files again for the new language. Other re-downloads keep their releases, and the
+ * downloader checks those for the new language. Running jobs finish as they are.
+ */
+export async function switchQueuedJobs(
+  tx: DbOrTx,
+  title: AudioTitle,
+  language: string,
+  userId: string,
+): Promise<void> {
+  for (const job of await getQueuedTitleDownloadJobsForUpdate(tx, title)) {
+    if ((job.requestedAudioLanguage ?? job.originalLanguage) === language) {
+      continue
+    }
+    const cancel =
+      job.kind === 'upgrade'
+        ? (await getRemainingRequests(tx, job.id)).priority === null
+        : job.redownloadReason === 'missing_audio'
+    if (cancel) {
+      await cancelDownloadJob(tx, job.id)
+      await createDownloadJobEvents(tx, [
+        {
+          jobId: job.id,
+          kind: 'cancelled',
+          details: { bySuperAdmin: false },
+          userId,
+        },
+      ])
+    } else {
+      await setQueuedDownloadJobAudio(tx, job.id, language, {
+        rankAgain: job.kind !== 'redownload',
+      })
+    }
+  }
+}
+
 export const module: ApiModule = {
   name: 'cinema-sources-title-audio',
   rpc(router, ctx) {
     router.rpc(CinemaSourcesService.method.setTitleAudio, async (req, call) => {
-      await requireCinemaAccess(call, ctx)
+      const { viewer } = await requireCinemaAccess(call, ctx)
       const { title, language } = titleAudioFromWire(req)
-      await upsertTitleAudio(ctx.db, title, language)
+      await ctx.db.transaction(async (tx) => {
+        await upsertTitleAudio(tx, title, language)
+        await switchQueuedJobs(tx, title, language, viewer.userId)
+      })
       return {}
     })
   },

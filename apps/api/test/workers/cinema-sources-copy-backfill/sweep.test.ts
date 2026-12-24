@@ -305,7 +305,13 @@ describe('backfillCopies', () => {
 
     expect((await backfillCopies(ctx)).queued).toBe(1)
 
-    expect(await jobs()).toMatchObject([{ status: 'queued', priority: 'low' }])
+    expect(await jobs()).toMatchObject([
+      {
+        status: 'queued',
+        priority: 'low',
+        redownloadReason: 'missing_copies',
+      },
+    ])
     expect(await backfillOf(fileId)).toEqual({
       state: 'queued',
       reason: 'missing_copies',
@@ -386,7 +392,7 @@ describe('backfillCopies', () => {
     expect((await backfillOf(missing.fileId))!.state).toBeNull()
   })
 
-  it('fetches a title again for its copies only once, but takes one the old-rule sweep replaced', async () => {
+  it('fetches a title again for its copies only once, but takes ones replaced for another reason', async () => {
     await addMovieFile({
       values: { backfillState: 'done', backfillReason: 'missing_copies' },
     })
@@ -394,9 +400,15 @@ describe('backfillCopies', () => {
       age: 2,
       values: { backfillState: 'done', backfillReason: 'old_rule' },
     })
+    const missingAudio = await addMovieFile({
+      age: 3,
+      values: { backfillState: 'done' },
+    })
 
     expect((await backfillCopies(ctx)).queued).toBe(1)
     expect(await takeQueuedMovie()).toBe(oldRule.tmdbId)
+    expect((await backfillCopies(ctx)).queued).toBe(1)
+    expect(await takeQueuedMovie()).toBe(missingAudio.tmdbId)
     expect((await backfillCopies(ctx)).queued).toBe(0)
   })
 

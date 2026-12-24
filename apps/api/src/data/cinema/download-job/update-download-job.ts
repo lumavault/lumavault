@@ -31,6 +31,7 @@ import type {
   DownloadJobLease,
   DownloadJobRow,
   LeasedDownloadJobChanges,
+  RedownloadReasonValue,
   RequestPriorityValue,
 } from './types.js'
 
@@ -349,12 +350,47 @@ export async function lowerQueuedDownloadJob(
     .where(and(eq(t.id, jobId), eq(t.status, 'queued')))
 }
 
+/**
+ * Points a queued job at another audio language. With rankAgain its candidates are cleared, so
+ * the candidate worker chooses them for the new language once the title is out. Otherwise it
+ * keeps them, and the downloader checks each one for the new language. Lock the job first.
+ */
+export async function setQueuedDownloadJobAudio(
+  db: DbOrTx,
+  jobId: string,
+  language: string,
+  options: { rankAgain: boolean },
+): Promise<void> {
+  const t = cinemaDownloadJobs
+  await db
+    .update(t)
+    .set({
+      audioLanguage: language,
+      requestedAudioLanguage: language,
+      audioCheck: true,
+      ...(options.rankAgain
+        ? {
+            candidates: null,
+            attempts: 0,
+            leaseExpirations: 0,
+            error: null,
+            raceWinner: null,
+            rankFailures: 0,
+            nextRankAt: sql`${t.releaseAt}`,
+          }
+        : {}),
+    })
+    .where(and(eq(t.id, jobId), eq(t.status, 'queued')))
+}
+
 export interface ClearQueuedSiblingCandidatesInput {
   tmdbSeriesId: number
   // Null clears across every season of the series, for multi-season packs.
   seasonNumber: number | null
   failedInfoHashes: string[]
   excludeJobId: string
+  /** Limits it to re-downloads queued for this reason. */
+  redownloadReason?: RedownloadReasonValue
 }
 
 /**
@@ -391,6 +427,9 @@ export async function clearQueuedSiblingCandidates(
         input.seasonNumber === null
           ? undefined
           : eq(t.seasonNumber, input.seasonNumber),
+        input.redownloadReason
+          ? eq(t.redownloadReason, input.redownloadReason)
+          : undefined,
         isNotNull(t.candidates),
       ),
     )

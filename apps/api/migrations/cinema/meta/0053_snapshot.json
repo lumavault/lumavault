@@ -1,5 +1,5 @@
 {
-  "id": "676730a5-ebaa-4d6c-9538-9265d1ccc44c",
+  "id": "03bbd0a7-f70a-4d31-a80d-ac8c815c3a84",
   "prevId": "85e84547-7798-40f2-a0f8-56f61017c460",
   "version": "7",
   "dialect": "postgresql",
@@ -494,13 +494,6 @@
         "backfill_state": {
           "name": "backfill_state",
           "type": "backfill_state",
-          "typeSchema": "cinema",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "backfill_reason": {
-          "name": "backfill_reason",
-          "type": "backfill_reason",
           "typeSchema": "cinema",
           "primaryKey": false,
           "notNull": false
@@ -2905,6 +2898,12 @@
           "type": "release_history_status",
           "typeSchema": "cinema",
           "primaryKey": false,
+          "notNull": false
+        },
+        "missing_audio": {
+          "name": "missing_audio",
+          "type": "text[]",
+          "primaryKey": false,
           "notNull": true
         },
         "success_count": {
@@ -3345,6 +3344,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'request'"
+        },
+        "redownload_reason": {
+          "name": "redownload_reason",
+          "type": "redownload_reason",
+          "typeSchema": "cinema",
+          "primaryKey": false,
+          "notNull": false
         },
         "priority": {
           "name": "priority",
@@ -4347,14 +4353,6 @@
     }
   },
   "enums": {
-    "cinema.backfill_reason": {
-      "name": "backfill_reason",
-      "schema": "cinema",
-      "values": [
-        "old_rule",
-        "missing_copies"
-      ]
-    },
     "cinema.backfill_state": {
       "name": "backfill_state",
       "schema": "cinema",
@@ -4518,6 +4516,14 @@
       "values": [
         "fall_back_to_english",
         "stop"
+      ]
+    },
+    "cinema.redownload_reason": {
+      "name": "redownload_reason",
+      "schema": "cinema",
+      "values": [
+        "conversion_rule",
+        "missing_audio"
       ]
     },
     "cinema.request_mode": {
