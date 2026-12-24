@@ -201,8 +201,10 @@ export async function chooseCandidatesForJob(
   }
   const target = downloadJobTarget(queued)
   let job = queued
+  // Read from TMDB at most once a pass.
+  let episode: TmdbEpisodeDetails | null = null
   if (target.kind === 'episode' && wasQueuedBeforeRelease(job)) {
-    const episode = await currentEpisode(ctx, target)
+    episode = await currentEpisode(ctx, target)
     if (!episode) {
       return endUnavailable(ctx, job, EPISODE_GONE_REASON)
     }
@@ -254,7 +256,9 @@ export async function chooseCandidatesForJob(
       sourceErrors,
     })
   }
-  const firstOfferedAt = job.firstOfferedAt ?? now
+  // An offer for another title is no copy of this one, so it does not start the 1080p hold.
+  const offered = [...sourceOf.keys()].some((c) => c.titleMatch)
+  const firstOfferedAt = job.firstOfferedAt ?? (offered ? now : null)
   job = { ...job, firstOfferedAt }
 
   const settings = await loadQualitySettings(ctx.db)
@@ -274,7 +278,7 @@ export async function chooseCandidatesForJob(
     isFreshRelease(job, now) &&
     isHoldingOut(job, now)
   const holdRuntime = holding
-    ? ((await currentEpisode(ctx, target))?.runtimeMinutes ?? null)
+    ? ((episode ?? (await currentEpisode(ctx, target)))?.runtimeMinutes ?? null)
     : null
   const stored = ranking.candidates
     .filter((r) =>

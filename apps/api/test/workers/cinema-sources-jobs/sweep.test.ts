@@ -1383,6 +1383,16 @@ describe("a fresh episode's Download job", () => {
     expect((await readJob(job.id)).firstOfferedAt).toEqual(offered)
   })
 
+  it('does not start the hold for an offer of another title', async () => {
+    streams.set(ALPHA_URL, [candidate('other', { titleMatch: false })])
+    const job = await queueFresh(HOUR_MS)
+
+    expect(await chooseCandidatesForQueuedJobs(ctx)).toMatchObject({
+      waiting: 1,
+    })
+    expect((await readJob(job.id)).firstOfferedAt).toBeNull()
+  })
+
   it('tries again no later than the end of the hold', async () => {
     streams.set(ALPHA_URL, [sd])
     const job = await queueFresh(HOUR_MS)

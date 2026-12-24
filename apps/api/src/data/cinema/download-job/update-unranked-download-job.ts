@@ -30,7 +30,7 @@ function isUnrankedFor(jobId: string, rankedFor: RankedFor) {
 export interface RankedCandidates {
   candidates: StoredCandidate[]
   originalLanguage: string | null
-  firstOfferedAt: Date
+  firstOfferedAt: Date | null
 }
 
 /**
