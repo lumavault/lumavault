@@ -506,6 +506,18 @@ enum DownloadJobKind {
   DOWNLOAD_JOB_KIND_REDOWNLOAD = 3;
 }
 
+// Why a re-download was queued.
+enum RedownloadReason {
+  // Not a re-download, or one queued before reasons were stored.
+  REDOWNLOAD_REASON_UNSPECIFIED = 0;
+  // The stored copy was made by an older conversion rule.
+  REDOWNLOAD_REASON_CONVERSION_RULE = 1;
+  // The stored copy lacks an audio language its title wants.
+  REDOWNLOAD_REASON_MISSING_AUDIO = 2;
+  // The stored copy lacks quality copies.
+  REDOWNLOAD_REASON_MISSING_COPIES = 3;
+}
+
 // The step a request is at, in the words a viewer sees. Separate from DownloadStep so admin
 // steps never reach viewers.
 enum ViewerStep {
@@ -752,6 +764,24 @@ message DownloadJob {
   // True while a queued job waits for another job to finish downloading from the same torrent.
   // Set only by ListQueuedDownloadJobs.
   bool waiting_for_torrent = 16;
+  // Fastest mode among the job's requests. Download for an upgrade or a re-download.
+  RequestMode mode = 17;
+  // Set for a re-download only.
+  RedownloadReason redownload_reason = 18;
+  // The audio language the job downloads in, as an ISO 639-1 code. Empty for the title's
+  // original language.
+  string audio_language = 19;
+  // The audio language first asked for, which differs from audio_language once the job has
+  // fallen back. Empty for the title's original language.
+  string requested_audio_language = 20;
+  // The title's original language as ranking saw it. Empty until ranked or when TMDB did not say.
+  string original_language = 21;
+  // Names of the viewers who requested the job or joined it, in the order they did. Empty for
+  // an upgrade or a re-download. A viewer whose account is gone is left out.
+  repeated string requester_names = 22;
+  // The quality preset the job's candidates were ranked for. Unset until ranked, and for jobs
+  // ranked before it was saved.
+  QualityPreset target_preset = 23;
 }
 
 message ListDownloadJobsRequest {

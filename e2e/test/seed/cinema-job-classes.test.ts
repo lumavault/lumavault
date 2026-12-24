@@ -34,6 +34,13 @@ describe('cinema-job-classes seed scenario', () => {
       DownloadJobKind.UPGRADE,
       DownloadJobKind.REDOWNLOAD,
     ])
+    // Each job says what it was after, and a request names who asked.
+    expect(jobs.every((job) => job.targetPreset !== 0)).toBe(true)
+    expect(
+      jobs
+        .filter((job) => job.kind === DownloadJobKind.REQUEST)
+        .map((job) => job.requesterNames),
+    ).toEqual([['Seed Admin'], ['Seed Admin']])
 
     // The two automatic kinds have a stored copy, whose runtime their offers are sized by.
     const db = new pg.Client({ connectionString: stack.ctx.databaseUrl })

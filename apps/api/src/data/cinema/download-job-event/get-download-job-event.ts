@@ -1,8 +1,8 @@
 import { fromJson, type JsonValue } from '@bufbuild/protobuf'
 import {
-  type CopyKind,
   CopyStartedEventSchema,
   FinishedEventSchema,
+  type CopyKind,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { DbOrTx } from '#/db/index.js'
 import { user } from '#/db/schemas/auth.js'
@@ -88,6 +88,41 @@ export async function getDownloadJobCancellerNames(
     .where(and(inArray(t.jobId, jobIds), eq(t.kind, 'cancelled')))
     .orderBy(t.jobId, desc(t.occurredAt), desc(t.id))
   return new Map(rows.map((row) => [row.jobId, row.name]))
+}
+
+/**
+ * The names of the viewers who requested or joined each of the given jobs, by job ID, in the
+ * order they first did. A job no viewer asked for, or whose viewers' accounts are all gone, is
+ * left out.
+ */
+export async function getDownloadJobRequesterNames(
+  db: DbOrTx,
+  jobIds: string[],
+): Promise<Map<string, string[]>> {
+  if (jobIds.length === 0) {
+    return new Map()
+  }
+  const t = cinemaDownloadJobEvents
+  const rows = await db
+    .select({ jobId: t.jobId, userId: user.id, name: user.name })
+    .from(t)
+    .innerJoin(user, eq(user.id, t.userId))
+    .where(
+      and(inArray(t.jobId, jobIds), inArray(t.kind, ['requested', 'joined'])),
+    )
+    .orderBy(asc(t.occurredAt), asc(t.id))
+  // A viewer who asked more than once is named once.
+  const byJob = new Map<string, Map<string, string>>()
+  for (const row of rows) {
+    const viewers = byJob.get(row.jobId) ?? new Map<string, string>()
+    if (!viewers.has(row.userId)) {
+      viewers.set(row.userId, row.name)
+    }
+    byJob.set(row.jobId, viewers)
+  }
+  return new Map(
+    [...byJob].map(([jobId, viewers]) => [jobId, [...viewers.values()]]),
+  )
 }
 
 /** Counts one account's events of the given kinds on one job. */

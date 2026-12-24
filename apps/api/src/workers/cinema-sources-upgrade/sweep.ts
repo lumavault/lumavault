@@ -270,6 +270,7 @@ async function searchFile(
       // Ranked here rather than by the candidate worker, so the job needs it for its audio check.
       originalLanguage,
       candidates: chosen.map((c) => toStoredCandidate(sourceOf.get(c)!, c)),
+      targetPreset: upgradePreset,
     })
     if (job) {
       outcome = forAudio ? 'queuedAudio' : 'queued'
