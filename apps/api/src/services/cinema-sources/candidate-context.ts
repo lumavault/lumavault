@@ -108,6 +108,7 @@ export async function candidateContextFor(
     ])
   const { preferredInfoHashes, badInfoHashes } =
     partitionInfoHashes(historyRows)
+  const lackedAudio = lackedAudioByHash(historyRows)
   const preferredLayout = showLayoutRows
     ? buildShowLayoutPreference(showLayoutRows)
     : null
@@ -120,6 +121,7 @@ export async function candidateContextFor(
     runtimeMinutes: details?.runtimeMinutes ?? null,
     preferredInfoHashes,
     badInfoHashes,
+    lackedAudio,
     preferredLayout,
     preferSeasonPacks: target.kind === 'episode',
     bothLanguagesFirst: target.kind === 'episode',
@@ -136,7 +138,11 @@ function partitionInfoHashes(rows: ReleaseHistoryRow[]): {
   const badInfoHashes = new Set<string>()
   for (const row of rows) {
     const hash = row.infoHash.toLowerCase()
-    if (preferredInfoHashes.has(hash) || badInfoHashes.has(hash)) {
+    if (
+      row.status === null ||
+      preferredInfoHashes.has(hash) ||
+      badInfoHashes.has(hash)
+    ) {
       continue
     }
     if (row.status === 'good') {
@@ -146,6 +152,20 @@ function partitionInfoHashes(rows: ReleaseHistoryRow[]): {
     }
   }
   return { preferredInfoHashes, badInfoHashes }
+}
+
+// A hash can have both a season row and a multi-season pack row, so their languages are joined.
+function lackedAudioByHash(
+  rows: ReleaseHistoryRow[],
+): Map<string, Set<string>> {
+  const lacked = new Map<string, Set<string>>()
+  for (const { infoHash, missingAudio } of rows) {
+    if (missingAudio.length > 0) {
+      const hash = infoHash.toLowerCase()
+      lacked.set(hash, new Set([...(lacked.get(hash) ?? []), ...missingAudio]))
+    }
+  }
+  return lacked
 }
 
 function buildShowLayoutPreference(

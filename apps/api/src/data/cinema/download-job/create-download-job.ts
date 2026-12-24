@@ -24,6 +24,7 @@ export async function createDownloadJobIfNoneActive(
       posterPath: input.posterPath ?? null,
       stillPath: input.stillPath ?? null,
       kind: input.kind,
+      redownloadReason: input.redownloadReason ?? null,
       priority: input.priority,
       mode: input.mode,
       audioLanguage: input.audioLanguage ?? null,

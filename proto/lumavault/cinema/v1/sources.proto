@@ -59,7 +59,8 @@ service CinemaSourcesService {
   }
 
   // Saves the main audio language of a movie, or of every episode of a series, for the whole
-  // instance. Replaces a saved one. Changes no download already queued or running.
+  // instance. Replaces a saved one. Queued downloads switch to it. Running ones finish as they
+  // are, and stored copies without it are replaced later, once a release has it.
   rpc SetTitleAudio(SetTitleAudioRequest) returns (SetTitleAudioResponse);
 
   // Lists the seasons of a catalog series with their episodes, so a viewer can request one.

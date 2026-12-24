@@ -1,5 +1,6 @@
 import type { DownloadTarget } from '#/data/cinema/download-job/types.js'
 import type { ObjectLayout } from '#/data/cinema/object-layout/types.js'
+import type { TitleAudioRow } from '#/data/cinema/title-audio/types.js'
 import type {
   cinemaAudioTracks,
   cinemaEpisodes,
@@ -103,19 +104,26 @@ export type PlayableOriginalLookup =
 /** A preset a stored copy can match, best first. */
 export type QualityPresetValue = NonNullable<MediaFileRow['matchedPreset']>
 
-/** Which files the upgrade worker looks at in one pass. */
+/** Which files the upgrade worker may search in one pass. */
 export interface UpgradableMediaFileFilter {
   upgradePreset: QualityPresetValue
+  /** Files below the upgrade preset count when added after this. */
   addedAfter: Date
+  /** Any file counts when it was added, or its title's audio language was set, after this. */
+  audioAfter: Date
   checkedBefore: Date
-  limit: number
 }
 
-/** A downloaded file below the upgrade preset, with the title its upgrade job fetches. */
+/** A downloaded file the upgrade worker may search, with the title its job fetches. */
 export interface UpgradableMediaFile {
   mediaFileId: string
   matchedPreset: QualityPresetValue
   durationMs: bigint
+  addedAt: Date
+  upgradeCheckedAt: Date | null
+  /** The title's saved main audio language and when it was set, or null when it has none. */
+  mainAudio: Pick<TitleAudioRow, 'language' | 'setAt'> | null
+  originalLanguage: string | null
   target: DownloadTarget
   /** The movie title, or the series title for an episode. */
   title: string

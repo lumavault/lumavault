@@ -68,6 +68,67 @@ export function audioRefusal(
 }
 
 /**
+ * Which wanted language a stored copy lacks: the main audio, or for an episode the second
+ * language beside it. Null when it lacks neither, when the main audio is not known, and when any
+ * track is untagged, since that track may be the one that seems missing.
+ */
+export function missingAudio(
+  wanted: WantedAudio,
+  stored: readonly ReplacementTrack[],
+  isEpisode: boolean,
+): 'main' | 'second' | null {
+  const has = spokenLanguages(stored)
+  if (wanted.main === null || has.size === 0 || has.has(null)) {
+    return null
+  }
+  if (!has.has(wanted.main)) {
+    return 'main'
+  }
+  return isEpisode && wanted.second !== null && !has.has(wanted.second)
+    ? 'second'
+    : null
+}
+
+/**
+ * Why a file fetched for a language the stored copy lacks may not replace it, or null when it
+ * may. On top of audioRefusal it must be tagged with that language, since it can be of the same
+ * or lower quality than the stored copy.
+ */
+export function missingAudioRefusal(
+  wanted: WantedAudio,
+  stored: readonly ReplacementTrack[],
+  next: readonly ReplacementTrack[],
+  isEpisode: boolean,
+): string | null {
+  const refusal = audioRefusal(wanted, stored, next)
+  if (refusal !== null) {
+    return refusal
+  }
+  const missing = missingAudio(wanted, stored, isEpisode)
+  if (missing === null) {
+    return 'the stored copy no longer lacks an audio language'
+  }
+  const language = wanted[missing]
+  return spokenLanguages(next).has(language)
+    ? null
+    : `the new file has no track tagged ${language}`
+}
+
+/** The wanted languages no track of a file is tagged with, and whether any track is untagged. */
+export function lackedAudio(
+  wanted: WantedAudio,
+  tracks: readonly ReplacementTrack[],
+): { languages: string[]; untagged: boolean } {
+  const has = spokenLanguages(tracks)
+  return {
+    languages: [...new Set([wanted.main, wanted.second])].flatMap((language) =>
+      language === null || has.has(language) ? [] : [language],
+    ),
+    untagged: has.has(null),
+  }
+}
+
+/**
  * The languages a stored copy's tracks are in, each once. A language among the known codes is
  * written as that code, since a track's tag can differ from the code a request uses, and a track
  * that could be in any language is und.

@@ -150,6 +150,7 @@ export async function queueRedownload(
             ),
       episodeTitle: input.episodeTitle,
       kind: 'redownload',
+      redownloadReason: 'conversion_rule',
       priority: REDOWNLOAD_JOB_PRIORITY,
       mode: 'when_ready',
       ...audioChoice,

@@ -3,6 +3,8 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createAudioTracks } from '#/data/cinema/audio/create-audio-tracks.js'
+import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
+import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { cinemaTitleAudio } from '#/db/schemas/cinema/title-audio.js'
 import { TmdbError } from '#/lib/tmdb/index.js'
 import { RPC_PREFIX } from '#/routes.js'
@@ -12,6 +14,7 @@ import { cinemaSeed } from '#test/support/cinema.js'
 import { createTestContext, type TestUser } from '#test/support/context.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { fakeTmdbClient } from '#test/support/tmdb.js'
+import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
   afterAll,
@@ -246,6 +249,107 @@ describe('SetTitleAudio', () => {
       movie(FRIEREN_TMDB_ID),
     )
     expect(audio.map((a) => a.main)).toEqual(['en', 'en', ''])
+  })
+
+  describe('with jobs for the title', () => {
+    const CANDIDATE = {
+      sourceId: '00000000-0000-4000-8000-000000000001',
+      sourceName: 'Test Source',
+      streamTitle: 'Japanese pack',
+      transport: 'bittorrent' as const,
+      infoHash: 'a'.repeat(40),
+    }
+
+    async function addJob(
+      episodeNumber: number,
+      values: Partial<typeof cinemaDownloadJobs.$inferInsert> = {},
+    ) {
+      const [row] = await ctx.db
+        .insert(cinemaDownloadJobs)
+        .values({
+          tmdbSeriesId: FRIEREN_TMDB_ID,
+          seasonNumber: 1,
+          episodeNumber,
+          displayTitle: 'Frieren',
+          priority: 'medium',
+          originalLanguage: 'ja',
+          candidates: [CANDIDATE],
+          attempts: 1,
+          ...values,
+        })
+        .returning()
+      return row!
+    }
+
+    async function jobRow(id: string) {
+      const [row] = await ctx.db
+        .select()
+        .from(cinemaDownloadJobs)
+        .where(eq(cinemaDownloadJobs.id, id))
+      return row!
+    }
+
+    beforeEach(async () => {
+      await ctx.db.delete(cinemaDownloadJobs)
+    })
+
+    it('ranks a queued request again for the new language, once the episode is out', async () => {
+      const releaseAt = new Date('2099-01-01T00:00:00Z')
+      const job = await addJob(1, { releaseAt, audioCheck: false })
+      const otherShow = await addJob(1, { tmdbSeriesId: 1 })
+
+      await setAudio(alice, CatalogKind.SERIES, FRIEREN_TMDB_ID, 'hi')
+
+      expect(await jobRow(job.id)).toMatchObject({
+        status: 'queued',
+        audioLanguage: 'hi',
+        requestedAudioLanguage: 'hi',
+        audioCheck: true,
+        candidates: null,
+        attempts: 0,
+        nextRankAt: releaseAt,
+      })
+      expect(await jobRow(otherShow.id)).toEqual(otherShow)
+    })
+
+    it('does not restart a running job, or one already in the language', async () => {
+      const running = await addJob(1, { status: 'downloading' })
+      const same = await addJob(2, { requestedAudioLanguage: 'hi' })
+
+      await setAudio(alice, CatalogKind.SERIES, FRIEREN_TMDB_ID, 'hi')
+
+      expect(await jobRow(running.id)).toEqual(running)
+      expect(await jobRow(same.id)).toEqual(same)
+    })
+
+    it('cancels upgrades and language re-downloads, and switches other re-downloads', async () => {
+      const upgrade = await addJob(1, { kind: 'upgrade' })
+      const language = await addJob(2, {
+        kind: 'redownload',
+        redownloadReason: 'missing_audio',
+      })
+      const conversion = await addJob(3, {
+        kind: 'redownload',
+        redownloadReason: 'conversion_rule',
+      })
+
+      await setAudio(alice, CatalogKind.SERIES, FRIEREN_TMDB_ID, 'hi')
+
+      for (const job of [upgrade, language]) {
+        expect((await jobRow(job.id)).status).toBe('cancelled')
+        const events = await getDownloadJobEvents(ctx.db, job.id)
+        expect(events.map(({ event }) => [event.kind, event.userId])).toEqual([
+          ['cancelled', alice.id],
+        ])
+      }
+      expect(await jobRow(conversion.id)).toMatchObject({
+        status: 'queued',
+        audioLanguage: 'hi',
+        requestedAudioLanguage: 'hi',
+        candidates: [CANDIDATE],
+        attempts: 1,
+      })
+    })
   })
 
   it('refuses a missing title, a bad language, and a caller without Cinema access', async () => {

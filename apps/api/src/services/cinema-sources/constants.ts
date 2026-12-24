@@ -44,6 +44,10 @@ export const LIVE_STREAM_MAX_OPEN_MS = 5 * 60 * 1000
 // priority.
 export const REDOWNLOAD_JOB_PRIORITY = 'low'
 
+// The lowest preset a copy fetched for a missing audio language may have, whatever the stored
+// copy's is.
+export const MISSING_AUDIO_MIN_PRESET = '1080p'
+
 const PRESET_NAMES: Record<QualityPreset, string> = {
   '4k_remux': '4K Remux',
   '4k': '4K',

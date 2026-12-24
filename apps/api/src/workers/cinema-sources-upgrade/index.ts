@@ -9,6 +9,8 @@ import {
 } from './sweep.js'
 
 export {
+  MISSING_AUDIO_ACTIVE_CAP,
+  MISSING_AUDIO_MAX_AGE_MS,
   RELEASE_BATCH_SIZE,
   UPGRADE_BATCH_SIZE,
   UPGRADE_CHECK_INTERVAL_MS,
@@ -127,6 +129,11 @@ export function formatUpgradeSummary(summary: UpgradeSweepSummary): string {
       `queued ${plural(summary.queued, 'upgrade', 'upgrades')}`,
     )
   }
+  if (summary.queuedAudio > 0) {
+    parts.push(
+      `queued ${plural(summary.queuedAudio, 'copy', 'copies')} with a missing language`,
+    )
+  }
   if (summary.waiting > 0) parts.push(`${summary.waiting} waiting on sources`)
   if (summary.failed > 0) parts.push(`failed ${summary.failed}`)
   return parts.join(', ')
@@ -153,7 +160,7 @@ export const module: ApiModule = {
       id: CINEMA_SOURCES_UPGRADE_WORKER_ID,
       name: 'Cinema quality upgrades',
       description:
-        'Queues a better copy for downloaded titles stored below the upgrade preset and added in the last 30 days, checking each at most daily. Pauses while the library is at the eviction threshold. Also deletes replaced copies once their links have expired.',
+        'Queues a better copy for downloaded titles stored below the upgrade preset and added in the last 30 days, checking each at most daily. Also queues a copy with a missing audio language, for 90 days after a title was added or its language was set. Pauses while the library is at the eviction threshold. Also deletes replaced copies once their links have expired.',
       schedule: 'Every 10 minutes',
       async run(ctx) {
         const summary = worker

@@ -116,6 +116,8 @@ import {
   liveDownloadStats,
   loadQualitySettings,
   meetsPreset,
+  MISSING_AUDIO_MIN_PRESET,
+  recordMissingAudio,
   releaseHistoryTarget,
 } from '#/services/cinema-sources/index.js'
 import {
@@ -175,7 +177,13 @@ import {
   type LiveJobReport,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
-import { audioRefusal, wantedAudio } from './replacement-audio.js'
+import {
+  audioRefusal,
+  lackedAudio,
+  missingAudioRefusal,
+  wantedAudio,
+  type WantedAudio,
+} from './replacement-audio.js'
 
 const leaseSchema = z.object({
   jobId: requiredUuidSchema('job_id'),
@@ -481,22 +489,42 @@ function replacesStoredCopy(
   return from === 'play_now' || isHigherPreset(to, from)
 }
 
-/**
- * Why a finished file's audio may not replace the title's stored copy, or null when it may. It
- * reads the title's language now, since it may have changed after the job was queued.
- */
+/** Why a finished file's audio may not replace the title's stored copy, or null when it may. */
 async function storedAudioRefusal(
   tx: DbOrTx,
   job: DownloadJobRow,
+  wanted: WantedAudio,
   current: MediaFileRow,
   audio: DownloadedAudio,
 ): Promise<string | null> {
-  const saved = await getTitleAudio(tx, audioTitleOf(downloadJobTarget(job)))
-  return audioRefusal(
-    wantedAudio(saved?.language ?? null, job.originalLanguage),
-    await listAudioTracksByMediaFileId(tx, current.id),
-    audio.tracks,
-  )
+  const stored = await listAudioTracksByMediaFileId(tx, current.id)
+  return job.redownloadReason === 'missing_audio'
+    ? missingAudioRefusal(
+        wanted,
+        stored,
+        audio.tracks,
+        job.tmdbSeriesId !== null,
+      )
+    : audioRefusal(wanted, stored, audio.tracks)
+}
+
+/**
+ * Remembers the wanted languages a finished file lacks, so its release is not fetched for them.
+ * An untagged track may be one of them, so those of a file that is kept are not judged.
+ */
+async function recordLackedAudio(
+  tx: DbOrTx,
+  job: DownloadJobRow,
+  wanted: WantedAudio,
+  audio: DownloadedAudio,
+  refused: boolean,
+): Promise<void> {
+  const { languages, untagged } = lackedAudio(wanted, audio.tracks)
+  if (refused || !untagged) {
+    await recordMissingAudio(tx, job, languages, {
+      dropFromSiblings: refused && job.redownloadReason === 'missing_audio',
+    })
+  }
 }
 
 function minutes(ms: bigint): string {
@@ -672,9 +700,16 @@ async function finishJob(
         : { kind: 'episode', id: target.episodeId },
     )
     const current = existing.status === 'ok' ? existing.source.file : null
+    // The title's language now, since it may have changed after the job was queued.
+    const saved = await getTitleAudio(
+      tx,
+      audioTitleOf(downloadJobTarget(locked)),
+    )
+    const wanted = wantedAudio(saved?.language ?? null, locked.originalLanguage)
     const wrongAudio = current
-      ? await storedAudioRefusal(tx, locked, current, audio)
+      ? await storedAudioRefusal(tx, locked, wanted, current, audio)
       : null
+    await recordLackedAudio(tx, locked, wanted, audio, wrongAudio !== null)
     if (locked.kind === 'redownload') {
       const end = async (error: string) => {
         await updateLeasedDownloadJob(tx, lease, {
@@ -692,7 +727,10 @@ async function finishJob(
       }
       // A hand upload has no preset, so it aims at the library's upgrade preset.
       const target =
-        current.matchedPreset ?? (await loadQualitySettings(tx)).upgradePreset
+        locked.redownloadReason === 'missing_audio'
+          ? MISSING_AUDIO_MIN_PRESET
+          : (current.matchedPreset ??
+            (await loadQualitySettings(tx)).upgradePreset)
       const refusal = redownloadRefusal(current, target, quality)
       if (refusal) {
         // The downloader fails this candidate and moves to the next one.
@@ -1282,6 +1320,19 @@ export const module: ApiModule = {
               },
             ])
             return null
+          }
+          // Until a race has a winner, no single release can be blamed.
+          if (
+            kind === DownloadFailureKind.WRONG_AUDIO &&
+            !(isRelayMode(job.mode) && job.raceWinner === null)
+          ) {
+            const { main } = wantedAudio(
+              job.audioLanguage,
+              job.originalLanguage,
+            )
+            await recordMissingAudio(tx, job, main ? [main] : [], {
+              dropFromSiblings: job.redownloadReason === 'missing_audio',
+            })
           }
           const outcome = await failDownloadAttempt(tx, job, {
             details: { step: req.step, error, kind },

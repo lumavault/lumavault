@@ -177,7 +177,7 @@ async function backOffRanking(
  * Asks every enabled source for one queued job and stores its ranked candidates, or ends it
  * Unavailable. The sweep runs it for each queued job, and RequestTitle runs it at once for a
  * new Play now job. Running it twice for one job is safe: only the first
- * result for the job's current mode is stored. A job waiting for its release is left alone,
+ * result for the job's current mode and audio language is stored. A job waiting for its release is left alone,
  * and one queued before its release first checks TMDB in case the air date moved. A moved date
  * is saved, and the job waits again if it is still ahead. An episode that lost its date is
  * checked again a day later, and one TMDB no longer lists ends Unavailable.
@@ -267,7 +267,7 @@ export async function chooseCandidatesForJob(
     const row = await setDownloadJobCandidates(
       tx,
       job.id,
-      job.mode,
+      job,
       stored,
       context.originalLanguage,
     )

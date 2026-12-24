@@ -8,6 +8,15 @@ export const UPGRADE_INTERVAL_MS = 10 * MINUTE_MS
 // Files older than this are kept as they are, so upgrades stop asking for old titles.
 export const UPGRADE_MAX_FILE_AGE_MS = 30 * DAY_MS
 
+// A file is searched for an audio language it lacks until this long after it was added or its
+// title's language was last set.
+export const MISSING_AUDIO_MAX_AGE_MS = 90 * DAY_MS
+
+// Re-downloads for a missing language queued or running at once. Titles with an active job are
+// shielded from eviction, so keeping this small leaves eviction room to free space for them.
+// The re-download backfill counts them too, so it gives way to them.
+export const MISSING_AUDIO_ACTIVE_CAP = 6
+
 // A file is checked for a better copy at most this often.
 export const UPGRADE_CHECK_INTERVAL_MS = DAY_MS
 

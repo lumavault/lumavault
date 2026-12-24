@@ -192,6 +192,46 @@ function languageRank(
   return candidate.languages.length === 0 ? 3 : 4
 }
 
+/** Whether the candidate was found to lack the language when it was downloaded before. */
+export function isKnownToLack(
+  candidate: AddonCandidate,
+  context: CandidateContext,
+  language: string | null,
+): boolean {
+  const hash = candidateInfoHash(candidate)
+  return (
+    hash !== null &&
+    language !== null &&
+    (context.lackedAudio?.get(hash)?.has(language) ?? false)
+  )
+}
+
+/**
+ * Whether the candidate promises the audio a stored copy is missing: the main audio, or the
+ * second language beside it. Direct links never do, since one found to lack the language could
+ * not be remembered, and neither do releases marked bad or without seeders.
+ */
+export function offersMissingAudio(
+  candidate: AddonCandidate,
+  context: CandidateContext,
+  missing: 'main' | 'second',
+): boolean {
+  if (
+    candidateInfoHash(candidate) === null ||
+    candidate.seeders === 0 ||
+    isBadHash(candidate, context)
+  ) {
+    return false
+  }
+  const main = context.audioLanguage?.toLowerCase()
+  return (
+    hasBothLanguages(candidate, wantedLanguages(context)) ||
+    (missing === 'main' &&
+      main !== undefined &&
+      candidate.languages.includes(main))
+  )
+}
+
 // Array sort is stable, so ties beyond seeders keep the order the add-ons returned.
 function rankForPlayNow(
   watchable: AddonCandidate[],

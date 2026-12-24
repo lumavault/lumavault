@@ -4,6 +4,7 @@ import {
 } from '#/data/cinema/release-history/get-release-history.js'
 import {
   recordReleaseFailure,
+  recordReleaseMissingAudio,
   recordReleaseSuccess,
 } from '#/data/cinema/release-history/upsert-release-history.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
@@ -283,5 +284,29 @@ describe('release history data layer', () => {
     const surviving = rows.find((r) => r.id === linked.id)
     expect(surviving).toBeDefined()
     expect(surviving!.sourceId).toBeNull()
+  })
+
+  it('adds up the languages a release lacks without judging it, and keeps them when it is', async () => {
+    const release = {
+      target: { kind: 'movie' as const, tmdbMovieId: 603 },
+      infoHash: HASH_A,
+    }
+    const row = async () =>
+      (await getReleaseHistoryForTarget(database.db, release.target))[0]!
+
+    await recordReleaseMissingAudio(database.db, {
+      ...release,
+      languages: ['en'],
+    })
+    await recordReleaseMissingAudio(database.db, {
+      ...release,
+      languages: ['hi', 'en'],
+    })
+    expect((await row()).status).toBeNull()
+    expect((await row()).missingAudio.sort()).toEqual(['en', 'hi'])
+
+    await recordReleaseSuccess(database.db, release)
+    expect((await row()).status).toBe('good')
+    expect((await row()).missingAudio.sort()).toEqual(['en', 'hi'])
   })
 })

@@ -1,0 +1,117 @@
+import pg from 'pg'
+
+import { LOOPBACK_HOSTS } from './constants'
+import type { SeedContext } from './context'
+import { signInSuperAdmin } from './session'
+
+/** Frieren, a real Japanese show, so sources can be asked about it. */
+export const SEED_SHOW = { tmdbId: 209867, title: 'Frieren' } as const
+
+// The first season's stored episodes, with a language per audio track. Null is an untagged one.
+const STORED_EPISODES = [
+  { number: 1, languages: ['ja'] },
+  { number: 2, languages: ['ja', null] },
+] as const
+
+const QUEUED_EPISODE = 3
+// So far off that the queued episode is never searched for or downloaded.
+const RELEASE_AT = '2099-01-01T00:00:00Z'
+
+async function insertId(
+  db: pg.Client,
+  sql: string,
+  values: unknown[],
+): Promise<string> {
+  const { rows } = await db.query<{ id: string }>(sql, values)
+  return rows[0]!.id
+}
+
+async function addStoredEpisode(
+  db: pg.Client,
+  seriesId: string,
+  { number, languages }: (typeof STORED_EPISODES)[number],
+): Promise<void> {
+  const episodeId = await insertId(
+    db,
+    `insert into cinema.episodes
+       (series_id, tmdb_id, season_number, episode_number, title)
+     values ($1, $2, 1, $3, $4) returning id`,
+    [seriesId, 990_200_000 + number, number, `Episode ${number}`],
+  )
+  const fileId = await insertId(
+    db,
+    `insert into cinema.media_files
+       (filename, container, episode_id, height, video_codec, duration_ms, matched_preset,
+        failed_copy_kinds, pending_copy_kinds)
+     values ($1, 'mp4', $2, 2160, 'hevc', 1500000, '4k', '{}', '{}') returning id`,
+    [`Seed.Frieren.S01E0${number}.mkv`, episodeId],
+  )
+  for (const [index, language] of languages.entries()) {
+    await db.query(
+      `insert into cinema.audio_tracks (media_file_id, stream_index, language)
+       values ($1, $2, $3)`,
+      [fileId, index + 1, language],
+    )
+  }
+  // Only files that a job downloaded are ever replaced.
+  await db.query(
+    `insert into cinema.download_jobs
+       (tmdb_series_id, season_number, episode_number, display_title, priority, status,
+        media_file_id, original_language)
+     values ($1, 1, $2, $3, 'medium', 'ready', $4, 'ja')`,
+    [SEED_SHOW.tmdbId, number, `${SEED_SHOW.title} S01E0${number}`, fileId],
+  )
+}
+
+/**
+ * A Japanese show with a Japanese-only episode, one with an untagged track beside it, and a
+ * queued episode that is not out yet. The upgrade worker looks for English for the first one
+ * only. The stored files have no video, so they do not play.
+ */
+export async function cinemaMissingLanguage(ctx: SeedContext): Promise<void> {
+  if (!LOOPBACK_HOSTS.has(new URL(ctx.databaseUrl).hostname)) {
+    throw new Error('this scenario only writes to a Postgres on this machine')
+  }
+  await signInSuperAdmin(ctx)
+
+  const db = new pg.Client({ connectionString: ctx.databaseUrl })
+  await db.connect()
+  try {
+    const { rowCount } = await db.query(
+      'select 1 from cinema.series where tmdb_id = $1',
+      [SEED_SHOW.tmdbId],
+    )
+    if (rowCount) {
+      ctx.log(`${SEED_SHOW.title} already exists`)
+      return
+    }
+    await db.query('begin')
+    const seriesId = await insertId(
+      db,
+      `insert into cinema.series (tmdb_id, title, original_language)
+       values ($1, $2, 'ja') returning id`,
+      [SEED_SHOW.tmdbId, SEED_SHOW.title],
+    )
+    for (const episode of STORED_EPISODES) {
+      await addStoredEpisode(db, seriesId, episode)
+    }
+    await db.query(
+      `insert into cinema.download_jobs
+         (tmdb_series_id, season_number, episode_number, display_title, priority,
+          original_language, release_at, next_rank_at)
+       values ($1, 1, $2, $3, 'medium', 'ja', $4, $4)`,
+      [
+        SEED_SHOW.tmdbId,
+        QUEUED_EPISODE,
+        `${SEED_SHOW.title} S01E0${QUEUED_EPISODE}`,
+        RELEASE_AT,
+      ],
+    )
+    await db.query('commit')
+    ctx.log(
+      `Added ${SEED_SHOW.title} with two stored episodes and a queued one`,
+    )
+  } finally {
+    await db.end()
+  }
+}
