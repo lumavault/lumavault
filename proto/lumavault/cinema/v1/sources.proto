@@ -649,7 +649,9 @@ message RequestTitleRequest {
   RequestTarget target = 1;
   RequestMode mode = 2;
   // Audio language to download as a lowercase ISO 639-1 code, such as "hi". Empty asks for the
-  // title's original language. A viewer who joins an active download gets that job's language.
+  // title's original language. The first language chosen for a title is saved for it, and its
+  // queued downloads switch to it. After that, a viewer who joins an active download gets that
+  // job's language.
   string audio_language = 3;
   // What to do when no release has the audio language. A joined job keeps its own choice.
   MissingAudio when_audio_missing = 4;

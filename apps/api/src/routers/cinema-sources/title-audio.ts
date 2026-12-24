@@ -136,7 +136,7 @@ export async function loadTitleAudio(
  * files again for the new language. Other re-downloads keep their releases, and the
  * downloader checks those for the new language. Running jobs finish as they are.
  */
-async function switchQueuedJobs(
+export async function switchQueuedJobs(
   tx: DbOrTx,
   title: AudioTitle,
   language: string,
