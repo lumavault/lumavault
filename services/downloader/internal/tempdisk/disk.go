@@ -136,7 +136,7 @@ type Space struct {
 	// outside srcDir until the download ends.
 	fetched atomic.Uint64
 	source  *hold
-	// copy holds room for the HLS pieces and one extra copy.
+	// copy holds room for the HLS pieces.
 	copy    *hold
 	copyDir string
 }
