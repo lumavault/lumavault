@@ -15,6 +15,22 @@ public enum QualityCap: String, CaseIterable, Sendable {
         self = cap
     }
 
+    // The quality a picture size reaches, by width or height, whichever gets there first, since
+    // widescreen films are shorter than their tier. Same rule as TIER_MIN_SIZE in the API. Nil
+    // until the size is known.
+    public init?(pictureSize size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return nil }
+        if size.width >= 3200 || size.height >= 1800 {
+            self = .uhd
+        } else if size.width >= 1600 || size.height >= 900 {
+            self = .p1080
+        } else if size.width >= 1100 || size.height >= 650 {
+            self = .p720
+        } else {
+            self = .p480
+        }
+    }
+
     public var tier: Lumavault_Cinema_V1_QualityTier {
         switch self {
         case .auto: .unspecified
@@ -31,6 +47,12 @@ public enum QualityCap: String, CaseIterable, Sendable {
         case .uhd: "4K"
         case .p1080, .p720, .p480: rawValue
         }
+    }
+
+    // Auto's name in the player's menu, with the quality on screen while Auto is the choice.
+    public static func autoLabel(choice: QualityCap, pictureSize: CGSize) -> String {
+        guard choice == .auto, let playing = QualityCap(pictureSize: pictureSize) else { return auto.label }
+        return "\(auto.label) (\(playing.label))"
     }
 
     // What this choice amounts to for a title with these qualities, highest first: the best one
