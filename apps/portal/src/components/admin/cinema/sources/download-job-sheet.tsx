@@ -6,9 +6,14 @@ import {
   type DownloadJob,
   type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@lumavault/ui/components/ui/accordion'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
 import { Progress } from '@lumavault/ui/components/ui/progress'
-import { Separator } from '@lumavault/ui/components/ui/separator'
 import {
   Sheet,
   SheetContent,
@@ -43,6 +48,8 @@ import { runningJobProgress } from '#/components/admin/cinema/sources/running-jo
 import { rpcErrorMessage } from '#/lib/format'
 
 const EVENTS_REFRESH_MS = 5000
+// The one section open when the sheet opens.
+const TIMINGS_SECTION = 'timings'
 
 function Section({
   title,
@@ -96,7 +103,7 @@ export function DownloadJobSheet({
 }: DownloadJobSheetProps) {
   return (
     <Sheet open={job !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto data-[side=right]:sm:max-w-3xl">
+      <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-3xl">
         {job ? <JobDetail job={job} live={live} /> : null}
       </SheetContent>
     </Sheet>
@@ -170,26 +177,41 @@ function JobDetail({
               'Could not load this job’s history.',
             )}
           />
-        ) : (
-          <>
-            <Section title="Timings">
-              <DownloadJobTimings timings={jobTimings(job, events, now)} />
-            </Section>
-            <Separator />
-            <Section title="Timeline">
-              <DownloadJobTimeline events={events} />
-            </Section>
-          </>
-        )}
-        <Separator />
-        <Section title="Check sources">
-          {/* Starts over at the job's class once its log says what its mode is. */}
-          <CheckSourcesPanel
-            key={ownClass.key}
-            jobId={job.id}
-            initialClass={ownClass}
-          />
-        </Section>
+        ) : null}
+        <Accordion multiple defaultValue={[TIMINGS_SECTION]}>
+          {eventsQuery.data ? (
+            <>
+              <AccordionItem value={TIMINGS_SECTION}>
+                <AccordionTrigger className="text-sm">Timings</AccordionTrigger>
+                <AccordionContent>
+                  <DownloadJobTimings timings={jobTimings(job, events, now)} />
+                </AccordionContent>
+              </AccordionItem>
+              <AccordionItem value="timeline">
+                <AccordionTrigger className="text-sm">
+                  Timeline
+                </AccordionTrigger>
+                <AccordionContent>
+                  <DownloadJobTimeline events={events} />
+                </AccordionContent>
+              </AccordionItem>
+            </>
+          ) : null}
+          <AccordionItem value="sources">
+            <AccordionTrigger className="text-sm">
+              Check sources
+            </AccordionTrigger>
+            {/* Stays mounted, so closing the section keeps the last check's results. */}
+            <AccordionContent keepMounted>
+              {/* Starts over at the job's class once its log says what its mode is. */}
+              <CheckSourcesPanel
+                key={ownClass.key}
+                jobId={job.id}
+                initialClass={ownClass}
+              />
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
       </div>
     </>
   )
