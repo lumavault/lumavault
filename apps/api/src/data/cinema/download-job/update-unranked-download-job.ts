@@ -27,38 +27,40 @@ function isUnrankedFor(jobId: string, rankedFor: RankedFor) {
 }
 
 /**
- * Stores a queued job's ranked candidates and the title's original language, making it
- * claimable. Null if the job moved on, or its mode or audio language is no longer the one the
- * candidates were ranked for.
+ * Stores a queued job's ranked candidates, the quality preset they were ranked for, and the
+ * title's original language, making it claimable. Null if the job moved on, or its mode or
+ * audio language is no longer the one the candidates were ranked for.
  */
 export async function setDownloadJobCandidates(
   db: DbOrTx,
   jobId: string,
   rankedFor: RankedFor,
   candidates: StoredCandidate[],
-  originalLanguage: string | null,
+  ranking: Pick<DownloadJobRow, 'targetPreset' | 'originalLanguage'>,
 ): Promise<DownloadJobRow | null> {
   const [row] = await db
     .update(cinemaDownloadJobs)
-    .set({ candidates, originalLanguage, rankFailures: 0, nextRankAt: null })
+    .set({ candidates, ...ranking, rankFailures: 0, nextRankAt: null })
     .where(isUnrankedFor(jobId, rankedFor))
     .returning()
   return row ?? null
 }
 
 /**
- * Ends a queued job that has no acceptable candidate. Null if the job moved on, or its mode or
- * audio language is no longer the one it was ranked for.
+ * Ends a queued job that has no acceptable candidate. With a target preset, also records the
+ * preset its offers were ranked for. Null if the job moved on, or its mode or audio language is
+ * no longer the one it was ranked for.
  */
 export async function markDownloadJobUnavailable(
   db: DbOrTx,
   jobId: string,
   rankedFor: RankedFor,
   error: string,
+  targetPreset?: DownloadJobRow['targetPreset'],
 ): Promise<DownloadJobRow | null> {
   const [row] = await db
     .update(cinemaDownloadJobs)
-    .set({ status: 'unavailable', error })
+    .set({ status: 'unavailable', error, targetPreset })
     .where(isUnrankedFor(jobId, rankedFor))
     .returning()
   return row ?? null

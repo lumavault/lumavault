@@ -161,6 +161,7 @@ export async function queueRedownload(
       originalLanguage,
       // An empty list stays unranked, so the job can be ended below.
       ...(kept.length > 0 ? { candidates: kept } : {}),
+      targetPreset: preset,
     })
     if (!job) {
       return { kind: 'busy' as const }

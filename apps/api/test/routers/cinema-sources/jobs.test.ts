@@ -13,6 +13,8 @@ import {
   DownloadJobStatus,
   DownloadStep,
   FileChoiceReason,
+  QualityPreset,
+  RedownloadReason,
   RequestMode,
   RequestPriority,
   SourceTransport,
@@ -263,6 +265,66 @@ describe('ListDownloadJobs', () => {
     await queueJob()
     const { jobs } = await sourcesClient(admin.headers).listDownloadJobs({})
     expect(jobs[0]?.step).toBe(DownloadStep.DOWNLOADING)
+  })
+
+  it('says what each job is after and who asked for it', async () => {
+    const [request, redownload] = await ctx.db
+      .insert(cinemaDownloadJobs)
+      .values([
+        {
+          tmdbMovieId: 603,
+          displayTitle: 'The Matrix',
+          priority: 'high',
+          mode: 'asap',
+          audioLanguage: 'en',
+          requestedAudioLanguage: 'hi',
+          originalLanguage: 'en',
+          targetPreset: 'play_now',
+        },
+        {
+          tmdbMovieId: 604,
+          displayTitle: 'The Matrix Reloaded',
+          kind: 'redownload',
+          redownloadReason: 'missing_audio',
+          priority: 'low',
+          mode: 'when_ready',
+          targetPreset: '1080p',
+        },
+      ])
+      .returning()
+    const asked = { mode: RequestMode.ASAP, priority: RequestPriority.HIGH }
+    // The viewer asks twice and is named once, ahead of the admin who joined later.
+    await createDownloadJobEvents(ctx.db, [
+      {
+        jobId: request!.id,
+        kind: 'requested',
+        details: asked,
+        userId: viewer.id,
+      },
+      { jobId: request!.id, kind: 'joined', details: asked, userId: admin.id },
+      { jobId: request!.id, kind: 'joined', details: asked, userId: viewer.id },
+    ])
+
+    const { jobs } = await sourcesClient(admin.headers).listDownloadJobs({})
+
+    expect(jobs.find((job) => job.id === request!.id)).toMatchObject({
+      kind: DownloadJobKind.REQUEST,
+      mode: RequestMode.ASAP,
+      redownloadReason: RedownloadReason.UNSPECIFIED,
+      audioLanguage: 'en',
+      requestedAudioLanguage: 'hi',
+      originalLanguage: 'en',
+      requesterNames: ['jobs-viewer', 'jobs-admin'],
+      targetPreset: QualityPreset.QUALITY_PRESET_PLAY_NOW,
+    })
+    expect(jobs.find((job) => job.id === redownload!.id)).toMatchObject({
+      kind: DownloadJobKind.REDOWNLOAD,
+      mode: RequestMode.WHEN_READY,
+      redownloadReason: RedownloadReason.MISSING_AUDIO,
+      audioLanguage: '',
+      requesterNames: [],
+      targetPreset: QualityPreset.QUALITY_PRESET_1080P,
+    })
   })
 
   it('lists only jobs in the asked statuses', async () => {

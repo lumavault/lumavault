@@ -17,6 +17,7 @@ import {
   DownloadStep,
   EvictionFactorKind,
   QualityPreset,
+  RedownloadReason,
   RequestMode,
   RequestPriority,
   RequestStatus,
@@ -88,6 +89,7 @@ import type {
   DownloadJobStatusValue,
   DownloadStepValue,
   DownloadTarget,
+  RedownloadReasonValue,
   RequestModeValue,
   RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
@@ -602,6 +604,15 @@ const JOB_KIND_TO_WIRE: Record<DownloadJobKindValue, DownloadJobKind> = {
   redownload: DownloadJobKind.REDOWNLOAD,
 }
 
+const REDOWNLOAD_REASON_TO_WIRE: Record<
+  RedownloadReasonValue,
+  RedownloadReason
+> = {
+  conversion_rule: RedownloadReason.CONVERSION_RULE,
+  missing_audio: RedownloadReason.MISSING_AUDIO,
+  missing_copies: RedownloadReason.MISSING_COPIES,
+}
+
 const JOB_KIND_FROM_WIRE = new Map(
   Object.entries(JOB_KIND_TO_WIRE).map(
     ([value, wire]) => [wire, value as DownloadJobKindValue] as const,
@@ -719,9 +730,13 @@ export function storedCandidateToWire(
   }
 }
 
-/** A job row as a DownloadJob message, for Super-Admins only. */
+/**
+ * A job row as a DownloadJob message, for Super-Admins only. The names of the viewers who asked
+ * for it come from the job's log, so the caller loads them.
+ */
 export function downloadJobToWire(
   row: DownloadJobRow,
+  requesterNames: string[] = [],
 ): MessageInitShape<typeof DownloadJobSchema> {
   return {
     id: row.id,
@@ -739,6 +754,17 @@ export function downloadJobToWire(
     updatedAt: timestampFromDate(row.updatedAt),
     step: downloadStepToWire(row.downloaderStep),
     kind: JOB_KIND_TO_WIRE[row.kind],
+    mode: requestModeToWire(row.mode),
+    redownloadReason: row.redownloadReason
+      ? REDOWNLOAD_REASON_TO_WIRE[row.redownloadReason]
+      : RedownloadReason.UNSPECIFIED,
+    audioLanguage: row.audioLanguage ?? '',
+    requestedAudioLanguage: row.requestedAudioLanguage ?? '',
+    originalLanguage: row.originalLanguage ?? '',
+    requesterNames,
+    targetPreset: row.targetPreset
+      ? QUALITY_PRESET_TO_WIRE[row.targetPreset]
+      : QualityPreset.QUALITY_PRESET_UNSPECIFIED,
   }
 }
 

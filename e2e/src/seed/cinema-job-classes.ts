@@ -12,6 +12,11 @@ interface SeedJob {
   readonly displayTitle: string
   readonly kind: 'request' | 'upgrade' | 'redownload'
   readonly mode: 'when_ready' | 'asap'
+  /** The quality preset the job was ranked for. */
+  readonly targetPreset: '4k' | '1080p' | 'play_now'
+  /** The audio language asked for and the one the job fell back to; omitted for the original. */
+  readonly audio?: { readonly requested: string; readonly language: string }
+  readonly redownloadReason?: 'conversion_rule' | 'missing_audio'
 }
 
 /** One finished job of each class: a Download request, a Play now request, and the two automatic kinds. */
@@ -22,6 +27,7 @@ export const SEED_JOBS: readonly SeedJob[] = [
     displayTitle: 'The Matrix (1999)',
     kind: 'request',
     mode: 'when_ready',
+    targetPreset: '4k',
   },
   {
     id: '5eed0000-0000-4000-8000-000000000002',
@@ -29,6 +35,8 @@ export const SEED_JOBS: readonly SeedJob[] = [
     displayTitle: 'Arrival (2016)',
     kind: 'request',
     mode: 'asap',
+    targetPreset: 'play_now',
+    audio: { requested: 'hi', language: 'en' },
   },
   {
     id: '5eed0000-0000-4000-8000-000000000003',
@@ -36,6 +44,7 @@ export const SEED_JOBS: readonly SeedJob[] = [
     displayTitle: 'Inception (2010)',
     kind: 'upgrade',
     mode: 'when_ready',
+    targetPreset: '4k',
   },
   {
     id: '5eed0000-0000-4000-8000-000000000004',
@@ -43,22 +52,36 @@ export const SEED_JOBS: readonly SeedJob[] = [
     displayTitle: 'Interstellar (2014)',
     kind: 'redownload',
     mode: 'when_ready',
+    targetPreset: '1080p',
+    audio: { requested: 'hi', language: 'hi' },
+    redownloadReason: 'missing_audio',
   },
 ]
 
-// The job row, then its log: only a request starts with a requested event, which is where the
-// Portal reads a job's mode from.
+// The job row, then its log: only a request starts with a requested event, which names the
+// viewer who asked. The oldest account, the Super-Admin, stands in for that viewer.
 async function addJob(db: pg.Client, job: SeedJob): Promise<void> {
   await db.query(
     `insert into cinema.download_jobs
-       (id, tmdb_movie_id, display_title, kind, priority, mode, status)
-     values ($1, $2, $3, $4, 'medium', $5, 'cancelled')`,
-    [job.id, job.tmdbMovieId, job.displayTitle, job.kind, job.mode],
+       (id, tmdb_movie_id, display_title, kind, priority, mode, status, target_preset,
+        original_language, audio_language, requested_audio_language, redownload_reason)
+     values ($1, $2, $3, $4, 'medium', $5, 'cancelled', $6, 'en', $7, $8, $9)`,
+    [
+      job.id,
+      job.tmdbMovieId,
+      job.displayTitle,
+      job.kind,
+      job.mode,
+      job.targetPreset,
+      job.audio?.language ?? null,
+      job.audio?.requested ?? null,
+      job.redownloadReason ?? null,
+    ],
   )
   if (job.kind === 'request') {
     await db.query(
-      `insert into cinema.download_job_events (job_id, kind, details)
-       values ($1, 'requested', $2)`,
+      `insert into cinema.download_job_events (job_id, kind, details, user_id)
+       values ($1, 'requested', $2, (select id from auth."user" order by created_at limit 1))`,
       [
         job.id,
         {

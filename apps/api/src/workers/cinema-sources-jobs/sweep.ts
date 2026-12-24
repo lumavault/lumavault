@@ -260,17 +260,20 @@ export async function chooseCandidatesForJob(
     .filter((r) => r.verdict.kind === 'stored')
     .map((r) => toStoredCandidate(sourceOf.get(r.candidate)!, r.candidate))
   if (stored.length === 0) {
-    return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON, ranked)
+    return endUnavailable(
+      ctx,
+      job,
+      NO_ACCEPTABLE_CANDIDATE_REASON,
+      ranked,
+      context.preset,
+    )
   }
 
   return ctx.db.transaction(async (tx) => {
-    const row = await setDownloadJobCandidates(
-      tx,
-      job.id,
-      job,
-      stored,
-      context.originalLanguage,
-    )
+    const row = await setDownloadJobCandidates(tx, job.id, job, stored, {
+      targetPreset: context.preset,
+      originalLanguage: context.originalLanguage,
+    })
     if (!row) {
       return 'unchanged'
     }
@@ -302,9 +305,16 @@ async function endUnavailable(
   job: DownloadJobRow,
   reason: string,
   ranked?: RankedEventInit,
+  targetPreset?: DownloadJobRow['targetPreset'],
 ): Promise<JobOutcome> {
   return ctx.db.transaction(async (tx) => {
-    const row = await markDownloadJobUnavailable(tx, job.id, job, reason)
+    const row = await markDownloadJobUnavailable(
+      tx,
+      job.id,
+      job,
+      reason,
+      targetPreset,
+    )
     if (!row) {
       return 'unchanged'
     }
