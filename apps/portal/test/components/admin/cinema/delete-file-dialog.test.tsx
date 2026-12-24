@@ -1,17 +1,19 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
-  DeleteMediaFileResponseSchema,
+  DeleteMediaFilesResponseSchema,
   ListMediaFilesResponseSchema,
   MediaFileSchema,
-  type DeleteMediaFileRequest,
+  type DeleteMediaFilesRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
 import { describe, expect, it } from 'vitest'
 
-function renderLibrary(options: { failIds?: string[] } = {}) {
+function renderLibrary(
+  options: { failIds?: string[]; failRequest?: boolean } = {},
+) {
   let files: MessageInitShape<typeof MediaFileSchema>[] = [
     {
       id: 'file-dune',
@@ -25,19 +27,29 @@ function renderLibrary(options: { failIds?: string[] } = {}) {
     { id: 'file-home', filename: 'home-movie.mp4', sizeBytes: 1024n },
     { id: 'file-bear', filename: 'the-bear.mp4', sizeBytes: 1024n },
   ]
-  const deletes: DeleteMediaFileRequest[] = []
+  const deletes: DeleteMediaFilesRequest[] = []
   renderPortal({
     initialPath: '/admin/cinema',
     iamHandlers: { getViewer: () => superAdminViewer() },
     cinemaHandlers: {
       listMediaFiles: () => create(ListMediaFilesResponseSchema, { files }),
-      deleteMediaFile: (req) => {
+      deleteMediaFiles: (req) => {
         deletes.push(req)
-        if (options.failIds?.includes(req.mediaFileId)) {
+        if (options.failRequest) {
           throw new ConnectError('gateway unavailable', Code.Unavailable)
         }
-        files = files.filter((file) => file.id !== req.mediaFileId)
-        return create(DeleteMediaFileResponseSchema, {})
+        const failed = req.mediaFileIds.filter((id) =>
+          options.failIds?.includes(id),
+        )
+        const deleted = req.mediaFileIds.filter((id) => !failed.includes(id))
+        files = files.filter((file) => !deleted.includes(file.id ?? ''))
+        return create(DeleteMediaFilesResponseSchema, {
+          deletedMediaFileIds: deleted,
+          failures: failed.map((mediaFileId) => ({
+            mediaFileId,
+            message: 'gateway unavailable',
+          })),
+        })
       },
     },
   })
@@ -82,7 +94,7 @@ describe('Cinema file delete', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete file' }))
 
     await waitFor(() => expect(deletes).toHaveLength(1))
-    expect(deletes[0]?.mediaFileId).toBe('file-dune')
+    expect(deletes[0]?.mediaFileIds).toEqual(['file-dune'])
     expect(await screen.findByText('Deleted dune.mov.')).toBeInTheDocument()
     await waitFor(() =>
       expect(screen.queryByText('dune.mov')).not.toBeInTheDocument(),
@@ -110,9 +122,9 @@ describe('Cinema file delete', () => {
     )
 
     expect(await screen.findByText('Deleted 2 files.')).toBeInTheDocument()
-    expect(deletes.map((d) => d.mediaFileId)).toEqual([
-      'file-home',
-      'file-bear',
+    // Both files go in one request.
+    expect(deletes.map((d) => d.mediaFileIds)).toEqual([
+      ['file-home', 'file-bear'],
     ])
     await waitFor(() =>
       expect(screen.queryByText('the-bear.mp4')).not.toBeInTheDocument(),
@@ -144,10 +156,35 @@ describe('Cinema file delete', () => {
         name: 'Delete home-movie.mp4?',
       }),
     ).toBeInTheDocument()
+    expect(screen.getByText('gateway unavailable')).toBeInTheDocument()
     expect(screen.getByText('1 selected')).toBeInTheDocument()
-    expect(deletes.map((d) => d.mediaFileId)).toEqual([
-      'file-home',
-      'file-bear',
+    expect(deletes.map((d) => d.mediaFileIds)).toEqual([
+      ['file-home', 'file-bear'],
     ])
+  })
+
+  it('keeps every file when the whole request fails', async () => {
+    const deletes = renderLibrary({ failRequest: true })
+    fireEvent.click(await screen.findByRole('tab', { name: 'Unmatched' }))
+    await screen.findByText('home-movie.mp4')
+
+    selectRow('the-bear.mp4')
+    selectRow('home-movie.mp4')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }))
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Delete 2 files?',
+    })
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete 2 files' }),
+    )
+
+    expect(
+      await screen.findByText('Could not delete 2 of 2 files.'),
+    ).toBeInTheDocument()
+    expect(deletes).toHaveLength(1)
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    expect(
+      screen.getByRole('alertdialog', { name: 'Delete 2 files?' }),
+    ).toBeInTheDocument()
   })
 })
