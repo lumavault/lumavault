@@ -66,6 +66,11 @@ func (q *copyQueue) status() []*cinemav1.CopyQueueEntry {
 			p := copyProgress(cinemav1.CopyKind_COPY_KIND_UNSPECIFIED, e.stats)
 			s.Percent, s.SecondsLeft = &p.Percent, p.SecondsLeft
 		}
+		if e.state == copySaving {
+			for _, f := range e.files {
+				s.Files = append(s.Files, f.status())
+			}
+		}
 		switch {
 		case e.Upgrade != nil:
 			upgrades = append(upgrades, s)

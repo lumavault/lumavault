@@ -34,6 +34,8 @@ import {
   type CopyProgressSchema,
   type CopyQueueEntry,
   type CopyQueueEntrySchema,
+  type CopyQueueFile,
+  type CopyQueueFileSchema,
   type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
@@ -1348,7 +1350,7 @@ export interface ConversionProgressValue {
   secondsLeft: number | null
 }
 
-/** How far a job's Saving step is through all its files, as the downloader reports it. */
+/** How far a save is through its files, a job's or one of a title in the copy queue. */
 export interface SavingProgressValue {
   phase: 'hashing' | 'uploading'
   doneBytes: bigint
@@ -1373,6 +1375,16 @@ export interface LiveJobReport {
   saving: SavingProgressValue | null
 }
 
+/** How far one file of a title in the copy queue is through its save. */
+export interface CopyQueueFileValue {
+  /** Null for an upgrade's or re-download's original with its audio. */
+  kind: CopyKindValue | null
+  /** Null while the file waits and once it is stored. */
+  progress: SavingProgressValue | null
+  /** How long hashing and uploading took, or null until the file is stored. */
+  storedInMs: number | null
+}
+
 /** One title in the downloader's copy queue. */
 export interface CopyQueueEntryValue {
   jobId: string
@@ -1384,6 +1396,8 @@ export interface CopyQueueEntryValue {
   /** Whole percent of the current encode done, or null outside one. */
   percent: number | null
   secondsLeft: number | null
+  /** The files of the current save, empty outside the Saving step. */
+  files: CopyQueueFileValue[]
 }
 
 /** The downloader's own status, reported with every claim poll and progress report. */
@@ -1584,6 +1598,15 @@ const copyQueueEntrySchema = z.object({
   secondsLeft: z.number().nullable(),
 })
 
+function copyQueueFileFromWire(file: CopyQueueFile): CopyQueueFileValue {
+  return {
+    kind:
+      file.kind === CopyKind.UNSPECIFIED ? null : copyKindFromWire(file.kind),
+    progress: savingProgressFromWire(file.progress),
+    storedInMs: file.storedInMs ?? null,
+  }
+}
+
 /** One title in the copy queue, under the display title of the job that brought its file. */
 export function copyQueueEntryFromWire(
   entry: CopyQueueEntry,
@@ -1594,6 +1617,7 @@ export function copyQueueEntryFromWire(
     displayTitle,
     kinds: entry.kinds.map(copyKindFromWire),
     laterKinds: entry.laterKinds.map(copyKindFromWire),
+    files: entry.files.map(copyQueueFileFromWire),
     ...parseInput(copyQueueEntrySchema, {
       step: COPY_QUEUE_STEP_FROM_WIRE.get(entry.step),
       percent: entry.percent ?? null,
@@ -1687,6 +1711,16 @@ export function copyProgressToWire(
   }
 }
 
+function copyQueueFileToWire(
+  file: CopyQueueFileValue,
+): MessageInitShape<typeof CopyQueueFileSchema> {
+  return {
+    kind: file.kind ? copyKindToWire(file.kind) : undefined,
+    progress: file.progress ? savingProgressToWire(file.progress) : undefined,
+    storedInMs: file.storedInMs ?? undefined,
+  }
+}
+
 function copyQueueEntryToWire(
   entry: CopyQueueEntryValue,
 ): MessageInitShape<typeof CopyQueueEntrySchema> {
@@ -1698,6 +1732,7 @@ function copyQueueEntryToWire(
     laterKinds: entry.laterKinds.map(copyKindToWire),
     percent: entry.percent ?? undefined,
     secondsLeft: entry.secondsLeft ?? undefined,
+    files: entry.files.map(copyQueueFileToWire),
   }
 }
 

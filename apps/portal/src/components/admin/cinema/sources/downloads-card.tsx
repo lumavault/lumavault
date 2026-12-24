@@ -300,7 +300,6 @@ export function DownloadsCard({
               <CopyQueueList
                 rows={copyQueue}
                 downloaderKnown={liveStats.downloader !== undefined}
-                liveJobs={liveStats.jobs}
                 onOpenTimeline={setOpenJob}
                 onCancel={setCancelJob}
               />

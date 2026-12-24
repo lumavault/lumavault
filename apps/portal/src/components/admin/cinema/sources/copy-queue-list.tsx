@@ -1,9 +1,9 @@
 // The titles whose quality copies the downloader still has to make or store.
 import {
+  CopyKind,
   CopyQueueStep,
-  type CopyKind,
+  type CopyQueueFile,
   type DownloadJob,
-  type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
@@ -17,17 +17,14 @@ import {
   STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import type { CopyQueueRow } from '#/components/admin/cinema/sources/download-queue-model'
-import {
-  runningJobProgress,
-  type RunningJobProgress,
-} from '#/components/admin/cinema/sources/running-job-progress'
+import { savingProgress } from '#/components/admin/cinema/sources/running-job-progress'
+import { formatDurationMs } from '#/lib/format'
 import { FilmIcon, InfoIcon, XIcon } from 'lucide-react'
 
 interface CopyQueueListProps {
   rows: CopyQueueRow[]
   /** False while the downloader's status is unknown, when an empty list proves nothing. */
   downloaderKnown: boolean
-  liveJobs: ReadonlyMap<string, LiveDownloadJob>
   onOpenTimeline: (job: DownloadJob) => void
   onCancel: (job: DownloadJob) => void
 }
@@ -35,7 +32,6 @@ interface CopyQueueListProps {
 export function CopyQueueList({
   rows,
   downloaderKnown,
-  liveJobs,
   onOpenTimeline,
   onCancel,
 }: CopyQueueListProps) {
@@ -60,7 +56,6 @@ export function CopyQueueList({
             <CopyQueueItem
               key={row.entry.jobId}
               row={row}
-              live={liveJobs.get(row.entry.jobId)}
               onOpenTimeline={onOpenTimeline}
               onCancel={onCancel}
             />
@@ -75,42 +70,66 @@ function kindList(kinds: CopyKind[]): string {
   return kinds.map((kind) => COPY_KIND_LABELS[kind]).join(', ')
 }
 
-// An upgrade stores its original with its copies, so its bar then counts the job's bytes.
-function rowProgress(
-  { entry, job }: CopyQueueRow,
-  live: LiveDownloadJob | undefined,
-): RunningJobProgress | null {
-  if (job && live?.saving) {
-    return runningJobProgress(job.job, live)
-  }
-  if (entry.percent === undefined) {
-    return null
-  }
-  return {
-    percent: entry.percent,
-    label: kindList(entry.kinds),
-    detail:
-      entry.secondsLeft === undefined
-        ? null
-        : formatTimeLeft(entry.secondsLeft),
-  }
+/** One file of a title being saved: its bar until it is stored, then how long it took. */
+function SavingFile({ title, file }: { title: string; file: CopyQueueFile }) {
+  const name =
+    file.kind === CopyKind.UNSPECIFIED
+      ? 'Original'
+      : COPY_KIND_LABELS[file.kind]
+  const progress = file.progress ? savingProgress(file.progress) : null
+  const stored = file.storedInMs
+  return (
+    <li aria-label={name} className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground lv-num">
+        <span className="truncate">
+          <span className="font-medium text-foreground">{name}</span>
+          {' · '}
+          {stored === undefined
+            ? (progress?.label ?? 'Waiting')
+            : `Stored in ${formatDurationMs(stored)}`}
+        </span>
+        {progress ? <PercentDetail {...progress} /> : null}
+      </div>
+      {stored === undefined ? (
+        <Progress
+          value={progress?.percent ?? null}
+          aria-label={`${title} ${name} progress`}
+        />
+      ) : null}
+    </li>
+  )
+}
+
+function PercentDetail({
+  percent,
+  detail,
+}: {
+  percent: number | null
+  detail: string | null
+}) {
+  if (percent === null) return null
+  return (
+    <span className="shrink-0">
+      <span className="font-semibold text-foreground">
+        {Math.round(percent)}%
+      </span>
+      {detail ? ` · ${detail}` : null}
+    </span>
+  )
 }
 
 function CopyQueueItem({
   row,
-  live,
   onOpenTimeline,
   onCancel,
 }: {
   row: CopyQueueRow
-  live: LiveDownloadJob | undefined
   onOpenTimeline: (job: DownloadJob) => void
   onCancel: (job: DownloadJob) => void
 }) {
   const { entry } = row
   const job = row.job?.job
   const title = entry.displayTitle
-  const progress = rowProgress(row, live)
   return (
     <li aria-label={title} className="flex flex-col gap-1.5 bg-card p-3">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -156,25 +175,33 @@ function CopyQueueItem({
           ) : null}
         </div>
       </div>
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground lv-num">
-        <span className="truncate">
-          {progress?.label ?? kindList(entry.kinds)}
-        </span>
-        {progress && progress.percent !== null ? (
-          <span className="shrink-0">
-            <span className="font-semibold text-foreground">
-              {Math.round(progress.percent)}%
-            </span>
-            {progress.detail ? ` · ${progress.detail}` : null}
-          </span>
-        ) : null}
-      </div>
-      {progress ? (
-        <Progress
-          value={progress.percent ?? 0}
-          aria-label={`${title} copies progress`}
-        />
-      ) : null}
+      {entry.files.length > 0 ? (
+        <ul aria-label={`Files of ${title}`} className="flex flex-col gap-2">
+          {entry.files.map((file) => (
+            <SavingFile key={file.kind} title={title} file={file} />
+          ))}
+        </ul>
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground lv-num">
+            <span className="truncate">{kindList(entry.kinds)}</span>
+            <PercentDetail
+              percent={entry.percent ?? null}
+              detail={
+                entry.secondsLeft === undefined
+                  ? null
+                  : formatTimeLeft(entry.secondsLeft)
+              }
+            />
+          </div>
+          {entry.percent === undefined ? null : (
+            <Progress
+              value={entry.percent}
+              aria-label={`${title} copies progress`}
+            />
+          )}
+        </>
+      )}
       {entry.laterKinds.length > 0 ? (
         <span className="text-xs text-muted-foreground">
           Then {kindList(entry.laterKinds)}

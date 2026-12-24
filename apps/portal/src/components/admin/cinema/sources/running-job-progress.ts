@@ -3,6 +3,7 @@ import {
   DownloadStep,
   type DownloadJob,
   type LiveDownloadJob,
+  type SavingProgress,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { formatSpeed, formatTimeLeft } from '@lumavault/ui/lib/format-speed'
@@ -46,6 +47,15 @@ function speedDetail(bytesPerSecond: bigint, secondsLeft: number | undefined) {
     : `${speed} · ${formatTimeLeft(secondsLeft)}`
 }
 
+/** How far a pass over files being saved is, a job's or one file's. */
+export function savingProgress(saving: SavingProgress): RunningJobProgress {
+  return {
+    percent: percentOf(saving.doneBytes, saving.totalBytes),
+    label: `${SAVING_PHASE_LABELS[saving.phase]} ${formatBytes(saving.doneBytes)} of ${formatBytes(saving.totalBytes)}`,
+    detail: speedDetail(saving.bytesPerSecond, saving.secondsLeft),
+  }
+}
+
 /**
  * A running job's progress: the conversion step's, the copies' or the saving pass's while the
  * downloader reports one, nothing for the other steps after the fetch, and the download's before that.
@@ -83,11 +93,7 @@ export function runningJobProgress(
   }
   const saving = live?.saving
   if (saving) {
-    return {
-      percent: percentOf(saving.doneBytes, saving.totalBytes),
-      label: `${SAVING_PHASE_LABELS[saving.phase]} ${formatBytes(saving.doneBytes)} of ${formatBytes(saving.totalBytes)}`,
-      detail: speedDetail(saving.bytesPerSecond, saving.secondsLeft),
-    }
+    return savingProgress(saving)
   }
   if (FETCH_DONE_STEPS.has(job.step)) {
     return { percent: null, label: STEP_LABELS[job.step], detail: null }

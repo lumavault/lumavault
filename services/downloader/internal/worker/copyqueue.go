@@ -54,6 +54,9 @@ type copyEntry struct {
 	// ready is guarded by the queue's mu. An entry is ready while the runner may work on it: a new
 	// title once its job finished, an upgrade until its copies are made or given up.
 	ready bool
+	// files are those of the latest save, one for each progress bar. The list is guarded by the queue's
+	// mu, and only whoever saves e changes it.
+	files []*fileSave
 	copyView
 	upgradeState
 }

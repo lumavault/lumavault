@@ -450,7 +450,7 @@ func TestPlanFilesHashesEveryFileBeforeUploading(t *testing.T) {
 		paths = append(paths, p)
 	}
 	l := newLease(&cinemav1.DownloadTask{JobId: "job-1"})
-	plans, err := planFiles(paths, l)
+	plans, err := planFiles(paths, nil, l)
 	if err != nil {
 		t.Fatal(err)
 	}
