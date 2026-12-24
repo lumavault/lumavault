@@ -116,15 +116,36 @@ func (c *integrityCheck) untilNextPass() time.Duration {
 }
 
 // runPass starts or resumes a pass and runs it to its end. Any error, including ctx ending,
-// leaves the pass saved at the last chunk checked.
+// leaves the pass saved at the last chunk checked. A run of unreadable chunks as long as
+// integrityUnreadableRunLimit is such an error, and leaves the pass saved before the run, so
+// the retry checks those chunks again and goes on once they can be read.
 func (c *integrityCheck) runPass(ctx context.Context) error {
 	after, bytesPerSecond, err := c.resumeOrStartPass(ctx)
 	if err != nil {
 		return err
 	}
 	lastSave := time.Now()
+	// unreadableRun counts the unreadable chunks since the last one that could be read, and
+	// beforeRun is the pass as it was before the first of them.
+	unreadableRun := 0
+	var beforeRun integrityPass
 	_, err = c.chunks.VerifyChunks(ctx, after, bytesPerSecond, func(check chunkstore.ChunkCheck) error {
+		if check.Damage != chunkstore.ChunkUnreadable {
+			unreadableRun = 0
+		} else {
+			if unreadableRun == 0 {
+				c.mu.Lock()
+				beforeRun = *c.state.Pass
+				c.mu.Unlock()
+			}
+			unreadableRun++
+		}
 		c.record(check)
+		if unreadableRun >= integrityUnreadableRunLimit {
+			c.backTo(beforeRun)
+			return fmt.Errorf("%d chunks in a row could not be read (%s), which points at the disk or the files' owner rather than at the chunks; they stay listed as findings and the pass goes back to before them",
+				unreadableRun, diskErrorText(check.Err))
+		}
 		if time.Since(lastSave) >= c.saveInterval {
 			c.save()
 			lastSave = time.Now()
@@ -203,6 +224,16 @@ func (c *integrityCheck) record(check chunkstore.ChunkCheck) {
 	if isNew {
 		c.log.Error("integrity check found a damaged chunk", "chunk", check.Hash, "damage", finding.Damage, "err", finding.Error)
 	}
+}
+
+// backTo puts the pass back at an earlier place, so the chunks checked since are checked and
+// counted again. Findings listed since stay listed.
+func (c *integrityCheck) backTo(earlier integrityPass) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.state.Pass.After = earlier.After
+	c.state.Pass.ChunksChecked = earlier.ChunksChecked
+	c.state.Pass.BytesChecked = earlier.BytesChecked
 }
 
 // finishPass files the pass under way as the last finished one.

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,9 @@ type spyVerifier struct {
 	// shutdown would. startIntegrity sets cancel.
 	stopAfter int
 	cancel    context.CancelFunc
+	// unreadable, when set, names the chunks reported as unreadable whatever is on disk, as
+	// when their files belong to another user. A test may change the answer mid-run.
+	unreadable func(hash string) bool
 
 	mu      sync.Mutex
 	afters  []string
@@ -44,6 +48,9 @@ func (s *spyVerifier) VerifyChunks(ctx context.Context, after string, bytesPerSe
 		s.mu.Lock()
 		n := len(s.visited)
 		s.mu.Unlock()
+		if s.unreadable != nil && s.unreadable(check.Hash) {
+			check = chunkstore.ChunkCheck{Hash: check.Hash, Damage: chunkstore.ChunkUnreadable, Err: os.ErrPermission}
+		}
 		if s.onVisit != nil {
 			if err := s.onVisit(n); err != nil {
 				return err
@@ -408,6 +415,94 @@ func TestIntegrityPassStopsAtUnlistableShardFolder(t *testing.T) {
 	pass := check.snapshot().Pass
 	if pass == nil || pass.After != hashes[1] || pass.ChunksChecked != 2 || pass.TotalChunks != 2 {
 		t.Fatalf("pass = %+v, want it stopped after %s with the 2 chunks it could count and check", pass, hashes[1])
+	}
+}
+
+// A run of unreadable chunks as long as the limit stops the pass before the run. The chunks
+// stay listed, a retry does not log them again, and the pass goes past them once they read.
+func TestIntegrityPassStopsAtRunOfUnreadableChunks(t *testing.T) {
+	const limit = integrityUnreadableRunLimit
+	dataDir, cs, hashes := integrityStore(t, limit+3)
+	run := hashes[1 : 1+limit]
+	var repaired atomic.Bool
+	unreadable := func(hash string) bool { return !repaired.Load() && slices.Contains(run, hash) }
+	stops := func(logs *lockedBuffer) int {
+		return strings.Count(logs.String(), "integrity pass stopped on an error")
+	}
+
+	_, logs, stop := startIntegrity(t, &spyVerifier{inner: cs, unreadable: unreadable}, dataDir, time.Hour, nil)
+	eventually(t, "the pass to stop at the run", func() bool { return stops(logs) == 1 })
+	stop()
+
+	first, err := os.Stat(chunkFile(dataDir, hashes[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := savedState(t, dataDir)
+	if saved.Pass == nil || saved.Pass.After != hashes[0] || saved.Pass.ChunksChecked != 1 || saved.Pass.BytesChecked != first.Size() {
+		t.Fatalf("saved pass = %+v, want it back at %s with only that chunk and its %d bytes counted", saved.Pass, hashes[0], first.Size())
+	}
+	if len(saved.Findings) != limit {
+		t.Fatalf("%d findings saved, want the %d chunks of the run", len(saved.Findings), limit)
+	}
+	for _, hash := range run {
+		if got := saved.Findings[hash]; got.Damage != integrityDamageUnreadable || got.Error != "permission denied" {
+			t.Fatalf("finding for %s = %+v, want it unreadable", hash, got)
+		}
+	}
+	if got := strings.Count(logs.String(), "found a damaged chunk"); got != limit {
+		t.Fatalf("%d chunks logged as damaged, want %d:\n%s", got, limit, logs.String())
+	}
+	if want := fmt.Sprintf("%d chunks in a row could not be read", limit); !strings.Contains(logs.String(), want) {
+		t.Fatalf("log does not say why the pass stopped:\n%s", logs.String())
+	}
+
+	// After a restart the pass meets the same run, on its first try and on a retry.
+	second := &spyVerifier{inner: cs, unreadable: unreadable}
+	check, logs, _ := startIntegrity(t, second, dataDir, time.Hour, func(c *integrityCheck) { c.retryWait = 10 * time.Millisecond })
+	eventually(t, "the pass to stop at the run twice more", func() bool { return stops(logs) >= 2 })
+	if strings.Contains(logs.String(), "found a damaged chunk") {
+		t.Fatalf("a retry logged chunks that were already listed:\n%s", logs.String())
+	}
+	if afters, _, _ := second.calls(); slices.ContainsFunc(afters, func(after string) bool { return after != hashes[0] }) {
+		t.Fatalf("retries started after %v, want each one after %s", afters, hashes[0])
+	}
+
+	repaired.Store(true)
+	eventually(t, "the pass to finish once the chunks read again", passFinished(check))
+	state := check.snapshot()
+	if state.LastFinished.ChunksChecked != int64(limit+3) {
+		t.Fatalf("finished pass checked %d chunks, want each of the %d counted once", state.LastFinished.ChunksChecked, limit+3)
+	}
+	if len(state.Findings) != limit {
+		t.Fatalf("%d findings after the chunks read again, want the %d kept", len(state.Findings), limit)
+	}
+}
+
+// A run one short of the limit does not stop the pass, whether an intact or a changed chunk
+// ends it.
+func TestIntegrityPassGoesOnAfterShorterRunOfUnreadableChunks(t *testing.T) {
+	const short = integrityUnreadableRunLimit - 1
+	dataDir, cs, hashes := integrityStore(t, 2*short+2)
+	changed, intact := hashes[short], hashes[2*short+1]
+	if err := os.WriteFile(chunkFile(dataDir, changed), []byte("bit rot"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spy := &spyVerifier{inner: cs, unreadable: func(hash string) bool { return hash != changed && hash != intact }}
+	check, logs, stop := startIntegrity(t, spy, dataDir, time.Hour, nil)
+	eventually(t, "the pass to finish", passFinished(check))
+	stop()
+
+	if strings.Contains(logs.String(), "integrity pass stopped on an error") {
+		t.Fatalf("pass stopped on a run shorter than the limit:\n%s", logs.String())
+	}
+	state := check.snapshot()
+	if state.LastFinished.ChunksChecked != int64(2*short+2) || len(state.Findings) != 2*short+1 {
+		t.Fatalf("pass checked %d chunks and listed %d findings, want %d and %d",
+			state.LastFinished.ChunksChecked, len(state.Findings), 2*short+2, 2*short+1)
+	}
+	if state.Findings[changed].Damage != integrityDamageChanged {
+		t.Fatalf("finding for the changed chunk = %+v", state.Findings[changed])
 	}
 }
 

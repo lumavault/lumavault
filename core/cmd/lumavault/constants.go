@@ -51,6 +51,10 @@ const (
 	integritySaveInterval = time.Minute
 	// How long a pass that stopped on an error waits before going on from the same place.
 	integrityRetryWait = time.Hour
+	// This many unreadable chunks in a row stop the pass like an error. A fault that hits every
+	// chunk the same way, such as the wrong file owner after a restore, reads no bytes and so
+	// is never slowed down, and would list and log the whole store within seconds.
+	integrityUnreadableRunLimit = 20
 
 	// Streams can run for hours, so only header reads and idle keep-alives are bounded.
 	readHeaderTimeout = 10 * time.Second
