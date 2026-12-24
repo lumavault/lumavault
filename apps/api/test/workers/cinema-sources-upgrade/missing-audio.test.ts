@@ -22,7 +22,7 @@ import { cinemaSeed } from '#test/support/cinema.js'
 import { createTestContext } from '#test/support/context.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { fakeTmdbClient } from '#test/support/tmdb.js'
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const NOW = new Date('2026-06-01T12:00:00Z')
@@ -371,15 +371,12 @@ describe('upgradeLowCopies for a missing language', () => {
     })
     expect(await sweep()).toMatchObject({ checked: 0, queuedAudio: 0 })
 
+    // Files tie on age, so which episodes got jobs depends on their random IDs.
+    const [done] = await queuedJobs()
     await ctx.db
       .update(cinemaDownloadJobs)
       .set({ status: 'unavailable' })
-      .where(
-        and(
-          eq(cinemaDownloadJobs.status, 'queued'),
-          eq(cinemaDownloadJobs.episodeNumber, 1),
-        ),
-      )
+      .where(eq(cinemaDownloadJobs.id, done!.id))
     expect(await sweep()).toMatchObject({ queuedAudio: 1 })
   })
 })
