@@ -739,6 +739,9 @@ export function downloadJobToWire(
     updatedAt: timestampFromDate(row.updatedAt),
     step: downloadStepToWire(row.downloaderStep),
     kind: JOB_KIND_TO_WIRE[row.kind],
+    audioLanguage: jobAudioLanguage(row),
+    requestedAudioLanguage:
+      row.requestedAudioLanguage ?? row.originalLanguage ?? '',
   }
 }
 

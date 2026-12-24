@@ -1,6 +1,6 @@
 import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { DownloadJobStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { SEED_SHOW } from '#/seed/cinema-missing-language'
+import { SEED_FALLBACK_MOVIE, SEED_SHOW } from '#/seed/cinema-missing-language'
 import { scenarios } from '#/seed/index'
 import { signInSuperAdmin } from '#/seed/session'
 import { startSeedStack, type SeedStack } from '#test/support/seed-stack'
@@ -32,5 +32,14 @@ describe('cinema-missing-language seed scenario', () => {
         .filter((job) => job.status === DownloadJobStatus.QUEUED)
         .map((job) => job.displayTitle),
     ).toEqual(['Frieren S01E03'])
+    expect(
+      jobs.filter((job) => job.audioLanguage !== job.requestedAudioLanguage),
+    ).toMatchObject([
+      {
+        displayTitle: SEED_FALLBACK_MOVIE.displayTitle,
+        audioLanguage: 'te',
+        requestedAudioLanguage: 'hi',
+      },
+    ])
   }, 240_000)
 })

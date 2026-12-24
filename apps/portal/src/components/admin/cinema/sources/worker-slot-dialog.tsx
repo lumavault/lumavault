@@ -27,6 +27,7 @@ import { cn } from '@lumavault/ui/lib/utils'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
 import {
   AUTOMATIC_JOB_LABELS,
+  jobAudioLabel,
   MODE_LABELS,
   PRIORITY_LABELS,
   STEP_LABELS,
@@ -310,6 +311,12 @@ export function WorkerSlotDialog({
                     <span className="text-muted-foreground">Candidates</span>
                     <span className="font-medium lv-num">
                       {job.candidates.length} ranked · {job.attempts} failed
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Audio</span>
+                    <span className="text-right font-medium">
+                      {jobAudioLabel(job)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">

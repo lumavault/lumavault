@@ -11,8 +11,10 @@ import {
   RequestPriority,
   SavingPhase,
   type CandidateVerdict,
+  type DownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { OfferRef } from '#/components/admin/cinema/sources/download-job-history'
+import { formatSubtitleLanguage } from '#/components/admin/cinema/subtitle-file'
 
 export const STEP_LABELS: Record<DownloadStep, string> = {
   [DownloadStep.UNSPECIFIED]: 'No step reported',
@@ -64,6 +66,24 @@ export const AUTOMATIC_JOB_LABELS: Record<DownloadJobKind, string> = {
   [DownloadJobKind.REQUEST]: '',
   [DownloadJobKind.UPGRADE]: 'Automatic upgrade',
   [DownloadJobKind.REDOWNLOAD]: 'Automatic re-download',
+}
+
+function languageName(code: string): string {
+  return formatSubtitleLanguage(code) || code
+}
+
+/** The language a job downloads in, by name, and the one it was asked for when it fell back. */
+export function jobAudioLabel({
+  audioLanguage,
+  requestedAudioLanguage,
+}: DownloadJob): string {
+  if (!audioLanguage) {
+    return 'Original language'
+  }
+  const name = languageName(audioLanguage)
+  return requestedAudioLanguage && requestedAudioLanguage !== audioLanguage
+    ? `${name} (no ${languageName(requestedAudioLanguage)} release found)`
+    : name
 }
 
 /** A class of job that ranking has its own rules for: a kind and, for a request, a mode. */

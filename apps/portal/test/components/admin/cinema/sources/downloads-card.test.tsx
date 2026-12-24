@@ -542,6 +542,50 @@ describe('Cinema downloads card', () => {
     ).not.toBeInTheDocument()
   })
 
+  it.each([
+    {
+      name: 'the original language of a show nobody chose one for',
+      audio: { audioLanguage: 'ja', requestedAudioLanguage: 'ja' },
+      label: 'Japanese',
+    },
+    {
+      name: 'the language it fell back to and the missing one',
+      audio: { audioLanguage: 'te', requestedAudioLanguage: 'hi' },
+      label: 'Telugu (no Hindi release found)',
+    },
+    {
+      name: 'the original language as not named yet before ranking',
+      audio: {},
+      label: 'Original language',
+    },
+  ])(
+    'shows $name in the list, the popup and the job sheet',
+    async ({ audio, label }) => {
+      renderDownloads({ jobs: [{ ...DOWNLOADING, ...audio }] })
+
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: 'Slot details for Arrival (2016)',
+        }),
+      )
+      const popup = await screen.findByRole('dialog', {
+        name: 'Arrival (2016)',
+      })
+      expect(
+        within(popup).getByText('Audio').nextElementSibling?.textContent,
+      ).toBe(label)
+      fireEvent.click(
+        within(popup).getByRole('button', { name: /Full timeline/ }),
+      )
+      const audioLine = (await screen.findByText('Audio:')).parentElement
+      expect(audioLine?.textContent).toBe(`Audio: ${label}`)
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+      await openHistoryTab()
+      expect(within(jobRow('Arrival')).getByText(label)).toBeInTheDocument()
+    },
+  )
+
   it('opens the highlighted job from the full history view with Enter', async () => {
     renderDownloads()
     await openHistoryTab()

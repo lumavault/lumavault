@@ -749,6 +749,12 @@ message DownloadJob {
   // True while a queued job waits for another job to finish downloading from the same torrent.
   // Set only by ListQueuedDownloadJobs.
   bool waiting_for_torrent = 16;
+  // Language the job downloads in as an ISO 639-1 code, the title's original language when none
+  // was chosen. Empty when that is unknown, as it is until the job's releases are ranked.
+  string audio_language = 17;
+  // Main audio language the job was asked for, in the same form. It differs from audio_language
+  // only when no release had it and the job fell back to another language.
+  string requested_audio_language = 18;
 }
 
 message ListDownloadJobsRequest {

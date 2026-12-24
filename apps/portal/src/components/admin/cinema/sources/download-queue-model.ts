@@ -94,7 +94,7 @@ export const QUEUE_TIERS: readonly QueueTierMeta[] = [
     label: 'Re-downloads',
     subtitle: 'Stored titles fetched again',
     description:
-      'Stored titles downloaded again at their quality or better, behind upgrades and a few at a time.',
+      'Stored titles downloaded again at their quality or better, behind upgrades and a few at a time. One that lacks a wanted language can come back lower, down to 1080p.',
     railClass:
       'bg-slate-500/15 text-slate-700 border-slate-500/30 dark:bg-slate-500/20 dark:text-slate-300',
     badgeClass:

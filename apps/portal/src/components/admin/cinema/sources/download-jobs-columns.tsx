@@ -15,7 +15,10 @@ import {
 } from '@lumavault/ui/data-table'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
-import { PRIORITY_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
+import {
+  jobAudioLabel,
+  PRIORITY_LABELS,
+} from '#/components/admin/cinema/sources/download-job-labels'
 import { jobProgressPercent } from '#/components/admin/cinema/sources/running-job-progress'
 import { formatDateTime } from '#/lib/format'
 import { XIcon } from 'lucide-react'
@@ -146,6 +149,18 @@ export function createDownloadJobsColumns(actions: {
           {row.original.displayTitle}
         </Button>
       ),
+    },
+    {
+      id: 'audio',
+      accessorFn: jobAudioLabel,
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title="Audio" />
+      ),
+      meta: {
+        label: 'Audio',
+        cellClassName: 'min-w-36 whitespace-normal',
+        filterVariant: 'select',
+      },
     },
     {
       id: 'priority',

@@ -26,6 +26,7 @@ import {
   jobTimings,
 } from '#/components/admin/cinema/sources/download-job-history'
 import {
+  jobAudioLabel,
   MODE_LABELS,
   PRIORITY_LABELS,
   rankingClassOf,
@@ -148,6 +149,10 @@ function JobDetail({
             )}
           </div>
         </div>
+        <p className="text-sm">
+          <span className="text-muted-foreground">Audio:</span>{' '}
+          {jobAudioLabel(job)}
+        </p>
         {job.error ? (
           <StatusAlert variant="destructive" description={job.error} />
         ) : null}

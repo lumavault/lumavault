@@ -21,6 +21,7 @@ import {
   downloaderStatusFromWire,
   downloadJobEventToWire,
   downloadJobStatsFromWire,
+  downloadJobToWire,
   downloadStatsToWire,
   downloadStepFromWire,
   downloadStepToWire,
@@ -554,6 +555,50 @@ describe('copying', () => {
     expect(viewerStepFor(jobRow({ ...waited, notBefore: null }))).toBe(
       ViewerStep.FINISHING_UP,
     )
+  })
+})
+
+describe('downloadJobToWire', () => {
+  it.each([
+    {
+      name: 'the original language when nothing was chosen',
+      row: { originalLanguage: 'ja' },
+      audio: 'ja',
+      requested: 'ja',
+    },
+    {
+      name: 'the chosen language before ranking',
+      row: { audioLanguage: 'hi', requestedAudioLanguage: 'hi' },
+      audio: 'hi',
+      requested: 'hi',
+    },
+    {
+      name: 'both languages after a fallback from a chosen one',
+      row: {
+        originalLanguage: 'te',
+        audioLanguage: 'te',
+        requestedAudioLanguage: 'hi',
+      },
+      audio: 'te',
+      requested: 'hi',
+    },
+    {
+      name: 'both languages after a fallback from the original one',
+      row: { originalLanguage: 'ja', audioLanguage: 'en' },
+      audio: 'en',
+      requested: 'ja',
+    },
+    {
+      name: 'no language before ranking when nothing was chosen',
+      row: {},
+      audio: '',
+      requested: '',
+    },
+  ])('carries $name', ({ row, audio, requested }) => {
+    expect(downloadJobToWire(jobRow(row))).toMatchObject({
+      audioLanguage: audio,
+      requestedAudioLanguage: requested,
+    })
   })
 })
 

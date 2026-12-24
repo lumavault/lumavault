@@ -7,6 +7,12 @@ import { signInSuperAdmin } from './session'
 /** Frieren, a real Japanese show, so sources can be asked about it. */
 export const SEED_SHOW = { tmdbId: 209867, title: 'Frieren' } as const
 
+/** RRR, a Telugu movie whose download was asked for in Hindi and fell back to Telugu. */
+export const SEED_FALLBACK_MOVIE = {
+  tmdbId: 579974,
+  displayTitle: 'RRR (2022)',
+} as const
+
 // The first season's stored episodes, with a language per audio track. Null is an untagged one.
 const STORED_EPISODES = [
   { number: 1, languages: ['ja'] },
@@ -66,7 +72,8 @@ async function addStoredEpisode(
 /**
  * A Japanese show with a Japanese-only episode, one with an untagged track beside it, and a
  * queued episode that is not out yet. The upgrade worker looks for English for the first one
- * only. The stored files have no video, so they do not play.
+ * only. The stored files have no video, so they do not play. A cancelled movie download that
+ * fell back to another language shows how the Portal words that.
  */
 export async function cinemaMissingLanguage(ctx: SeedContext): Promise<void> {
   if (!LOOPBACK_HOSTS.has(new URL(ctx.databaseUrl).hostname)) {
@@ -107,9 +114,16 @@ export async function cinemaMissingLanguage(ctx: SeedContext): Promise<void> {
         RELEASE_AT,
       ],
     )
+    await db.query(
+      `insert into cinema.download_jobs
+         (tmdb_movie_id, display_title, priority, status, original_language, audio_language,
+          requested_audio_language)
+       values ($1, $2, 'high', 'cancelled', 'te', 'te', 'hi')`,
+      [SEED_FALLBACK_MOVIE.tmdbId, SEED_FALLBACK_MOVIE.displayTitle],
+    )
     await db.query('commit')
     ctx.log(
-      `Added ${SEED_SHOW.title} with two stored episodes and a queued one`,
+      `Added ${SEED_SHOW.title} with two stored episodes and a queued one, and a cancelled ${SEED_FALLBACK_MOVIE.displayTitle}`,
     )
   } finally {
     await db.end()
