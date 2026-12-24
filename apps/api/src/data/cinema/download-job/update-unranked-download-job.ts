@@ -26,21 +26,52 @@ function isUnrankedFor(jobId: string, rankedFor: RankedFor) {
   )
 }
 
+/** What a ranking pass that stored candidates saves on the job. */
+export interface RankedCandidates {
+  candidates: StoredCandidate[]
+  targetPreset: DownloadJobRow['targetPreset']
+  originalLanguage: string | null
+  firstOfferedAt: Date | null
+}
+
 /**
- * Stores a queued job's ranked candidates, the quality preset they were ranked for, and the
- * title's original language, making it claimable. Null if the job moved on, or its mode or
- * audio language is no longer the one the candidates were ranked for.
+ * Stores a queued job's ranked candidates, the quality preset they were ranked for, the title's
+ * original language and when a source first offered a copy, making it claimable. Null if the job
+ * moved on, or its mode or audio language is no longer the one the candidates were ranked for.
  */
 export async function setDownloadJobCandidates(
   db: DbOrTx,
   jobId: string,
   rankedFor: RankedFor,
-  candidates: StoredCandidate[],
-  ranking: Pick<DownloadJobRow, 'targetPreset' | 'originalLanguage'>,
+  ranked: RankedCandidates,
 ): Promise<DownloadJobRow | null> {
   const [row] = await db
     .update(cinemaDownloadJobs)
-    .set({ candidates, ...ranking, rankFailures: 0, nextRankAt: null })
+    .set({ ...ranked, rankFailures: 0, nextRankAt: null })
+    .where(isUnrankedFor(jobId, rankedFor))
+    .returning()
+  return row ?? null
+}
+
+/**
+ * Records a ranking pass that stored nothing for a job that keeps looking: when to rank it
+ * again, the quality preset its offers were ranked for, and when a source first offered a copy.
+ * Null if the job moved on, or its mode or audio language is no longer the one it was ranked for.
+ */
+export async function retryDownloadJobRanking(
+  db: DbOrTx,
+  jobId: string,
+  rankedFor: RankedFor,
+  retry: {
+    rankFailures: number
+    nextRankAt: Date
+    targetPreset?: DownloadJobRow['targetPreset']
+    firstOfferedAt: Date | null
+  },
+): Promise<DownloadJobRow | null> {
+  const [row] = await db
+    .update(cinemaDownloadJobs)
+    .set(retry)
     .where(isUnrankedFor(jobId, rankedFor))
     .returning()
   return row ?? null

@@ -107,5 +107,7 @@ export type LeasedDownloadJobChanges = Partial<
     | 'waitReason'
     | 'waitingSince'
     | 'notBefore'
+    | 'rankFailures'
+    | 'nextRankAt'
   >
 >

@@ -9,6 +9,10 @@ export const RELEASE_LEAD_DAYS = 1
 
 export const DAY_MS = 24 * 60 * 60 * 1000
 
+// A Download job for an episode keeps looking for a copy this many days after its release time,
+// instead of ending Unavailable at once.
+export const FRESH_RELEASE_DAYS = 14
+
 // Steps of an upgrade or re-download in the downloader's copy queue. It goes back and forth between
 // them as other work goes ahead of it.
 export const COPY_STEPS: DownloadStepValue[] = ['waiting_for_copies', 'copying']

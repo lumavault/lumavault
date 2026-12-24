@@ -580,7 +580,8 @@ function candidateInfoHash(candidate: AddonCandidate): string | null {
     : null
 }
 
-function isBadHash(
+/** Whether release history records the candidate's torrent as failed for this title. */
+export function isBadHash(
   candidate: AddonCandidate,
   context: CandidateContext,
 ): boolean {
