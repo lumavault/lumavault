@@ -603,7 +603,7 @@ describe('chooseCandidatesForQueuedJobs', () => {
     expect(row.status).toBe('unavailable')
     expect(row.error).toBe(NO_ACCEPTABLE_CANDIDATE_REASON)
     expect(row.candidates).toBeNull()
-    expect(row.targetPreset).not.toBeNull()
+    expect(row.targetPreset).toBe('4k')
     expect(await eventsOf(job.id)).toEqual([
       {
         kind: 'ranked',

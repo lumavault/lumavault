@@ -161,6 +161,9 @@ export const FILE_CHOICE_LABELS: Record<FileChoiceReason, string> = {
   [FileChoiceReason.LARGEST_VIDEO]: 'largest video file',
 }
 
+/** Shown beside a ranked offer that is too small per hour of runtime for its quality tier. */
+export const BELOW_SIZE_FLOOR_LABEL = 'Small for its quality'
+
 /** A verdict in a few words, with ranks counted from 1. */
 export function verdictLabel(verdict: CandidateVerdict | undefined): string {
   const rank = verdict?.rank === undefined ? '' : ` #${verdict.rank + 1}`
