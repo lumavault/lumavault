@@ -164,8 +164,10 @@ function RequestButtons({
   const airsLabel = airs ? (
     <span className="text-sm font-medium text-muted-foreground">{airs}</span>
   ) : null
+  // Unknown progress counts as waiting, so no bar flashes while the statuses load.
   const waiting =
-    Boolean(airs) && progress?.step === ViewerStep.WAITING_FOR_RELEASE
+    Boolean(airs) &&
+    (!progress || progress.step === ViewerStep.WAITING_FOR_RELEASE)
 
   switch (status) {
     case RequestStatus.REQUESTED:
