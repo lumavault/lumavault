@@ -57,9 +57,9 @@ import {
   REQUEST_STATS_REFRESH_MS,
 } from './constants.js'
 import {
-  audioChoiceFromWire,
   libraryFullError,
   myRequestToWire,
+  requestAudioFromWire,
   requestModeFromWire,
   requestTargetFromWire,
   statusTargetsFromWire,
@@ -250,10 +250,7 @@ export const module: ApiModule = {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const target = requestTargetFromWire(req.target)
       const mode = requestModeFromWire(req.mode)
-      const { audioLanguage, whenAudioMissing } = audioChoiceFromWire(
-        req.audioLanguage,
-        req.whenAudioMissing,
-      )
+      const audioLanguage = requestAudioFromWire(req.audioLanguage)
       const jobs = await planRequest(ctx, target, viewer.userId, mode)
       // Soft cap: a full library refuses the whole request, including any auto-queued next
       // episode. Jobs already queued still run, and the eviction worker frees space.
@@ -289,7 +286,6 @@ export const module: ApiModule = {
             await joinOrQueueJob(tx, viewer.userId, {
               ...job,
               audioLanguage: audio?.language ?? null,
-              whenAudioMissing,
             }),
           )
         }

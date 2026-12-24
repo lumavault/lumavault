@@ -3,13 +3,13 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import type { UploadOptions } from '@lumavault/sdk'
 import {
   AddSubtitleTrackResponseSchema,
-  DeleteSubtitleTrackResponseSchema,
+  DeleteSubtitleTracksResponseSchema,
   ListMediaFilesResponseSchema,
   ListSubtitleTracksResponseSchema,
   MediaFileSchema,
   SubtitleTrackSchema,
   type AddSubtitleTrackRequest,
-  type DeleteSubtitleTrackRequest,
+  type DeleteSubtitleTracksRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   App,
@@ -68,7 +68,7 @@ function renderSubtitlesHarness(options: HarnessOptions = {}) {
     prepare: [] as PrepareUploadRequest[],
     cancel: [] as CancelUploadRequest[],
     add: [] as AddSubtitleTrackRequest[],
-    del: [] as DeleteSubtitleTrackRequest[],
+    del: [] as DeleteSubtitleTracksRequest[],
   }
 
   renderPortal({
@@ -107,10 +107,12 @@ function renderSubtitlesHarness(options: HarnessOptions = {}) {
         tracks = [...tracks, track]
         return create(AddSubtitleTrackResponseSchema, { track })
       },
-      deleteSubtitleTrack: (req) => {
+      deleteSubtitleTracks: (req) => {
         calls.del.push(req)
-        tracks = tracks.filter((t) => t.id !== req.subtitleTrackId)
-        return create(DeleteSubtitleTrackResponseSchema, {})
+        tracks = tracks.filter(
+          (t) => !req.subtitleTrackIds.includes(t.id ?? ''),
+        )
+        return create(DeleteSubtitleTracksResponseSchema, {})
       },
     },
   })
@@ -281,7 +283,7 @@ describe('SubtitlesDialog', () => {
     )
 
     await waitFor(() => expect(calls.del).toHaveLength(1))
-    expect(calls.del[0]?.subtitleTrackId).toBe('sub-existing')
+    expect(calls.del[0]?.subtitleTrackIds).toEqual(['sub-existing'])
     await waitFor(() =>
       expect(within(dialog).queryByText('English')).not.toBeInTheDocument(),
     )
@@ -336,11 +338,9 @@ describe('SubtitlesDialog', () => {
       within(confirm).getByRole('button', { name: 'Delete 2 subtitles' }),
     )
 
-    await waitFor(() => expect(calls.del).toHaveLength(2))
-    expect(calls.del.map((d) => d.subtitleTrackId)).toEqual([
-      'sub-fr',
-      'sub-de',
-    ])
+    // Both tracks go in one request.
+    await waitFor(() => expect(calls.del).toHaveLength(1))
+    expect(calls.del[0]?.subtitleTrackIds).toEqual(['sub-fr', 'sub-de'])
     await waitFor(() =>
       expect(within(dialog).queryByText('French')).not.toBeInTheDocument(),
     )

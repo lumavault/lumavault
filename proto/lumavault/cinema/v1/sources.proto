@@ -422,16 +422,6 @@ enum RequestMode {
   reserved "REQUEST_MODE_WAIT_FOR_QUALITY";
 }
 
-// What a job does when no release has the audio language the viewer asked for.
-enum MissingAudio {
-  // Treated as FALL_BACK_TO_ENGLISH.
-  MISSING_AUDIO_UNSPECIFIED = 0;
-  // Download the best release in the original language instead, or else in English.
-  MISSING_AUDIO_FALL_BACK_TO_ENGLISH = 1;
-  // End the job as unavailable.
-  MISSING_AUDIO_STOP = 2;
-}
-
 // A fixed download quality. A mode downloads at its preset, and picking steps down to lower
 // presets when no source offers it. Ordered from highest to lowest quality.
 enum QualityPreset {
@@ -549,6 +539,8 @@ enum ViewerStep {
 }
 
 message TitleRequestStatus {
+  reserved 6;
+  reserved "audio_language";
   SourceTarget target = 1;
   RequestStatus status = 2;
   // Unset when the title is not requested.
@@ -558,10 +550,6 @@ message TitleRequestStatus {
   // Mode of the title's queued or downloading job, so every viewer sees what is running.
   // Unspecified when no job is active.
   RequestMode mode = 5;
-  // Audio language of the title's queued or downloading job as an ISO 639-1 code, so a viewer
-  // who joins sees the language they get. Empty when no job is active, or when the job follows
-  // the title's original language and has not looked it up yet.
-  string audio_language = 6;
   // Name of the account that cancelled the download. Empty unless the status is cancelled, or
   // when that account is gone.
   string cancelled_by = 7;
@@ -646,15 +634,15 @@ message ReportPlayNowPlaybackRequest {
 message ReportPlayNowPlaybackResponse {}
 
 message RequestTitleRequest {
+  reserved 4;
+  reserved "when_audio_missing";
   RequestTarget target = 1;
   RequestMode mode = 2;
-  // Audio language to download as a lowercase ISO 639-1 code, such as "hi". Empty asks for the
-  // title's original language. The first language chosen for a title is saved for it, and its
-  // queued downloads switch to it. After that, a viewer who joins an active download gets that
-  // job's language.
+  // Main audio language to save for the movie or whole show as a lowercase ISO 639-1 code, such as
+  // "hi". Ignored once the title has one saved. Saving one also switches the title's queued
+  // downloads to it. Empty saves nothing, and downloads in the saved language or else the original
+  // one. A viewer who joins an active download gets that job's language.
   string audio_language = 3;
-  // What to do when no release has the audio language. A joined job keeps its own choice.
-  MissingAudio when_audio_missing = 4;
 }
 
 message RequestTitleResponse {

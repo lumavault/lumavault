@@ -1,16 +1,23 @@
 import { create } from '@bufbuild/protobuf'
 import {
   CancelMyRequestResponseSchema,
+  GetRequestStatusesResponseSchema,
   ListMyRequestsResponseSchema,
   MyRequestSchema,
   RequestMode,
+  RequestStatus,
   RequestTitleResponseSchema,
   ViewerStep,
+  type GetRequestStatusesRequest,
   type MyRequest,
   type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { confirmAudio } from '#test/support/audio-language'
+import {
+  confirmAudio,
+  findAudioDialog,
+  mainAudioSelect,
+} from '#test/support/audio-language'
 import { renderCinema } from '#test/support/render-cinema'
 import { describe, expect, it } from 'vitest'
 
@@ -89,6 +96,11 @@ function renderRequests(initial: MyRequest[], initialPath = '/requests') {
   let requests = [...initial]
   const cancelled: string[] = []
   const requested: RequestTitleRequest[] = []
+  // The audio languages every title's status carries, set by a test.
+  const audio = { originalLanguage: 'en', mainAudioLanguage: '' }
+  const statusReads: GetRequestStatusesRequest[] = []
+  // Set by a test to hold the statuses back until it resolves.
+  const statusGate = { opened: Promise.resolve() }
   const rendered = renderCinema({
     initialPath,
     sourcesHandlers: {
@@ -98,13 +110,32 @@ function renderRequests(initial: MyRequest[], initialPath = '/requests') {
         requests = requests.filter((request) => request.id !== req.requestId)
         return create(CancelMyRequestResponseSchema)
       },
+      getRequestStatuses: async (req) => {
+        statusReads.push(req)
+        await statusGate.opened
+        return create(GetRequestStatusesResponseSchema, {
+          titles: req.targets.map((target) => ({
+            target,
+            status: RequestStatus.UNAVAILABLE,
+            ...audio,
+          })),
+        })
+      },
       requestTitle: (req) => {
         requested.push(req)
         return create(RequestTitleResponseSchema)
       },
     },
   })
-  return { ...rendered, cancelled, requested }
+  return { ...rendered, cancelled, requested, audio, statusReads, statusGate }
+}
+
+async function clickRequestAgain(title: string) {
+  const button = await screen.findByRole('button', {
+    name: `Request ${title} again`,
+  })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
 }
 
 describe('Requests page (/requests)', () => {
@@ -207,10 +238,7 @@ describe('Requests page (/requests)', () => {
     const row = await screen.findByRole('listitem', { name: 'Sicario' })
     expect(within(row).getByText('Unavailable')).toBeInTheDocument()
 
-    fireEvent.click(
-      within(row).getByRole('button', { name: 'Request Sicario again' }),
-    )
-    await confirmAudio()
+    await clickRequestAgain('Sicario')
 
     await waitFor(() => expect(cancelled).toEqual(['r-sicario']))
     expect(requested).toHaveLength(1)
@@ -236,13 +264,96 @@ describe('Requests page (/requests)', () => {
       within(row).getByRole('button', { name: 'Dismiss Heat' }),
     ).toBeInTheDocument()
 
-    fireEvent.click(
-      within(row).getByRole('button', { name: 'Request Heat again' }),
-    )
-    await confirmAudio()
+    await clickRequestAgain('Heat')
 
     await waitFor(() => expect(cancelled).toEqual(['r-heat']))
     expect(requested).toHaveLength(1)
+  })
+
+  it('requests again without asking when the title has a main audio', async () => {
+    const { audio, requested } = renderRequests([UNAVAILABLE])
+    Object.assign(audio, { originalLanguage: 'ja', mainAudioLanguage: 'hi' })
+
+    await clickRequestAgain('Sicario')
+
+    await waitFor(() => expect(requested).toHaveLength(1))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(requested[0]?.audioLanguage).toBe('')
+  })
+
+  it('asks before requesting again when nobody chose the main audio', async () => {
+    const { audio, requested } = renderRequests([UNAVAILABLE])
+    audio.originalLanguage = 'ja'
+
+    await clickRequestAgain('Sicario')
+    await confirmAudio('Hindi')
+
+    await waitFor(() => expect(requested).toHaveLength(1))
+    expect(requested[0]?.audioLanguage).toBe('hi')
+  })
+
+  it('keeps Request again off until one status call covers every ended request', async () => {
+    let open = () => {}
+    const { statusGate, statusReads } = renderRequests([
+      DOWNLOADING,
+      UNAVAILABLE,
+      movie('r-heat', 'Heat', 949, { step: ViewerStep.CANCELLED }),
+    ])
+    statusGate.opened = new Promise((resolve) => {
+      open = resolve
+    })
+
+    const again = await screen.findAllByRole('button', { name: /again$/ })
+    expect(again).toHaveLength(2)
+    for (const button of again) {
+      expect(button).toBeDisabled()
+    }
+
+    open()
+    for (const button of again) {
+      await waitFor(() => expect(button).toBeEnabled())
+    }
+    expect(
+      statusReads.map((read) => read.targets.map((t) => t.target.value)),
+    ).toEqual([[273481, 949]])
+  })
+
+  it('asks about the audio of a show once, however many of its episodes ended', async () => {
+    const { requested, statusReads } = renderRequests([
+      episode('r-e1', 'Severance', 95396, 1, 1, ViewerStep.READY),
+      episode('r-e2', 'Severance', 95396, 1, 2, ViewerStep.UNAVAILABLE),
+      episode('r-e3', 'Severance', 95396, 1, 3, ViewerStep.CANCELLED),
+    ])
+
+    fireEvent.click(await screen.findByRole('button', { name: /Severance/ }))
+    await clickRequestAgain('Severance S1 E3')
+
+    await waitFor(() => expect(requested).toHaveLength(1))
+    expect(statusReads[0]?.targets).toHaveLength(1)
+  })
+
+  it('keeps the open audio dialog on its language while the statuses reload', async () => {
+    const heat = movie('r-heat', 'Heat', 949, { step: ViewerStep.DOWNLOADING })
+    const { audio, queryClient, statusGate, statusReads } = renderRequests([
+      UNAVAILABLE,
+      heat,
+    ])
+    audio.originalLanguage = 'sv'
+
+    await clickRequestAgain('Sicario')
+    const dialog = await findAudioDialog()
+    expect(mainAudioSelect(dialog)).toHaveTextContent('Swedish')
+
+    // Another request ends, so the page asks about one more title and waits for the answer.
+    statusGate.opened = new Promise(() => {})
+    heat.step = ViewerStep.UNAVAILABLE
+    void queryClient.invalidateQueries()
+    await waitFor(() => expect(statusReads.at(-1)?.targets).toHaveLength(2))
+
+    expect(mainAudioSelect(dialog)).toHaveTextContent('Swedish')
+    expect(
+      within(dialog).getByRole('button', { name: 'Request' }),
+    ).toBeEnabled()
   })
 
   it('counts cancelled episodes apart from unavailable ones', async () => {

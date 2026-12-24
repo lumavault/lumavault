@@ -1,4 +1,5 @@
-import { MissingAudio } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import * as React from 'react'
+import type { TitleRequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import {
   Dialog,
@@ -8,24 +9,24 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@lumavault/ui/components/ui/dialog'
-import { FieldGroup } from '@lumavault/ui/components/ui/field'
 import { useAppForm } from '@lumavault/ui/form'
 import { AUDIO_LANGUAGES } from '#/components/sources/constants'
 
-// The audio fields of RequestTitle. An empty audioLanguage asks for the title's original language.
-export interface AudioChoice {
-  audioLanguage: string
-  whenAudioMissing: MissingAudio
-}
+// What a request needs to know to ask about audio, both empty when unknown or not chosen.
+export type TitleAudio = Pick<
+  TitleRequestStatus,
+  'originalLanguage' | 'mainAudioLanguage'
+>
 
-// What a request sends when the viewer does not pick, such as when joining a job already on its way.
-export const ORIGINAL_AUDIO: AudioChoice = {
-  audioLanguage: '',
-  whenAudioMissing: MissingAudio.FALL_BACK_TO_ENGLISH,
-}
+// Movies and shows word the question differently, since a show's answer covers every episode.
+export type AudioTitleKind = 'movie' | 'series'
 
-// The select cannot hold an empty value, so the original language has its own key.
-const ORIGINAL = 'original'
+const NEVER_ASKED_LANGUAGE = 'en'
+
+const DESCRIPTION: Record<AudioTitleKind, string> = {
+  movie: 'Everyone gets this movie in this language.',
+  series: 'Every episode uses this language, for everyone.',
+}
 
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' })
 
@@ -38,36 +39,27 @@ export function languageName(code: string): string {
   }
 }
 
-const LANGUAGE_ITEMS = [
-  { value: ORIGINAL, label: 'Original language' },
-  ...AUDIO_LANGUAGES.map((code) => ({
-    value: code,
-    label: languageName(code),
-  })),
-]
-
-const MISSING_ITEMS = [
-  { value: MissingAudio.FALL_BACK_TO_ENGLISH, label: 'Fall back to English' },
-  { value: MissingAudio.STOP, label: 'Stop' },
-]
+// The original language comes first, listed even when it is not one of the usual choices.
+function languageItems(original: string) {
+  const codes = new Set<string>(
+    original ? [original, ...AUDIO_LANGUAGES] : AUDIO_LANGUAGES,
+  )
+  return [...codes].map((code) => ({ value: code, label: languageName(code) }))
+}
 
 function AudioLanguageForm({
+  originalLanguage,
   onConfirm,
   onCancel,
 }: {
-  onConfirm: (audio: AudioChoice) => void
+  originalLanguage: string
+  onConfirm: (language: string) => void
   onCancel: () => void
 }) {
   const form = useAppForm({
-    defaultValues: {
-      language: ORIGINAL as string,
-      whenMissing: MissingAudio.FALL_BACK_TO_ENGLISH as MissingAudio,
-    },
-    onSubmit: ({ value }) =>
-      onConfirm({
-        audioLanguage: value.language === ORIGINAL ? '' : value.language,
-        whenAudioMissing: value.whenMissing,
-      }),
+    // Empty when the original language is unknown, so the viewer has to pick.
+    defaultValues: { language: originalLanguage },
+    onSubmit: ({ value }) => onConfirm(value.language),
   })
 
   return (
@@ -80,48 +72,41 @@ function AudioLanguageForm({
       className="flex flex-col gap-4"
     >
       <form.AppForm>
-        <FieldGroup>
-          <form.AppField name="language">
-            {(field) => (
-              <field.SelectField
-                label="Audio language"
-                items={LANGUAGE_ITEMS}
-              />
-            )}
-          </form.AppField>
-          <form.AppField name="whenMissing">
-            {(field) => (
-              <field.SelectField
-                label="If not found"
-                description="What to do when no copy has this audio."
-                items={MISSING_ITEMS}
-              />
-            )}
-          </form.AppField>
-        </FieldGroup>
+        <form.AppField name="language">
+          {(field) => (
+            <field.SelectField
+              label="Main audio"
+              placeholder="Pick a language"
+              items={languageItems(originalLanguage)}
+            />
+          )}
+        </form.AppField>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-          <form.SubmitButton>Request</form.SubmitButton>
+          <form.Subscribe selector={(state) => state.values.language === ''}>
+            {(empty) => (
+              <form.SubmitButton disabled={empty}>Request</form.SubmitButton>
+            )}
+          </form.Subscribe>
         </DialogFooter>
       </form.AppForm>
     </form>
   )
 }
 
-// Asks which audio language to download before a request is sent. Opens fresh on the original
-// language each time.
-export function AudioLanguageDialog({
+function AudioLanguageDialog({
   open,
-  label,
+  kind,
+  originalLanguage,
   onConfirm,
   onClose,
 }: {
   open: boolean
-  // What is requested, such as "episode 3".
-  label?: string
-  onConfirm: (audio: AudioChoice) => void
+  kind: AudioTitleKind
+  originalLanguage: string
+  onConfirm: (language: string) => void
   onClose: () => void
 }) {
   return (
@@ -135,20 +120,54 @@ export function AudioLanguageDialog({
     >
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>Request in which language?</DialogTitle>
-          <DialogDescription>
-            {label ? `Pick the audio for ${label}. ` : ''}If it is already on
-            its way for someone else, you get the same audio.
-          </DialogDescription>
+          <DialogTitle>Choose the main audio</DialogTitle>
+          <DialogDescription>{DESCRIPTION[kind]}</DialogDescription>
         </DialogHeader>
         <AudioLanguageForm
-          onConfirm={(audio) => {
+          originalLanguage={originalLanguage}
+          onConfirm={(language) => {
             onClose()
-            onConfirm(audio)
+            onConfirm(language)
           }}
           onCancel={onClose}
         />
       </DialogContent>
     </Dialog>
   )
+}
+
+// Sends a request with the main audio language to save for the title, empty to leave it as it is.
+type SendRequest = (audioLanguage: string) => void
+
+/**
+ * Asks for a title's main audio before its first request. English originals and titles with a
+ * saved language send at once. The caller renders dialog beside its buttons.
+ */
+export function useAudioQuestion(
+  kind: AudioTitleKind,
+  audio: TitleAudio | undefined,
+): { ask: (send: SendRequest) => void; dialog: React.ReactNode } {
+  // The request waiting for an answer while the dialog is open. It keeps the language the dialog
+  // opened on, since audio goes back to undefined whenever the page's statuses reload.
+  const [pending, setPending] = React.useState<{
+    send: SendRequest
+    originalLanguage: string
+  }>()
+  const originalLanguage = audio?.originalLanguage ?? ''
+  const settled =
+    Boolean(audio?.mainAudioLanguage) ||
+    originalLanguage === NEVER_ASKED_LANGUAGE
+  return {
+    ask: (send) =>
+      settled ? send('') : setPending({ send, originalLanguage }),
+    dialog: (
+      <AudioLanguageDialog
+        open={pending !== undefined}
+        kind={kind}
+        originalLanguage={pending?.originalLanguage ?? originalLanguage}
+        onConfirm={(language) => pending?.send(language)}
+        onClose={() => setPending(undefined)}
+      />
+    ),
+  }
 }

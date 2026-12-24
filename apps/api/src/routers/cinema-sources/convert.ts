@@ -16,7 +16,6 @@ import {
   DownloadJobStatus,
   DownloadStep,
   EvictionFactorKind,
-  MissingAudio,
   QualityPreset,
   RequestMode,
   RequestPriority,
@@ -87,8 +86,6 @@ import type {
   DownloadJobStatusValue,
   DownloadStepValue,
   DownloadTarget,
-  MissingAudioValue,
-  NewDownloadJob,
   RequestModeValue,
   RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
@@ -331,16 +328,9 @@ export function requestModeFromWire(mode: RequestMode): RequestModeValue {
   return mode === RequestMode.ASAP ? 'asap' : 'when_ready'
 }
 
-/** The audio choice on a request; an empty language leaves the title's original language. */
-export function audioChoiceFromWire(
-  audioLanguage: string,
-  whenAudioMissing: MissingAudio,
-): Pick<NewDownloadJob, 'audioLanguage' | 'whenAudioMissing'> {
-  const language = parseInput(audioLanguageSchema, audioLanguage)
-  return {
-    audioLanguage: language || null,
-    whenAudioMissing: missingAudioFromWire(whenAudioMissing),
-  }
+/** The main audio language a request names, or null when it leaves the title's own. */
+export function requestAudioFromWire(audioLanguage: string): string | null {
+  return parseInput(audioLanguageSchema, audioLanguage) || null
 }
 
 const titleAudioTitleSchema = tmdbTitleRefSchema('title')
@@ -358,11 +348,6 @@ export function titleAudioFromWire(req: SetTitleAudioRequest): {
     title: parseInput(titleAudioTitleSchema, req.title),
     language: parseInput(requiredAudioLanguageSchema, req.audioLanguage),
   }
-}
-
-/** The stored choice for a wire MissingAudio; unspecified means fall back to English. */
-function missingAudioFromWire(value: MissingAudio): MissingAudioValue {
-  return value === MissingAudio.STOP ? 'stop' : 'fall_back_to_english'
 }
 
 /** InvalidArgument error for a Play now request for a whole season. */
@@ -548,7 +533,6 @@ export function titleRequestStatusToWire(
     step: requested ? viewerStepFor(job, now) : ViewerStep.UNSPECIFIED,
     percent: requested ? viewerPercentFor(job) : undefined,
     mode: activeJobModeToWire(job),
-    audioLanguage: job && isActive(job) ? jobAudioLanguage(job) : '',
     originalLanguage: audio?.original ?? '',
     mainAudioLanguage: audio?.main ?? '',
     storedAudioLanguages: audio?.stored ?? [],
