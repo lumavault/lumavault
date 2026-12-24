@@ -186,7 +186,6 @@ func (w *Worker) finishCopies(ctx context.Context, e *copyEntry, log *slog.Logge
 		}
 		switch {
 		case err == nil:
-			file.finish()
 			log.Info("copy added", "kind", c.Kind.String())
 		case ctx.Err() != nil:
 			return err
@@ -359,6 +358,7 @@ func (w *Worker) addCopy(ctx context.Context, e *copyEntry, file *fileSave, path
 	if err != nil {
 		return err
 	}
+	file.finish()
 	_, err = callWithRetry(ctx, "adding a copy", w.cfg.FinishRetryDelays, log, func(ctx context.Context) (*cinemav1.AddCopyResponse, error) {
 		return w.api.AddCopy(ctx, &cinemav1.AddCopyRequest{JobId: e.JobID, LeaseToken: e.LeaseToken, Kind: kind, ObjectId: objectID})
 	})

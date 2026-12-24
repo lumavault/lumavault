@@ -2,7 +2,10 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -82,7 +85,25 @@ func TestEachFileOfASaveReportsItsProgress(t *testing.T) {
 			"720P uploading 0/17, 480P waiting",
 			"720P stored, 480P uploading 0/16",
 		}},
+		{"new title whose first copy has no room", task("job-1", "link"), upload.ErrNoSpace, []string{
+			"720P uploading 0/17, 480P waiting",
+			"720P uploading 17/17, 480P waiting",
+			// The first is skipped.
+			"480P uploading 0/16",
+		}},
 		{"upgrade", upgradeTask("job-1", "link"), nil, []string{
+			"original uploading 0/1027, 720P waiting, 480P waiting",
+			"original uploading 1000/1027, 720P waiting, 480P waiting",
+			"original uploading 1008/1027, 720P waiting, 480P waiting",
+			"original uploading 1016/1027, 720P waiting, 480P waiting",
+			"original stored, 720P uploading 0/17, 480P waiting",
+			"original stored, 720P stored, 480P uploading 0/16",
+		}},
+		{"upgrade whose first upload fails", upgradeTask("job-1", "link"), errors.New("gateway restarting"), []string{
+			"original uploading 0/1027, 720P waiting, 480P waiting",
+			"original uploading 1000/1027, 720P waiting, 480P waiting",
+			// Before the next try.
+			"original waiting, 720P waiting, 480P waiting",
 			"original uploading 0/1027, 720P waiting, 480P waiting",
 			"original uploading 1000/1027, 720P waiting, 480P waiting",
 			"original uploading 1008/1027, 720P waiting, 480P waiting",
@@ -115,7 +136,14 @@ func TestEachFileOfASaveReportsItsProgress(t *testing.T) {
 				}
 				return ""
 			}
-			h = start(t, copyAPI(tt.task), countFetches(t), 1, options{converter: shortSubtitles{}, startCopies: (&fakeEncoder{}).start,
+			// The log line comes right before the wait for the next try.
+			log := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+				if a.Value.String() == "could not finish the upgrade yet" {
+					uploads.note()
+				}
+				return a
+			}}))
+			h = start(t, copyAPI(tt.task), countFetches(t), 1, options{log: log, retryBackoff: time.Millisecond, converter: shortSubtitles{}, startCopies: (&fakeEncoder{}).start,
 				uploader: func(u Uploader) Uploader {
 					uploads.Uploader = u
 					return uploads
