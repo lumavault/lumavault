@@ -140,7 +140,7 @@ func (w *Worker) resumeUpgrade(ctx context.Context, wg *sync.WaitGroup, task *ci
 func (w *Worker) holdUpgrade(ctx context.Context, e *copyEntry, l *lease, log *slog.Logger) {
 	jobCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	l.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_COPYING)
+	l.setStep(cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_COPIES)
 	go w.keepLease(jobCtx, stop, e.JobID, l, log)
 	// An earlier lease on the job may still be letting go of the files.
 	e.hold.Lock()

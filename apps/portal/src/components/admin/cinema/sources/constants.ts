@@ -16,6 +16,12 @@ export const CONVERSION_STEPS: ReadonlySet<DownloadStep> = new Set([
   DownloadStep.EXTRACTING_SUBTITLES,
 ])
 
+// Steps of an upgrade or re-download in the downloader's copy queue, where it holds no worker slot.
+export const COPY_STEPS: ReadonlySet<DownloadStep> = new Set([
+  DownloadStep.WAITING_FOR_COPIES,
+  DownloadStep.COPYING,
+])
+
 // Steps after the fetch ends, when the downloader stops sending live stats.
 export const FETCH_DONE_STEPS: ReadonlySet<DownloadStep> = new Set([
   DownloadStep.WAITING_FOR_CONVERSION,
@@ -23,5 +29,5 @@ export const FETCH_DONE_STEPS: ReadonlySet<DownloadStep> = new Set([
   DownloadStep.CONVERTING_AUDIO,
   DownloadStep.EXTRACTING_SUBTITLES,
   DownloadStep.SAVING,
-  DownloadStep.COPYING,
+  ...COPY_STEPS,
 ])

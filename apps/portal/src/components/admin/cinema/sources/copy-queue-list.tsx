@@ -14,6 +14,7 @@ import {
   AUTOMATIC_JOB_LABELS,
   COPY_KIND_LABELS,
   COPY_QUEUE_STEP_LABELS,
+  STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import type { CopyQueueRow } from '#/components/admin/cinema/sources/download-queue-model'
 import {
@@ -127,7 +128,9 @@ function CopyQueueItem({
               entry.step === CopyQueueStep.ENCODING ? 'default' : 'secondary'
             }
           >
-            {COPY_QUEUE_STEP_LABELS[entry.step]}
+            {job && entry.step === CopyQueueStep.UNSPECIFIED
+              ? STEP_LABELS[job.step]
+              : COPY_QUEUE_STEP_LABELS[entry.step]}
           </Badge>
           {job ? (
             <>

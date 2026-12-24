@@ -830,7 +830,7 @@ enum DownloadStep {
   DOWNLOAD_STEP_SAVING = 5;
   // The scratch disk has no room for the file yet, so the job waits before it fetches.
   DOWNLOAD_STEP_WAITING_FOR_DISK = 6;
-  // An upgrade or re-download is making the converted file's quality copies, which finish
+  // An upgrade or re-download is encoding the converted file's quality copies, which finish
   // brings in with the file, so players keep the old file until every copy exists.
   DOWNLOAD_STEP_COPYING = 7;
   // The file is fetched and the job waits for a free conversion slot.
@@ -841,6 +841,9 @@ enum DownloadStep {
   // Writing the text subtitles to WebVTT, then reading English picture subtitles with OCR when
   // no full English text track exists.
   DOWNLOAD_STEP_EXTRACTING_SUBTITLES = 10;
+  // An upgrade or re-download waits for its turn in the copy queue: until its first encode, and
+  // whenever other work goes ahead of it. It can last days.
+  DOWNLOAD_STEP_WAITING_FOR_COPIES = 11;
 }
 
 message GetDownloadJobEventsRequest {
@@ -1302,8 +1305,8 @@ message ReportDownloadProgressRequest {
   // Set only while a conversion step measures its work: writing the video, the audio tracks or
   // the text subtitles of a source of known length.
   ConversionProgress conversion = 10;
-  // Set only at the Copying step, for the copy being made. A new kind records a copy started
-  // event.
+  // Set at the Copying step for the copy being made, and at the Waiting for copies step once an
+  // encode began. A new kind records a copy started event.
   CopyProgress copy = 11;
   // Set only at the Saving step.
   SavingProgress saving = 12;
@@ -1340,7 +1343,7 @@ message SavingProgress {
   optional uint32 seconds_left = 5;
 }
 
-// How far the quality copy being made at the Copying step is. Never sent to viewers.
+// How far the quality copy being made is, also while its encode waits. Never sent to viewers.
 message CopyProgress {
   CopyKind kind = 1;
   // Whole percent of the copy made, 0 to 100.
@@ -1454,7 +1457,7 @@ message LiveDownloadJob {
   SpeedHistory speed_history = 3;
   // Set only while the job's current conversion step reports progress.
   ConversionProgress conversion = 4;
-  // Set only while the job reports a copy's progress at the Copying step.
+  // Set only while the job reports a copy's progress, also while its encode waits.
   CopyProgress copy = 5;
   // Set only while the job saves its files.
   SavingProgress saving = 6;

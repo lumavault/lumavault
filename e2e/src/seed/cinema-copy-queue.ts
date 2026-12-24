@@ -38,6 +38,19 @@ const UPGRADE = {
 const H264 = [CopyKind.H264_1080P, CopyKind.H264_720P, CopyKind.H264_480P]
 const HEVC = [CopyKind.HEVC_1080P, CopyKind.HEVC_720P, CopyKind.HEVC_4K]
 
+// What the upgrade did so far, by minutes ago: it waited behind other copies, encoded for half an
+// hour, and has been paused behind a new title since.
+const UPGRADE_EVENTS: [number, string, object][] = [
+  [170, 'claimed', {}],
+  [170, 'attempt_started', { candidateIndex: 0 }],
+  [170, 'step_changed', { step: DownloadStep.DOWNLOADING }],
+  [150, 'step_changed', { step: DownloadStep.CONVERTING }],
+  [140, 'step_changed', { step: DownloadStep.WAITING_FOR_COPIES }],
+  [70, 'step_changed', { step: DownloadStep.COPYING }],
+  [70, 'copy_started', { kind: CopyKind.H264_1080P }],
+  [40, 'step_changed', { step: DownloadStep.WAITING_FOR_COPIES }],
+]
+
 async function addJobs(databaseUrl: string): Promise<void> {
   const db = new pg.Client({ connectionString: databaseUrl })
   await db.connect()
@@ -55,13 +68,13 @@ async function addJobs(databaseUrl: string): Promise<void> {
     await db.query(
       `insert into cinema.download_jobs
          (id, tmdb_movie_id, display_title, priority, kind, status, candidates,
-          downloader_step, lease_token, lease_expires_at)
-       values ($1, $2, $3, 'low', 'upgrade', 'downloading', $4, 'copying', $5,
-               now() + interval '1 minute')
+          downloader_step, lease_token, lease_expires_at, created_at)
+       values ($1, $2, $3, 'low', 'upgrade', 'downloading', $4, 'waiting_for_copies', $5,
+               now() + interval '1 minute', now() - interval '3 hours')
        on conflict (id) do update set
          status = excluded.status, attempts = 0, lease_expirations = 0, error = null,
          downloader_step = excluded.downloader_step, lease_token = excluded.lease_token,
-         lease_expires_at = excluded.lease_expires_at`,
+         lease_expires_at = excluded.lease_expires_at, created_at = excluded.created_at`,
       [
         UPGRADE.id,
         UPGRADE.tmdbId,
@@ -79,6 +92,17 @@ async function addJobs(databaseUrl: string): Promise<void> {
         UPGRADE.leaseToken,
       ],
     )
+    // Replaces an earlier run's history.
+    await db.query('delete from cinema.download_job_events where job_id = $1', [
+      UPGRADE.id,
+    ])
+    for (const [minutesAgo, kind, details] of UPGRADE_EVENTS) {
+      await db.query(
+        `insert into cinema.download_job_events (job_id, kind, details, occurred_at)
+         values ($1, $2, $3, now() - $4 * interval '1 minute')`,
+        [UPGRADE.id, kind, JSON.stringify(details), minutesAgo],
+      )
+    }
   } finally {
     await db.end()
   }
@@ -126,7 +150,7 @@ const DOWNLOADER = {
 
 /**
  * Stands in for a downloader that makes quality copies: a film being encoded, another waiting, and
- * an upgrade paused at its Copying step. The API forgets a downloader's status after 30 seconds,
+ * an upgrade paused behind them. The API forgets a downloader's status after 30 seconds,
  * so this reports every second until Ctrl-C.
  */
 export async function cinemaCopyQueue(ctx: SeedContext): Promise<void> {
@@ -143,7 +167,7 @@ export async function cinemaCopyQueue(ctx: SeedContext): Promise<void> {
       leaseToken: UPGRADE.leaseToken,
       downloadedBytes: 24n * GIB,
       totalBytes: 24n * GIB,
-      step: DownloadStep.COPYING,
+      step: DownloadStep.WAITING_FOR_COPIES,
       copy: { kind: CopyKind.H264_1080P, percent: 35 },
       downloader: { ...DOWNLOADER, copyQueue: copyQueueAt(seconds) },
     })

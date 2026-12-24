@@ -6,14 +6,16 @@ import {
   CopyQueueEntrySchema,
   DownloadJobKind,
   DownloadJobStatus,
-  DownloadStep,
   RequestMode,
   RequestPriority,
   type CopyQueueEntry,
   type DownloadJob,
   type DownloadJobEvent,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { DEFAULT_WORKER_SLOTS } from '#/components/admin/cinema/sources/constants'
+import {
+  COPY_STEPS,
+  DEFAULT_WORKER_SLOTS,
+} from '#/components/admin/cinema/sources/constants'
 
 export type QueueTierKey =
   'instant' | 'high' | 'medium' | 'low' | 'upgrade' | 'redownload'
@@ -292,9 +294,9 @@ function createdMs(job: DownloadJob): number {
 }
 
 /**
- * Joins the downloader's copy queue with the open jobs. A job at its Copying step always gets a
- * row, also while the downloader's status is unknown. A row's job holds no worker slot, so show it
- * nowhere else.
+ * Joins the downloader's copy queue with the open jobs. A job making its copies, or waiting to,
+ * always gets a row, also while the downloader's status is unknown. A row's job holds no worker
+ * slot, so show it nowhere else.
  */
 export function buildCopyQueue(
   entries: CopyQueueEntry[],
@@ -312,7 +314,7 @@ export function buildCopyQueue(
     }
   }
   for (const [jobId, job] of activeJobs) {
-    if (!listed.has(jobId) && job.job.step === DownloadStep.COPYING) {
+    if (!listed.has(jobId) && COPY_STEPS.has(job.job.step)) {
       const { displayTitle } = job.job
       rows.push({
         entry: create(CopyQueueEntrySchema, { jobId, displayTitle }),

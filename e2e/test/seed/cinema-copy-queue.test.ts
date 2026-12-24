@@ -61,7 +61,12 @@ describe('cinema-copy-queue seed scenario', () => {
       statuses: [DownloadJobStatus.DOWNLOADING],
     })
     expect(jobs).toMatchObject([
-      { kind: DownloadJobKind.UPGRADE, step: DownloadStep.COPYING },
+      { kind: DownloadJobKind.UPGRADE, step: DownloadStep.WAITING_FOR_COPIES },
     ])
+    // The second run replaced the first one's history, and its reports added nothing to it.
+    const { events } = await cinemaSources.getDownloadJobEvents({
+      jobId: jobs[0]!.id,
+    })
+    expect(events).toHaveLength(8)
   }, 240_000)
 })

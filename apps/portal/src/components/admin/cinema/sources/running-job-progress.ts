@@ -8,6 +8,7 @@ import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { formatSpeed, formatTimeLeft } from '@lumavault/ui/lib/format-speed'
 import {
   CONVERSION_STEPS,
+  COPY_STEPS,
   FETCH_DONE_STEPS,
 } from '#/components/admin/cinema/sources/constants'
 import {
@@ -71,7 +72,9 @@ export function runningJobProgress(
   if (copy) {
     return {
       percent: copy.percent,
-      label: STEP_LABELS[DownloadStep.COPYING],
+      label: COPY_STEPS.has(job.step)
+        ? STEP_LABELS[job.step]
+        : STEP_LABELS[DownloadStep.COPYING],
       detail:
         copy.secondsLeft === undefined
           ? null

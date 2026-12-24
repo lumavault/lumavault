@@ -150,6 +150,7 @@ export const TIMED_STEPS = [
   DownloadStep.CONVERTING_AUDIO,
   DownloadStep.EXTRACTING_SUBTITLES,
   DownloadStep.SAVING,
+  DownloadStep.WAITING_FOR_COPIES,
   DownloadStep.COPYING,
 ] as const
 
@@ -157,6 +158,7 @@ export const TIMED_STEPS = [
 const WAIT_STEPS: ReadonlySet<DownloadStep> = new Set([
   DownloadStep.WAITING_FOR_DISK,
   DownloadStep.WAITING_FOR_CONVERSION,
+  DownloadStep.WAITING_FOR_COPIES,
 ])
 
 type EventCase = DownloadJobEvent['details']['case']

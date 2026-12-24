@@ -280,7 +280,12 @@ func (w *Worker) encodeCopies(ctx context.Context, e *copyEntry, queued []queued
 			run, err = w.startCopies(ctx, e.videoPath(), e.dir, copies)
 		} else if err = w.copies.waitTurn(ctx, e); err == nil {
 			err = run.EncodeNext(ctx)
-			w.copies.progress(e, copyWaiting, run.Stats())
+			after := copyWaiting
+			if run.Done() {
+				// Flushing the files to disk is still work on them, not a wait.
+				after = copyEncoding
+			}
+			w.copies.progress(e, after, run.Stats())
 		}
 		switch {
 		case ctx.Err() != nil:

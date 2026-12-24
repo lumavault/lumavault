@@ -129,6 +129,7 @@ func (q *copyQueue) open(e *copyEntry, l *lease) bool {
 		e.expiry = nil
 	}
 	e.lease = l
+	e.showStep()
 	if e.copied != nil {
 		e.copied(l)
 	}

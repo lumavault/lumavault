@@ -33,7 +33,7 @@ type lease struct {
 	conversion *conversion
 	// saving is set at the Saving step once the files to save are known.
 	saving *saving
-	// copying is set at the Copying step once the job's copies are being made.
+	// copying is set once the job's copies are being made, also while their encode waits.
 	copying *copying
 	// tickets are the upload tickets for the job's quality copies under this lease.
 	tickets map[cinemav1.CopyKind]copyTicket
