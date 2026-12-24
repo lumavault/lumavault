@@ -1622,8 +1622,8 @@ describe('swapping in an upgraded copy', () => {
       const task = await claim()
       const objectId = await store(task)
 
-      await cinemaClient(admin.headers).deleteMediaFile({
-        mediaFileId: old.file.id,
+      await cinemaClient(admin.headers).deleteMediaFiles({
+        mediaFileIds: [old.file.id],
       })
       expect((await jobRow(jobId)).status).toBe('cancelled')
 

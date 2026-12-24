@@ -9,6 +9,7 @@ import {
   useMutation,
   useQueryClient,
 } from '@lumavault/ui/rpc'
+import { deleteBatches } from '#/components/admin/cinema/delete-batches'
 import { matchedTitle } from '#/components/admin/cinema/match-target'
 import { rpcErrorMessage } from '#/lib/format'
 import { toast } from 'sonner'
@@ -37,23 +38,25 @@ export function DeleteFileDialog({
   onClose,
 }: DeleteFileDialogProps) {
   const queryClient = useQueryClient()
-  const remove = useMutation(CinemaService.method.deleteMediaFile)
+  const remove = useMutation(CinemaService.method.deleteMediaFiles)
   const [isDeleting, setIsDeleting] = React.useState(false)
 
   const single = files.length === 1 ? files[0] : undefined
   const label = single ? single.filename : `${files.length} files`
 
-  // One at a time, so a failure leaves the rest untouched and the dialog can retry just those.
+  // One request per batch. The API tries every file and says which failed, so the dialog can
+  // retry just those.
   async function deleteFiles() {
     setIsDeleting(true)
     const deleted: string[] = []
-    let failure: unknown
-    for (const file of files) {
+    let failureReason: string | undefined
+    for (const mediaFileIds of deleteBatches(files.map((file) => file.id))) {
       try {
-        await remove.mutateAsync({ mediaFileId: file.id })
-        deleted.push(file.id)
+        const res = await remove.mutateAsync({ mediaFileIds })
+        deleted.push(...res.deletedMediaFileIds)
+        failureReason ??= res.failures[0]?.message
       } catch (err) {
-        failure ??= err
+        failureReason ??= rpcErrorMessage(err, 'The delete failed.')
       }
     }
     setIsDeleting(false)
@@ -67,17 +70,17 @@ export function DeleteFileDialog({
       })
       onDeleted(deleted)
     }
-    if (failure === undefined) {
+    const failedCount = files.length - deleted.length
+    if (failedCount === 0) {
       toast.success(`Deleted ${label}.`)
       onClose()
       return
     }
-    const failedCount = files.length - deleted.length
     toast.error(
       single
         ? `Could not delete ${single.filename}.`
         : `Could not delete ${failedCount} of ${files.length} files.`,
-      { description: rpcErrorMessage(failure, 'The delete failed.') },
+      { description: failureReason ?? 'The delete failed.' },
     )
   }
 

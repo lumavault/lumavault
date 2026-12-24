@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createClient, type Client, type Transport } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
+import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import pg from 'pg'
@@ -23,6 +24,7 @@ export type IamClient = Client<typeof IamService>
 export interface SeedSession {
   readonly email: string
   readonly iam: IamClient
+  readonly cinema: Client<typeof CinemaService>
   readonly cinemaSources: Client<typeof CinemaSourcesService>
 }
 
@@ -55,6 +57,7 @@ function sessionFor(
   return {
     email,
     iam: createClient(IamService, transport),
+    cinema: createClient(CinemaService, transport),
     cinemaSources: createClient(CinemaSourcesService, transport),
   }
 }
