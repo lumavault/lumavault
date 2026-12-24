@@ -1,5 +1,8 @@
 import * as React from 'react'
-import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  RequestStatus,
+  ViewerStep,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { DropdownMenuItem } from '@lumavault/ui/components/ui/dropdown-menu'
 import {
@@ -40,6 +43,9 @@ interface RequestControlProps {
   // What is running for the title, shown while it is on its way. Once cancelled, it names who
   // cancelled it.
   progress?: JobProgress
+  // When an episode that is not out yet airs, such as "Airs Dec 24". It takes the progress's
+  // place while the request waits for release.
+  airs?: string
   // What the buttons act on for screen readers, such as "episode 3".
   label?: string
   disabled?: boolean
@@ -116,6 +122,7 @@ function RequestButtons({
   onRequest,
   onWatch,
   progress,
+  airs,
   label,
   onJoin,
   disabled = false,
@@ -154,6 +161,13 @@ function RequestButtons({
       Cancel
     </Button>
   ) : null
+  const airsLabel = airs ? (
+    <span className="text-sm font-medium text-muted-foreground">{airs}</span>
+  ) : null
+  // Unknown progress counts as waiting, so no bar flashes while the statuses load.
+  const waiting =
+    Boolean(airs) &&
+    (!progress || progress.step === ViewerStep.WAITING_FOR_RELEASE)
 
   switch (status) {
     case RequestStatus.REQUESTED:
@@ -173,11 +187,14 @@ function RequestButtons({
                 sizeClass={sizeClass}
               />
             ) : null}
+            {airsLabel}
             {/* On phones the progress takes its own line, under the button and the menu. */}
-            <RequestProgress
-              progress={progress}
-              className="max-sm:order-last"
-            />
+            {waiting ? null : (
+              <RequestProgress
+                progress={progress}
+                className="max-sm:order-last"
+              />
+            )}
             <MoreMenu label={label}>
               <DropdownMenuItem disabled={disabled} onClick={onKeep}>
                 <PlusIcon />
@@ -211,7 +228,8 @@ function RequestButtons({
               Play
             </Button>
           ) : null}
-          <RequestProgress progress={progress} />
+          {airsLabel}
+          {waiting ? null : <RequestProgress progress={progress} />}
           {cancelButton}
         </span>
       )
@@ -237,6 +255,7 @@ function RequestButtons({
           <span className="text-sm font-medium text-muted-foreground">
             {cancelled ? cancelledLabel(progress?.cancelledBy) : 'Unavailable'}
           </span>
+          {airsLabel}
           {watchButtons}
           <Button
             variant="secondary"
@@ -257,6 +276,7 @@ function RequestButtons({
           data-request-status="not-requested"
           className="inline-flex flex-wrap items-center gap-3"
         >
+          {airsLabel}
           {watchButtons}
           <Button
             variant={watchButtons ? 'secondary' : 'default'}
