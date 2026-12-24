@@ -102,13 +102,20 @@ const PART_NUMBER_RE = /^(?:[1-9]|1\d|20)$/
 
 const NUMBER_RE = /^\d+$/
 const SINGLE_LETTER_RE = /^\p{L}$/u
-const HAS_LETTER_RE = /\p{L}/u
+// A word of two or more characters with a letter in it, so not a number or a lone numeral.
+const REAL_WORD_RE = /\p{L}.|.\p{L}/u
+
+// The spellings both sides are compared in. Written keeps every word as it stands. Numbers
+// writes numbers and versus one way. Short also leaves out the word and, and a part word
+// before a number, so they may be missing on either side.
+const SPELLINGS = ['written', 'numbers', 'short'] as const
+type Spelling = (typeof SPELLINGS)[number]
 
 /** One way to write a title, as the words a release name is compared against. */
 export interface TitleForm {
   words: string[]
-  /** True when the words that may be missing on either side are left out. */
-  reduced: boolean
+  /** The spelling a release name is put in before it is compared with these words. */
+  spelling: Spelling
 }
 
 // A word in its compared spelling, with its place among the words as written.
@@ -130,8 +137,8 @@ export function words(text: string): string[] {
 }
 
 /**
- * The ways to write a title that a release name may use, without a leading article. Every
- * word is kept in the first, so a name that spells the title out always matches. A title
+ * The ways to write a title that a release name may use, without a leading article. The
+ * first keeps the title as written, so a name that spells it out always matches. A title
  * with no words has none.
  */
 export function titleForms(title: string): TitleForm[] {
@@ -142,19 +149,23 @@ export function titleForms(title: string): TitleForm[] {
     return []
   }
   const forms: TitleForm[] = []
-  for (const reduced of [false, true]) {
-    const form = spell(named, reduced).map((word) => word.text)
-    // What is left must hold a real word, or Part One would match any name with a 1 in it.
-    if (reduced && !form.some((word) => HAS_LETTER_RE.test(word))) {
+  for (const spelling of SPELLINGS) {
+    const form = spell(named, spelling).map((word) => word.text)
+    // A respelled title must keep a real word, or The One would match the 1 of any 7.1
+    // audio tag. Such a title is compared as written only.
+    if (
+      spelling !== 'written' &&
+      !form.some((word) => REAL_WORD_RE.test(word))
+    ) {
       continue
     }
-    forms.push({ words: form, reduced })
+    forms.push({ words: form, spelling })
     const numeral =
       form.length > 1
         ? LAST_WORD_NUMERALS.get(form[form.length - 1] ?? '')
         : undefined
     if (numeral) {
-      forms.push({ words: [...form.slice(0, -1), numeral], reduced })
+      forms.push({ words: [...form.slice(0, -1), numeral], spelling })
     }
   }
   return forms
@@ -171,7 +182,7 @@ export function namesTitle(
   year: number | null,
 ): boolean {
   return forms.some((form) =>
-    spans(spell(got, form.reduced), form.words).some(([, last]) =>
+    spans(spell(got, form.spelling), form.words).some(([, last]) =>
       mayFollowTitle(got[last + 1], year),
     ),
   )
@@ -184,7 +195,7 @@ export function withoutTitle(
 ): string[] {
   const skip = new Set<number>()
   for (const form of forms) {
-    for (const [first, last] of spans(spell(all, form.reduced), form.words)) {
+    for (const [first, last] of spans(spell(all, form.spelling), form.words)) {
       for (let i = first; i <= last; i++) {
         skip.add(i)
       }
@@ -212,15 +223,17 @@ function yearFits(word: string, year: number | null): boolean {
   return named === year || named === year - 1
 }
 
-// Numbers and versus are written one way. With reduce, the word and, and a part word before
-// a number, are left out, so they may be missing on either side.
-function spell(raw: string[], reduce: boolean): Spelled[] {
-  const texts = raw.map(
-    (word) => NUMBER_WORDS.get(word) ?? (VERSUS_WORDS.has(word) ? 'v' : word),
-  )
+function spell(raw: string[], spelling: Spelling): Spelled[] {
+  const texts =
+    spelling === 'written'
+      ? raw
+      : raw.map(
+          (word) =>
+            NUMBER_WORDS.get(word) ?? (VERSUS_WORDS.has(word) ? 'v' : word),
+        )
   const spelled: Spelled[] = []
   texts.forEach((text, at) => {
-    if (!reduce || !isOptional(text, texts[at + 1])) {
+    if (spelling !== 'short' || !isOptional(text, texts[at + 1])) {
       spelled.push({ text, at })
     }
   })

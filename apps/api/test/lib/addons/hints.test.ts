@@ -676,6 +676,45 @@ describe('matchesTitle', () => {
       matchesTitle(['ToyStory2M1080.www.newpct.com.mkv'], 'Toy Story'),
     ).toBe(false)
   })
+
+  it.each([
+    ['One Punch Man', 'Onepunch-Man.S01E01.1080p.BluRay.x264'],
+    ['One Punch Man', '[Group] OnePunchMan - 01 [1080p].mkv'],
+    ['No One Will Save You', 'Noone.Will.Save.You.2023.1080p.WEB.h264'],
+    ['Freddy vs. Jason', 'FreddyVsJason.2003.1080p.BluRay.x264'],
+  ])(
+    'matches %s when a number or versus word is joined in %s',
+    (title, name) => {
+      expect(matchesTitle([name], title)).toBe(true)
+    },
+  )
+
+  it('compares a title that is only a versus word as written', () => {
+    expect(matchesTitle(['Versus.S01E01.1080p.WEB'], 'V')).toBe(false)
+    expect(matchesTitle(['V.2000.1080p.BluRay'], 'Versus', 2000)).toBe(false)
+    expect(matchesTitle(['V.2009.S01E01.720p.HDTV'], 'V')).toBe(true)
+  })
+
+  it('compares a title that is only a number word as written', () => {
+    expect(
+      matchesTitle(['Zero.Dark.Thirty.2012.DDP.2.0.BluRay.x264'], 'Zero', 2018),
+    ).toBe(false)
+    expect(
+      matchesTitle(['Some.Movie.2001.BluRay.DTS.7.1.mkv'], 'The One', 2001),
+    ).toBe(false)
+    expect(
+      matchesTitle(['Hundred (2020) Hindi S01 Complete 720p'], 'The 100'),
+    ).toBe(false)
+    expect(matchesTitle(['Show.S01E01.Part.I.1080p.WEB'], 'Chapter I')).toBe(
+      false,
+    )
+    expect(
+      matchesTitle(['The.One.2001.1080p.BluRay.x264'], 'The One', 2001),
+    ).toBe(true)
+    expect(matchesTitle(['Zero.2018.Hindi.1080p.WEB-DL'], 'Zero', 2018)).toBe(
+      true,
+    )
+  })
 })
 
 describe('parsePackScope', () => {
