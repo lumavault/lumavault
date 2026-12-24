@@ -695,15 +695,56 @@ describe('matchesTitle', () => {
     expect(matchesTitle(['V.2009.S01E01.720p.HDTV'], 'V')).toBe(true)
   })
 
-  it('compares a title that is only a number word as written', () => {
+  it('reads a title that is only a number as its number word, and the other way', () => {
+    expect(matchesTitle(['9.2009.1080p.BluRay.x264'], 'Nine', 2009)).toBe(true)
+    expect(matchesTitle(['Nine.2009.1080p.BluRay.x264'], '9', 2009)).toBe(true)
+    expect(
+      matchesTitle(['9 (Nine) 2009 720p BluRay nHD x264.mkv'], '9', 2009),
+    ).toBe(true)
+    expect(matchesTitle(['13.2003.1080p.WEBRip.x264'], 'Thirteen', 2003)).toBe(
+      true,
+    )
+  })
+
+  it('lets a part word written onto its number be missing', () => {
+    expect(
+      matchesTitle(['IT.Part2.2019.1080p.WEB-DL.H264'], 'IT Chapter Two', 2019),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        ['The.Hunger.Games.Mockingjay.Pt2.2015.1080p.BluRay'],
+        'The Hunger Games: Mockingjay - Part 2',
+        2015,
+      ),
+    ).toBe(true)
+    expect(matchesTitle(['IT.Part2.2019.1080p.WEB-DL.H264'], 'It')).toBe(false)
+  })
+
+  it('keeps a leading a that is an initial', () => {
+    expect(
+      matchesTitle(
+        ['AI.Artificial.Intelligence.2001.1080p.BluRay.x264'],
+        'A.I. Artificial Intelligence',
+        2001,
+      ),
+    ).toBe(true)
+    expect(
+      matchesTitle(
+        ['A.I.Artificial.Intelligence.2001.1080p.BluRay.x264'],
+        'A.I. Artificial Intelligence',
+        2001,
+      ),
+    ).toBe(true)
+    expect(matchesTitle(['AP.Bio.S01E01.720p.HDTV'], 'A.P. Bio')).toBe(true)
+    expect(matchesTitle(['A-Team.1983.S01E01.DVDRip'], 'The A-Team')).toBe(true)
+  })
+
+  it('does not read the end of an audio tag as a title that is only a number word', () => {
     expect(
       matchesTitle(['Zero.Dark.Thirty.2012.DDP.2.0.BluRay.x264'], 'Zero', 2018),
     ).toBe(false)
     expect(
       matchesTitle(['Some.Movie.2001.BluRay.DTS.7.1.mkv'], 'The One', 2001),
-    ).toBe(false)
-    expect(
-      matchesTitle(['Hundred (2020) Hindi S01 Complete 720p'], 'The 100'),
     ).toBe(false)
     expect(matchesTitle(['Show.S01E01.Part.I.1080p.WEB'], 'Chapter I')).toBe(
       false,

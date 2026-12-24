@@ -98,9 +98,15 @@ const PART_WORDS: ReadonlySet<string> = new Set([
   'vol',
 ])
 // Larger numbers after a part word belong to the name, as in Chapter 27.
-const PART_NUMBER_RE = /^(?:[1-9]|1\d|20)$/
+const PART_NUMBER = '(?:[1-9]|1\\d|20)'
+const PART_NUMBER_RE = new RegExp(`^${PART_NUMBER}$`)
+// A part word written onto its number, as in Part2 or Pt1.
+const JOINED_PART_RE = new RegExp(
+  `^(?:${[...PART_WORDS].join('|')})(${PART_NUMBER})$`,
+)
 
 const NUMBER_RE = /^\d+$/
+const ENDS_IN_DIGIT_RE = /\d$/
 const SINGLE_LETTER_RE = /^\p{L}$/u
 // A word of two or more characters with a letter in it, so not a number or a lone numeral.
 const REAL_WORD_RE = /\p{L}.|.\p{L}/u
@@ -143,20 +149,26 @@ export function words(text: string): string[] {
  */
 export function titleForms(title: string): TitleForm[] {
   const all = words(title)
+  // The a of A.I. is an initial, not an article.
+  const startsWithInitials =
+    all[0] === 'a' && SINGLE_LETTER_RE.test(all[1] ?? '')
   const named =
-    all.length > 1 && LEADING_ARTICLES.has(all[0] ?? '') ? all.slice(1) : all
+    all.length > 1 && LEADING_ARTICLES.has(all[0] ?? '') && !startsWithInitials
+      ? all.slice(1)
+      : all
   if (named.length === 0) {
     return []
   }
   const forms: TitleForm[] = []
   for (const spelling of SPELLINGS) {
     const form = spell(named, spelling).map((word) => word.text)
-    // A respelled title must keep a real word, or The One would match the 1 of any 7.1
-    // audio tag. Such a title is compared as written only.
-    if (
-      spelling !== 'written' &&
-      !form.some((word) => REAL_WORD_RE.test(word))
-    ) {
+    // A respelled title must keep a real word, or Part One would match any name with a 1
+    // in it and V would match Versus. A title of nothing but numbers is the exception, so
+    // Nine and 9 stay one name.
+    const keepsWord = form.some((word) => REAL_WORD_RE.test(word))
+    const onlyNumbers =
+      spelling === 'numbers' && form.every((word) => NUMBER_RE.test(word))
+    if (spelling !== 'written' && !keepsWord && !onlyNumbers) {
       continue
     }
     forms.push({ words: form, spelling })
@@ -182,8 +194,9 @@ export function namesTitle(
   year: number | null,
 ): boolean {
   return forms.some((form) =>
-    spans(spell(got, form.spelling), form.words).some(([, last]) =>
-      mayFollowTitle(got[last + 1], year),
+    spans(spell(got, form.spelling), form.words).some(
+      ([first, last]) =>
+        mayFollowTitle(got[last + 1], year) && !endsTagNumber(form, got, first),
     ),
   )
 }
@@ -202,6 +215,17 @@ export function withoutTitle(
     }
   }
   return all.filter((_, i) => !skip.has(i))
+}
+
+// A title of nothing but numbers, respelled from its words, is not the end of a number
+// the release writes with a point. So The One is not the 1 of a 7.1 audio tag.
+function endsTagNumber(form: TitleForm, got: string[], first: number): boolean {
+  return (
+    form.spelling !== 'written' &&
+    NUMBER_RE.test(got[first] ?? '') &&
+    ENDS_IN_DIGIT_RE.test(got[first - 1] ?? '') &&
+    form.words.every((word) => NUMBER_RE.test(word))
+  )
 }
 
 function mayFollowTitle(
@@ -233,8 +257,10 @@ function spell(raw: string[], spelling: Spelling): Spelled[] {
         )
   const spelled: Spelled[] = []
   texts.forEach((text, at) => {
-    if (spelling !== 'short' || !isOptional(text, texts[at + 1])) {
+    if (spelling !== 'short') {
       spelled.push({ text, at })
+    } else if (!isOptional(text, texts[at + 1])) {
+      spelled.push({ text: text.replace(JOINED_PART_RE, '$1'), at })
     }
   })
   return spelled
