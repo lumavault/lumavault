@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@lumavault/ui/components/ui/select'
+import type { TitleAudio } from '#/components/sources/audio-language-dialog'
 import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
 import {
   seriesCountLabel,
@@ -27,14 +28,13 @@ import {
   type SeriesRequestGroup,
 } from '#/components/sources/my-requests'
 import { RowActions, StepText } from '#/components/sources/request-row-actions'
-import type { RequestStatuses } from '#/components/sources/use-request-status'
 import { TitleArt } from '#/components/title/title-art'
 import { episodeCode } from '#/lib/format'
 import { seasonLabel } from '#/lib/series'
 
 interface SeriesRequestsDialogProps {
   series: SeriesRequestGroup | undefined
-  statuses: RequestStatuses
+  audio: TitleAudio | undefined
   pendingId: string | undefined
   onClose: () => void
   onCancel: (request: MyRequest, label: string) => void
@@ -90,14 +90,14 @@ function SeasonPicker({
 
 function CompactEpisodeRow({
   request,
-  statuses,
+  audio,
   seriesTitle,
   pendingId,
   onCancel,
   onDismiss,
 }: {
   request: MyRequest
-  statuses: RequestStatuses
+  audio: TitleAudio | undefined
   seriesTitle: string
   pendingId: string | undefined
   onCancel: (request: MyRequest, label: string) => void
@@ -142,7 +142,7 @@ function CompactEpisodeRow({
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         <RowActions
           request={request}
-          statuses={statuses}
+          audio={audio}
           label={label}
           compact
           busy={pendingId === request.id}
@@ -157,7 +157,7 @@ function CompactEpisodeRow({
 // Compact season picker and episode list for one requested series.
 export function SeriesRequestsDialog({
   series,
-  statuses,
+  audio,
   pendingId,
   onClose,
   onCancel,
@@ -225,7 +225,7 @@ export function SeriesRequestsDialog({
                 <CompactEpisodeRow
                   key={request.id}
                   request={request}
-                  statuses={statuses}
+                  audio={audio}
                   seriesTitle={series.seriesTitle}
                   pendingId={pendingId}
                   onCancel={onCancel}

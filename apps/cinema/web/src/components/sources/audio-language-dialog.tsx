@@ -147,19 +147,24 @@ export function useAudioQuestion(
   kind: AudioTitleKind,
   audio: TitleAudio | undefined,
 ): { ask: (send: SendRequest) => void; dialog: React.ReactNode } {
-  // The request waiting for an answer while the dialog is open.
-  const [pending, setPending] = React.useState<{ send: SendRequest }>()
+  // The request waiting for an answer while the dialog is open. It keeps the language the dialog
+  // opened on, since audio goes back to undefined whenever the page's statuses reload.
+  const [pending, setPending] = React.useState<{
+    send: SendRequest
+    originalLanguage: string
+  }>()
   const originalLanguage = audio?.originalLanguage ?? ''
   const settled =
     Boolean(audio?.mainAudioLanguage) ||
     originalLanguage === NEVER_ASKED_LANGUAGE
   return {
-    ask: (send) => (settled ? send('') : setPending({ send })),
+    ask: (send) =>
+      settled ? send('') : setPending({ send, originalLanguage }),
     dialog: (
       <AudioLanguageDialog
         open={pending !== undefined}
         kind={kind}
-        originalLanguage={originalLanguage}
+        originalLanguage={pending?.originalLanguage ?? originalLanguage}
         onConfirm={(language) => pending?.send(language)}
         onClose={() => setPending(undefined)}
       />

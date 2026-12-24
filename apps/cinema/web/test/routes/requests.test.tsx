@@ -13,7 +13,11 @@ import {
   type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { confirmAudio } from '#test/support/audio-language'
+import {
+  confirmAudio,
+  findAudioDialog,
+  mainAudioSelect,
+} from '#test/support/audio-language'
 import { renderCinema } from '#test/support/render-cinema'
 import { describe, expect, it } from 'vitest'
 
@@ -312,6 +316,44 @@ describe('Requests page (/requests)', () => {
     expect(
       statusReads.map((read) => read.targets.map((t) => t.target.value)),
     ).toEqual([[273481, 949]])
+  })
+
+  it('asks about the audio of a show once, however many of its episodes ended', async () => {
+    const { requested, statusReads } = renderRequests([
+      episode('r-e1', 'Severance', 95396, 1, 1, ViewerStep.READY),
+      episode('r-e2', 'Severance', 95396, 1, 2, ViewerStep.UNAVAILABLE),
+      episode('r-e3', 'Severance', 95396, 1, 3, ViewerStep.CANCELLED),
+    ])
+
+    fireEvent.click(await screen.findByRole('button', { name: /Severance/ }))
+    await clickRequestAgain('Severance S1 E3')
+
+    await waitFor(() => expect(requested).toHaveLength(1))
+    expect(statusReads[0]?.targets).toHaveLength(1)
+  })
+
+  it('keeps the open audio dialog on its language while the statuses reload', async () => {
+    const heat = movie('r-heat', 'Heat', 949, { step: ViewerStep.DOWNLOADING })
+    const { audio, queryClient, statusGate, statusReads } = renderRequests([
+      UNAVAILABLE,
+      heat,
+    ])
+    audio.originalLanguage = 'sv'
+
+    await clickRequestAgain('Sicario')
+    const dialog = await findAudioDialog()
+    expect(mainAudioSelect(dialog)).toHaveTextContent('Swedish')
+
+    // Another request ends, so the page asks about one more title and waits for the answer.
+    statusGate.opened = new Promise(() => {})
+    heat.step = ViewerStep.UNAVAILABLE
+    void queryClient.invalidateQueries()
+    await waitFor(() => expect(statusReads.at(-1)?.targets).toHaveLength(2))
+
+    expect(mainAudioSelect(dialog)).toHaveTextContent('Swedish')
+    expect(
+      within(dialog).getByRole('button', { name: 'Request' }),
+    ).toBeEnabled()
   })
 
   it('counts cancelled episodes apart from unavailable ones', async () => {
