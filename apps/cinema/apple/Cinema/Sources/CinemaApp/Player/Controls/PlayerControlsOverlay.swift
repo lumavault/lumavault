@@ -16,18 +16,18 @@ struct PlayerControlsOverlay: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @FocusState private var hasKeyboardFocus: Bool
-    @State private var lastTapAt: Date?
+    // True from a tap on the picture until a second tap can no longer make it a double tap.
+    @State private var isAwaitingSecondTap = false
+    // The size of the whole screen and how much of its bottom is outside the safe area.
+    @State private var screen = ScreenGeometry()
 
-    // Two taps on the picture this close together are a double tap.
-    private static let doubleTapWindow: TimeInterval = 0.3
-    // How far down a drag on the picture must go to close the player.
-    private static let closeSwipeDistance: CGFloat = 120
     // The room the top bar and the bottom controls take, which the notices and the card keep
     // out of while the controls show.
     private static let topBarClearance: CGFloat = 64
     private static let bottomControlsClearance: CGFloat = 76
     // How far the centre buttons move aside for the next episode card on a phone on its side.
     private static let centreShiftForCard: CGFloat = 120
+    private static let assumedPictureAspect: CGFloat = 16.0 / 9.0
 
     private var controls: PlayerControlsModel {
         host.controls
@@ -38,10 +38,22 @@ struct PlayerControlsOverlay: View {
         horizontalSizeClass == .regular
     }
 
-    // The bottom controls cover the picture only where it reaches the bottom of the screen,
-    // which is a phone on its side.
+    // Captions are lifted while the bottom controls reach into the picture: a phone on its
+    // side, a picture that fills the screen, or a window with only thin bars around the picture.
     private var liftsCaptions: Bool {
-        controls.isVisible && verticalSizeClass == .compact
+        controls.isVisible && gapBelowPicture < screen.bottomInset + Self.bottomControlsClearance
+    }
+
+    // The height of the black bar under a picture that is fitted to the screen.
+    private var gapBelowPicture: CGFloat {
+        guard controls.videoFit == .fit, screen.size.width > 0 else { return 0 }
+        let picture = host.player.currentItem?.presentationSize ?? .zero
+        // Until the picture size is known it is taken as the common wide shape.
+        let aspect = picture.width > 0 && picture.height > 0
+            ? picture.width / picture.height
+            : Self.assumedPictureAspect
+        let pictureHeight = min(screen.size.height, screen.size.width / aspect)
+        return (screen.size.height - pictureHeight) / 2
     }
 
     // On a phone on its side the next episode card reaches the middle of the screen.
@@ -62,8 +74,11 @@ struct PlayerControlsOverlay: View {
                 RefreshingStreamNotice()
             } else if controls.isVisible {
                 // The notice takes the centre while a stream refreshes.
-                PlayerCenterControls(host: host, isWide: isWide)
+                // The second tap of a double tap must reach the picture, not a button that the
+                // first tap just brought up under the finger.
+                PlayerCenterControls(host: host, isWide: isWide, onTogglePlayback: togglePlayback)
                     .offset(x: cardCrowdsCentre ? -Self.centreShiftForCard : 0)
+                    .allowsHitTesting(!isAwaitingSecondTap)
                     .transition(.opacity)
             }
 
@@ -84,6 +99,18 @@ struct PlayerControlsOverlay: View {
                 .padding(.bottom, 8)
                 .transition(.opacity)
             }
+        }
+        .onGeometryChange(for: ScreenGeometry.self) { proxy in
+            let insets = proxy.safeAreaInsets
+            return ScreenGeometry(
+                size: CGSize(
+                    width: proxy.size.width + insets.leading + insets.trailing,
+                    height: proxy.size.height + insets.top + insets.bottom
+                ),
+                bottomInset: insets.bottom
+            )
+        } action: { geometry in
+            screen = geometry
         }
         .overlay(alignment: .top) {
             QualityUpgradedNotice(session: session)
@@ -129,6 +156,10 @@ struct PlayerControlsOverlay: View {
             // A new stream is a new player item, which starts with no rule.
             applyCaptionLift()
         }
+        .onDisappear {
+            // The picture plays on without these controls in Picture in Picture.
+            host.player.currentItem?.textStyleRules = nil
+        }
     }
 
     // Takes the touches that land on the picture: a tap shows or hides the controls, a double
@@ -144,7 +175,7 @@ struct PlayerControlsOverlay: View {
                 DragGesture(minimumDistance: 30)
                     .onEnded { value in
                         let down = value.translation.height
-                        if down > Self.closeSwipeDistance, down > abs(value.translation.width) * 2 {
+                        if down > PlayerControlsConstants.closeSwipeDistance, down > abs(value.translation.width) * 2 {
                             onClose()
                         }
                     }
@@ -174,18 +205,22 @@ struct PlayerControlsOverlay: View {
     // A tap acts at once, without waiting to see whether a second follows. The second tap of
     // a double tap switches between fit and fill and leaves the controls showing.
     private func handleTap() {
-        let now = Date()
-        if let lastTapAt, now.timeIntervalSince(lastTapAt) < Self.doubleTapWindow {
-            self.lastTapAt = nil
+        if isAwaitingSecondTap {
+            isAwaitingSecondTap = false
             host.setVideoFit(controls.videoFit == .fit ? .fill : .fit)
             controls.noteActivity()
         } else {
-            lastTapAt = now
+            isAwaitingSecondTap = true
             controls.toggleVisibility()
+            Task {
+                try? await Task.sleep(for: PlayerControlsConstants.doubleTapWindow)
+                isAwaitingSecondTap = false
+            }
         }
     }
 
     private func togglePlayback() {
+        controls.noteActivity()
         if controls.isPlaying {
             host.pause()
         } else {
@@ -219,11 +254,17 @@ struct PlayerControlsOverlay: View {
             item.textStyleRules = nil
             return
         }
+        guard item.textStyleRules == nil else { return }
         let position = kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String
         let rule = AVTextStyleRule(textMarkupAttributes: [
             position: PlayerControlsConstants.liftedCaptionLinePercent,
         ])
         item.textStyleRules = rule.map { [$0] }
     }
+}
+
+private struct ScreenGeometry: Equatable {
+    var size = CGSize.zero
+    var bottomInset: CGFloat = 0
 }
 #endif

@@ -7,6 +7,10 @@ import SwiftUI
 struct PlayerScrubber: View {
     let host: AVPlayerHostController
 
+    // True while a finger is on the bar. The system sets it back when the touch ends or is
+    // taken away, for example by a swipe to the Home Screen.
+    @GestureState private var isTouched = false
+
     private static let trackHeight: CGFloat = 4
     private static let thumbSize: CGFloat = 14
     // Tall enough to catch a finger.
@@ -18,12 +22,13 @@ struct PlayerScrubber: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            timeLabel(CinemaFormatting.timestamp(milliseconds: controls.shownPositionMs))
+            timeLabel(CinemaFormatting.timestamp(milliseconds: controls.shownPositionMs), alignment: .leading)
             bar
-            timeLabel("-" + CinemaFormatting.timestamp(milliseconds: controls.timeLeftMs))
+            timeLabel("-" + CinemaFormatting.timestamp(milliseconds: controls.timeLeftMs), alignment: .trailing)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Position")
+        .accessibilityValue(spokenPosition)
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment:
@@ -34,7 +39,6 @@ struct PlayerScrubber: View {
                 break
             }
         }
-        .accessibilityValue(Text(spokenPosition))
     }
 
     private var spokenPosition: String {
@@ -64,6 +68,9 @@ struct PlayerScrubber: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isTouched) { _, isTouched, _ in
+                        isTouched = true
+                    }
                     .onChanged { value in
                         guard width > 0 else { return }
                         controls.beginScrub()
@@ -78,10 +85,23 @@ struct PlayerScrubber: View {
             )
         }
         .frame(height: Self.touchHeight)
+        .onChange(of: isTouched) { _, isTouched in
+            // A touch that was taken away never ends the drag, so its scrub is dropped here.
+            if !isTouched {
+                _ = controls.endScrub()
+            }
+        }
     }
 
-    private func timeLabel(_ text: String) -> some View {
-        Text(text)
+    // Each label keeps the width of the longest time the title can show, so the bar does not
+    // change length as the digits do.
+    private func timeLabel(_ text: String, alignment: Alignment) -> some View {
+        Text("-" + CinemaFormatting.timestamp(milliseconds: controls.durationMs))
+            .hidden()
+            .overlay(alignment: alignment) {
+                Text(text)
+                    .fixedSize()
+            }
             .font(.footnote.monospacedDigit().weight(.medium))
             .foregroundStyle(.white)
     }
