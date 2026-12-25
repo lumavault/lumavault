@@ -191,6 +191,24 @@ struct PlayerControlsModelTests {
         #expect(model.shownPositionMs == 60_000)
     }
 
+    @Test func timeLeftAndProgressFollowTheShownPosition() {
+        let model = playingModel()
+        #expect(model.timeLeftMs == 540_000)
+        #expect(model.progress == 0.1)
+
+        model.beginScrub()
+        model.scrub(toMs: 300_000)
+        #expect(model.timeLeftMs == 300_000)
+        #expect(model.progress == 0.5)
+    }
+
+    @Test func aTitleOfUnknownLengthShowsNoProgress() {
+        let model = PlayerControlsModel()
+        model.streamWillLoad(continuesPlayback: false, startMs: 5_000, durationMs: 0)
+        #expect(model.timeLeftMs == 0)
+        #expect(model.progress == 0)
+    }
+
     @Test func aNewTitleStartsAtItsOwnPosition() {
         let model = playingModel()
         model.streamWillLoad(continuesPlayback: false, startMs: 5_000, durationMs: 900_000)
