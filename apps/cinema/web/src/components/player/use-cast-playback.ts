@@ -97,9 +97,14 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
       key: string,
       tv: ReceiverAbilities,
     ) => {
-      const stale = () => !aliveRef.current || currentCastSession() !== session
+      // The player closed, the cast ended, or another page put this very title on the TV
+      // meanwhile and this one joined it. Nothing here may undo that.
+      const superseded = () =>
+        !aliveRef.current ||
+        currentCastSession() !== session ||
+        phaseRef.current !== 'starting'
       const fail = (message: string) => {
-        if (stale()) return
+        if (superseded()) return
         toast.error(message)
         enter('local')
       }
@@ -118,8 +123,6 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
         fail(cannotPlay)
         return
       }
-      // Another page may have put this very title on the TV meanwhile, which this one then joined.
-      const superseded = () => stale() || phaseRef.current !== 'starting'
       if (superseded()) return
       try {
         await castTitle(key, title, optionsRef.current.getPosition())

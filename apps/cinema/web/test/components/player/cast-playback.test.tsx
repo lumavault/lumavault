@@ -436,6 +436,31 @@ describe('a cast that another tab started', () => {
 })
 
 describe('a TV that cannot play the title', () => {
+  it('stays on a cast it joined when its own start then fails', async () => {
+    await open(async (req) => {
+      if (!isForTv(req)) return moviePlayback(req)
+      await afterAMoment()
+      throw new ConnectError('no source', Code.FailedPrecondition, undefined, [
+        {
+          desc: NoPlayableSourceErrorSchema,
+          value: { reason: NoPlayableSourceReason.NOT_CONVERTED },
+        },
+      ])
+    })
+    const tv = sender.pickTv('Attic TV')
+    tv.receive({ type: 'abilities', abilities: TV_4K })
+
+    // Another tab's load of this title lands while this page's request is still out.
+    act(() => sender.tvLoadsAnother('movieId:m1'))
+    await screen.findByText('Playing on Attic TV')
+    await act(afterAMoment)
+    await act(afterAMoment)
+
+    expect(screen.getByText('Playing on Attic TV')).toBeInTheDocument()
+    expect(screen.queryByText("Attic TV can't play this title")).toBeNull()
+    expect(tv.loads).toEqual([])
+  })
+
   it('says so and plays on in the browser when the TV gives up after taking the title', async () => {
     await castMovie(754)
     act(() => sender.tvAt(760))
