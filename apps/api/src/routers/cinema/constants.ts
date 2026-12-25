@@ -102,6 +102,14 @@ export const AIRPLAY_PLAYER: PlayerProfile = {
   surround: true,
 }
 
+// A signed link that saves one viewer's watch progress on one title, for a player with no login.
+// Its own context keeps a playlist signature from ever verifying as a progress signature.
+export const PROGRESS_LINK_SIGNATURE_CONTEXT = 'lumavault-cinema-progress'
+// Holds the viewer the link saves progress for, signed.
+export const PROGRESS_LINK_VIEWER_PARAM = 'viewer'
+// Largest body the link accepts. A report is two numbers.
+export const PROGRESS_LINK_MAX_BODY_BYTES = 1024
+
 // Byte-range bounds for parsing fMP4 init and fragment boxes from Storage Gateway objects.
 export const HLS_BOX_HEADER_PROBE_BYTES = 16
 export const HLS_INLINE_PARSE_MAX_BYTES = 256 * 1024

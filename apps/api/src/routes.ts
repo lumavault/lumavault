@@ -15,6 +15,9 @@ export const CINEMA_CATALOG_IMAGE_PATH = '/api/cinema/catalog-images'
 // Cinema HLS master and media playlists, HMAC-signed so media elements can load them without Bearer headers.
 export const CINEMA_HLS_PATH = '/api/cinema/hls'
 
+// Signed links that save one viewer's Cinema watch progress on one title, for players with no login.
+export const CINEMA_PROGRESS_PATH = '/api/cinema/progress'
+
 // Better Auth is mounted under this path.
 export const AUTH_BASE_PATH = '/api/auth'
 
