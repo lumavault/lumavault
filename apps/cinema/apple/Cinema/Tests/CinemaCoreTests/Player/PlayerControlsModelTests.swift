@@ -1,0 +1,177 @@
+import CinemaCore
+import Testing
+
+@Suite
+@MainActor
+struct PlayerControlsModelTests {
+    // A model with a title playing at one minute of ten.
+    private func playingModel() -> PlayerControlsModel {
+        let model = PlayerControlsModel()
+        model.streamWillLoad(continuesPlayback: false, startMs: 60_000, durationMs: 0)
+        model.streamReady(positionMs: 60_000, durationMs: 600_000)
+        model.playbackChanged(isPlaying: true, isWaitingForData: false)
+        return model
+    }
+
+    // MARK: Visibility
+
+    @Test func controlsHideAfterAQuietDelayWhilePlaying() {
+        let model = playingModel()
+        #expect(model.isVisible)
+        model.quietDelayElapsed()
+        #expect(!model.isVisible)
+    }
+
+    @Test func activityShowsTheControlsAndRestartsTheDelay() {
+        let model = playingModel()
+        model.quietDelayElapsed()
+        let before = model.activityID
+        model.noteActivity()
+        #expect(model.isVisible)
+        #expect(model.activityID != before)
+    }
+
+    @Test func aTapHidesShowingControlsAndShowsHiddenOnes() {
+        let model = playingModel()
+        model.toggleVisibility()
+        #expect(!model.isVisible)
+        model.toggleVisibility()
+        #expect(model.isVisible)
+    }
+
+    @Test func controlsStayUpWhilePaused() {
+        let model = playingModel()
+        model.playbackChanged(isPlaying: false, isWaitingForData: false)
+        model.quietDelayElapsed()
+        #expect(model.isVisible)
+        model.toggleVisibility()
+        #expect(model.isVisible)
+    }
+
+    @Test func controlsStayUpWhileScrubbing() {
+        let model = playingModel()
+        model.beginScrub()
+        model.quietDelayElapsed()
+        #expect(model.isVisible)
+    }
+
+    @Test func controlsStayUpWhileAMenuIsOpen() {
+        let model = playingModel()
+        model.setMenuOpen(true)
+        model.quietDelayElapsed()
+        #expect(model.isVisible)
+    }
+
+    @Test func controlsStayUpWhileVoiceOverOrSwitchControlIsOn() {
+        let model = playingModel()
+        model.setAssistiveTechnologyOn(true)
+        model.quietDelayElapsed()
+        #expect(model.isVisible)
+    }
+
+    @Test func controlsHeldOpenStayForTheDelayOnceReleased() {
+        let model = playingModel()
+        model.playbackChanged(isPlaying: false, isWaitingForData: false)
+        model.quietDelayElapsed()
+        let before = model.activityID
+        model.playbackChanged(isPlaying: true, isWaitingForData: false)
+        #expect(model.isVisible)
+        #expect(model.activityID != before)
+        model.quietDelayElapsed()
+        #expect(!model.isVisible)
+    }
+
+    // MARK: Scrubbing
+
+    @Test func theShownTimeFollowsTheFingerWhileScrubbing() {
+        let model = playingModel()
+        model.beginScrub()
+        #expect(model.shownPositionMs == 60_000)
+        model.scrub(toMs: 200_000)
+        model.timeChanged(positionMs: 61_000, durationMs: 600_000)
+        #expect(model.shownPositionMs == 200_000)
+        #expect(model.positionMs == 61_000)
+    }
+
+    @Test func liftingTheFingerYieldsOneSeek() {
+        let model = playingModel()
+        model.beginScrub()
+        model.scrub(toMs: 200_000)
+        model.scrub(toMs: 300_000)
+        #expect(model.endScrub() == 300_000)
+        #expect(model.endScrub() == nil)
+        #expect(!model.isScrubbing)
+    }
+
+    @Test func aScrubStaysInsideTheTitle() {
+        let model = playingModel()
+        model.beginScrub()
+        model.scrub(toMs: 900_000)
+        #expect(model.endScrub() == 600_000)
+    }
+
+    @Test func theShownTimeStaysAtASeekTargetUntilThePlayerGetsThere() {
+        let model = playingModel()
+        model.seekStarted(toMs: 300_000)
+        model.timeChanged(positionMs: 61_000, durationMs: 600_000)
+        #expect(model.shownPositionMs == 300_000)
+        model.seekFinished(positionMs: 299_500)
+        #expect(model.shownPositionMs == 299_500)
+    }
+
+    @Test func skipsAddUpAndStayInsideTheTitle() {
+        let model = playingModel()
+        #expect(model.skipTarget(byMs: 10_000) == 70_000)
+        model.seekStarted(toMs: 70_000)
+        #expect(model.skipTarget(byMs: 10_000) == 80_000)
+        #expect(model.skipTarget(byMs: -100_000) == 0)
+        #expect(model.skipTarget(byMs: 900_000) == 600_000)
+    }
+
+    // MARK: Reload hold
+
+    @Test func theShownPositionHoldsStillDuringAReload() {
+        let model = playingModel()
+        model.timeChanged(positionMs: 125_000, durationMs: 600_000)
+        model.streamWillLoad(continuesPlayback: true, startMs: 124_600, durationMs: 0)
+        model.timeChanged(positionMs: 0, durationMs: 0)
+        #expect(model.shownPositionMs == 125_000)
+        #expect(model.durationMs == 600_000)
+        model.streamReady(positionMs: 124_800, durationMs: 600_000)
+        #expect(model.shownPositionMs == 124_800)
+        #expect(!model.isLoadingStream)
+    }
+
+    @Test func skipAndScrubDoNothingUntilTheNewStreamIsReady() {
+        let model = playingModel()
+        model.streamWillLoad(continuesPlayback: true, startMs: 60_000, durationMs: 0)
+        #expect(model.skipTarget(byMs: 10_000) == nil)
+        #expect(model.seekTarget(forMs: 200_000) == nil)
+        model.beginScrub()
+        model.scrub(toMs: 200_000)
+        #expect(!model.isScrubbing)
+        #expect(model.endScrub() == nil)
+        #expect(model.shownPositionMs == 60_000)
+
+        model.streamReady(positionMs: 60_000, durationMs: 600_000)
+        #expect(model.skipTarget(byMs: 10_000) == 70_000)
+        #expect(model.seekTarget(forMs: 200_000) == 200_000)
+    }
+
+    @Test func aReloadDropsAScrubUnderWay() {
+        let model = playingModel()
+        model.beginScrub()
+        model.scrub(toMs: 200_000)
+        model.streamWillLoad(continuesPlayback: true, startMs: 60_000, durationMs: 0)
+        #expect(model.endScrub() == nil)
+        #expect(model.shownPositionMs == 60_000)
+    }
+
+    @Test func aNewTitleStartsAtItsOwnPosition() {
+        let model = playingModel()
+        model.streamWillLoad(continuesPlayback: false, startMs: 5_000, durationMs: 900_000)
+        #expect(model.shownPositionMs == 5_000)
+        #expect(model.durationMs == 900_000)
+        #expect(model.skipTarget(byMs: 10_000) == nil)
+    }
+}
