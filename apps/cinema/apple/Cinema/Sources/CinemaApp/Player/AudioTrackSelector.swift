@@ -19,6 +19,7 @@ final class AudioTrackSelector {
     private let preference: TitleAudioPreference
     private var group: AVMediaSelectionGroup?
     private weak var item: AVPlayerItem?
+    private weak var loadingItem: AVPlayerItem?
     private var choices: [AudioChoice] = []
     private var titleKey = ""
     private var currentLanguage = ""
@@ -48,10 +49,12 @@ final class AudioTrackSelector {
         reset()
         titleKey = stream.titleKey
         currentLanguage = expectedLanguage(for: stream)
-        guard let loaded = try? await item.asset.loadMediaSelectionGroup(for: .audible),
-              !loaded.options.isEmpty else {
-            return currentLanguage
-        }
+        loadingItem = item
+        let loaded = try? await item.asset.loadMediaSelectionGroup(for: .audible)
+        // A newer stream may have arrived while the options loaded, and this one is then dropped.
+        guard loadingItem === item else { return currentLanguage }
+        loadingItem = nil
+        guard let loaded, !loaded.options.isEmpty else { return currentLanguage }
         group = loaded
         self.item = item
         trackNames = loaded.options.map(\.displayName)
@@ -91,6 +94,7 @@ final class AudioTrackSelector {
         }
         group = nil
         item = nil
+        loadingItem = nil
         choices = []
         trackNames = []
         selectedIndex = nil
