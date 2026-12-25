@@ -140,7 +140,9 @@ public final class PlayerControlsModel {
         seekTargetMs = targetMs
     }
 
+    // A seek that ends after a reload began belongs to the stream being replaced.
     public func seekFinished(positionMs: UInt64) {
+        guard !isLoadingStream else { return }
         seekTargetMs = nil
         self.positionMs = positionMs
     }

@@ -30,14 +30,15 @@ struct PlayerControlsOverlay: View {
                 RefreshingStreamNotice()
             }
 
-            if controls.isVisible {
+            // The notice takes the centre while a stream refreshes.
+            if controls.isVisible, !isRecovering {
                 playPauseButton
                     .transition(.opacity)
             }
         }
         .overlay(alignment: .topLeading) {
             if controls.isVisible {
-                closeButton
+                PlayerCloseButton(action: onClose)
                     .padding(.top, 16)
                     .padding(.leading, 16)
                     .transition(.opacity)
@@ -62,17 +63,6 @@ struct PlayerControlsOverlay: View {
         .onChange(of: isVoiceOverOn || isSwitchControlOn, initial: true) { _, isOn in
             controls.setAssistiveTechnologyOn(isOn)
         }
-    }
-
-    private var closeButton: some View {
-        Button(action: onClose) {
-            Image(systemName: "xmark")
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(Color.black.opacity(0.55), in: Circle())
-        }
-        .accessibilityLabel("Close player")
     }
 
     private var playPauseButton: some View {

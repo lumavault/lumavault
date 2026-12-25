@@ -158,6 +158,14 @@ struct PlayerControlsModelTests {
         #expect(model.durationMs == 600_000)
     }
 
+    @Test func aSeekThatEndsDuringAReloadDoesNotMoveTheHeldPosition() {
+        let model = playingModel()
+        model.seekStarted(toMs: 300_000)
+        model.streamWillLoad(continuesPlayback: true, startMs: 60_500, durationMs: 0)
+        model.seekFinished(positionMs: 300_000)
+        #expect(model.shownPositionMs == 60_500)
+    }
+
     @Test func skipAndScrubDoNothingUntilTheNewStreamIsReady() {
         let model = playingModel()
         model.streamWillLoad(continuesPlayback: true, startMs: 60_000, durationMs: 0)

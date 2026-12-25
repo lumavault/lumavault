@@ -224,16 +224,9 @@ public struct CinemaPlayerView: View {
                 .tint(CinemaTheme.accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if !os(tvOS)
-            Button(action: closePlayer) {
-                Image(systemName: "xmark")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.black.opacity(0.55), in: Circle())
-            }
-            .padding(.top, 16)
-            .padding(.leading, 16)
-            .accessibilityLabel("Close player")
+            PlayerCloseButton(action: closePlayer)
+                .padding(.top, 16)
+                .padding(.leading, 16)
             #endif
         }
     }
@@ -339,3 +332,21 @@ public struct CinemaPlayerView: View {
         }
     }
 }
+
+#if !os(tvOS)
+// The round Close button, shown while a title loads and in the iPhone and iPad controls.
+struct PlayerCloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(Color.black.opacity(0.55), in: Circle())
+        }
+        .accessibilityLabel("Close player")
+    }
+}
+#endif
