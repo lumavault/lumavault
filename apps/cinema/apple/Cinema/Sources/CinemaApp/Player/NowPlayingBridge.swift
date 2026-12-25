@@ -160,7 +160,7 @@ final class NowPlayingBridge {
 
     // The outputs whose loss pauses the title. An AirPlay or cable screen going away does not.
     private nonisolated static let headphonePorts: Set<AVAudioSession.Port> = [
-        .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE,
+        .headphones, .usbAudio, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE,
     ]
 
     private nonisolated static func addRouteObserver(
