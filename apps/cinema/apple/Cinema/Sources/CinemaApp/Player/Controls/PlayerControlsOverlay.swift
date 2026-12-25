@@ -54,9 +54,10 @@ struct PlayerControlsOverlay: View {
         }
         .animation(.easeInOut(duration: 0.2), value: controls.isVisible)
         .task(id: controls.activityID) {
+            let activityID = controls.activityID
             try? await Task.sleep(for: PlayerControlsConstants.hideDelay)
             guard !Task.isCancelled else { return }
-            controls.quietDelayElapsed()
+            controls.quietDelayElapsed(for: activityID)
         }
         .onChange(of: isVoiceOverOn || isSwitchControlOn, initial: true) { _, isOn in
             controls.setAssistiveTechnologyOn(isOn)

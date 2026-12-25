@@ -29,6 +29,8 @@ final class AVPlayerHostController {
     private var hostRate: Float = 0
     // Counts seeks, so only the latest one ends the hold on the shown position.
     private var seekCount = 0
+    // True once the title played to its end, until a seek or another stream.
+    private var hasPlayedToEnd = false
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var hasTornDown = false
@@ -128,6 +130,16 @@ final class AVPlayerHostController {
                 self?.followStream()
             }
         }
+        // An expired link is being replaced. The controls hold from here, before the new
+        // stream arrives, so a skip or scrub is not spent on the stream that failed.
+        if case .recovering = model.state, !controls.isLoadingStream {
+            controls.streamWillLoad(
+                continuesPlayback: true,
+                startMs: model.lastKnownPositionMs,
+                durationMs: model.lastKnownDurationMs
+            )
+            syncPlaybackState()
+        }
         if let stream {
             apply(stream)
         }
@@ -137,6 +149,7 @@ final class AVPlayerHostController {
         guard loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
         handledReadyGeneration = nil
+        hasPlayedToEnd = false
         // An item that must first seek, to the resume point or to where the old stream was,
         // stays paused until it has.
         isHoldingForSeek = stream.continuesPlayback || model.pendingSeekMs > 0
@@ -225,8 +238,12 @@ final class AVPlayerHostController {
 
     // MARK: Commands
 
+    // A title that played to its end starts over, as it did with the stock controls.
     func play() {
         model.viewerSetPlayback(true)
+        if hasPlayedToEnd {
+            performSeek(toMs: 0)
+        }
         if !isHoldingForSeek {
             startIfWanted()
         }
@@ -271,6 +288,7 @@ final class AVPlayerHostController {
     func startPictureInPicture() {}
 
     private func performSeek(toMs targetMs: UInt64) {
+        hasPlayedToEnd = false
         seekCount += 1
         let seek = seekCount
         let generation = loadedGeneration
@@ -461,6 +479,7 @@ final class AVPlayerHostController {
         endObserver = Self.addEndObserver(for: item) { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.loadedGeneration == generation else { return }
+                self.hasPlayedToEnd = true
                 await self.model.handleDidPlayToEndTime()
                 self.syncCountdownTimer(active: self.model.nextEpisodePrompt != nil)
             }
