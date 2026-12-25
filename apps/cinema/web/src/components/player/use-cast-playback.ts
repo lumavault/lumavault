@@ -27,8 +27,9 @@ interface CastPlaybackOptions {
   // The TV plays the title now, so the browser's own video must stop.
   onStart: () => void
   // The TV stopped playing the title for this page. The browser carries on at the TV's last
-  // position, null when the TV never reported one.
-  onStop: (seconds: number | null, paused: boolean) => void
+  // position, null when the TV never reported one. A stale position is one the TV has likely
+  // left behind: the browser shows it, paused, and must not save it as the viewer's progress.
+  onStop: (seconds: number | null, paused: boolean, stale: boolean) => void
 }
 
 export interface CastPlayback {
@@ -87,11 +88,11 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
       enter('casting')
       optionsRef.current.onStart()
     }
-    const leave = (paused: boolean) => {
+    const leave = (paused: boolean, stale = false) => {
       const last = lastRef.current
       lastRef.current = null
       enter('local')
-      optionsRef.current.onStop(last?.seconds ?? null, paused)
+      optionsRef.current.onStop(last?.seconds ?? null, paused || stale, stale)
     }
     const start = async (session: CastSession, key: string) => {
       const result = await castFromServer(
@@ -124,11 +125,11 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
       answeredRef.current = null
       if (phaseRef.current === 'casting') {
         const last = lastRef.current
-        // A page that slept through the end of the cast knows only where the TV was before.
-        // Playing on from there would save that old position over what the TV saved since.
+        // A page that slept through the end of the cast knows only where the TV was before,
+        // and saving that old position would undo what the TV saved since.
         const asleep =
           last !== null && Date.now() - last.heardAt > CAST_ASLEEP_AFTER_MS
-        leave((last?.paused ?? false) || asleep)
+        leave(last?.paused ?? false, asleep)
       } else if (phaseRef.current === 'starting') {
         enter('local')
       }

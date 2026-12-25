@@ -214,6 +214,22 @@ describe('handing the receiver the progress link', () => {
     ])
   })
 
+  it('gives no link of its own once that link has run out', async () => {
+    await openPlayerWithCast(sender, moviePlayback)
+
+    // The tab sat open past the six hours its links last, and another tab then starts a cast.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 7 * 60 * 60 * 1000)
+    const tv = sender.rejoin('Living Room TV', {
+      key: 'movieId:m1',
+      seconds: 500,
+    })
+    await screen.findByText('Playing on Living Room TV')
+    tv.receive({ type: 'abilities', abilities: TV_4K })
+    await settled()
+
+    expect(linksGiven(tv)).toEqual([])
+  })
+
   it('gives no link while the TV plays another title', async () => {
     await openPlayerWithCast(sender, moviePlayback)
 
@@ -316,12 +332,22 @@ describe('who saves watch progress during a cast', () => {
     vi.spyOn(Date, 'now').mockReturnValue(wake)
     act(() => sender.stop())
     await waitFor(() => expect(screen.queryByText(/Playing on/)).toBeNull())
-    loadVideo(await findNativeVideo())
+    const video = await findNativeVideo()
+    loadVideo(video)
     await settled()
 
-    expect(reports).toEqual([])
-    // The browser does not play on from where the TV was hours ago.
+    // The browser shows where the TV was hours ago, paused, and leaving the page saves none of it.
+    expect(video.currentTime).toBe(1300)
     expect(play).not.toHaveBeenCalled()
+    fireEvent(window, new Event('pagehide'))
+    await settled()
+    expect(reports).toEqual([])
+
+    // Playing on from there is the viewer's own choice, and is saved as before.
+    fireEvent.play(video)
+    fireEvent(window, new Event('pagehide'))
+    await waitFor(() => expect(reports).toHaveLength(1))
+    expect(reports[0]!.positionMs).toBe(1_300_000n)
   })
 
   it('saves the last position after a short gap when the browser was the one saving', async () => {

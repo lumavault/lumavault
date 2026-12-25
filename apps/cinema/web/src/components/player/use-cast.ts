@@ -180,19 +180,27 @@ function sendProgressLink(session: CastSession, key: string, url: string) {
 
 // Gives the receiver this page's own progress link while the TV plays the page's title without
 // this page having loaded it there: after a reload, or when another page started the cast. The
-// receiver may hold a link from before, which runs out with no page left to renew it.
-export function useCastProgressLink(key: string, url: string) {
+// receiver may hold a link from before, which runs out with no page left to renew it. A page left
+// open past its own link's expiry offers nothing: its dead link would take the place of a working
+// one from the page that started the cast.
+export function useCastProgressLink(
+  key: string,
+  url: string,
+  expiresAt: Date | undefined,
+) {
   const onTv = React.useSyncExternalStore(
     subscribe,
     () => state.connected && media.key === key,
   )
+  const expiresAtMs = expiresAt?.getTime()
   React.useEffect(() => {
     const session = currentCastSession()
     const given = linked?.session === session && linked.key === key
-    if (onTv && session && url && !given) {
+    const expired = expiresAtMs !== undefined && expiresAtMs <= Date.now()
+    if (onTv && session && url && !given && !expired) {
       sendProgressLink(session, key, url)
     }
-  }, [onTv, key, url])
+  }, [onTv, key, url, expiresAtMs])
 }
 
 // Asks the server for a title in a form the TV plays, resolving null when it has none.

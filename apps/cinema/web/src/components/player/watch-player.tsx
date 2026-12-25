@@ -152,7 +152,14 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
   )
   const navigate = useNavigate()
   const castKey = `${target.case}:${target.value}`
-  useCastProgressLink(castKey, (refreshed ?? playback.data)?.progressUrl ?? '')
+  // The progress link expires with the sources it came beside.
+  const own = refreshed ?? playback.data
+  const ownExpiry = own?.sources[0]?.expiresAt
+  useCastProgressLink(
+    castKey,
+    own?.progressUrl ?? '',
+    ownExpiry ? timestampDate(ownExpiry) : undefined,
+  )
 
   if (playback.isPending) {
     return <FullScreenSpinner className="bg-black" />

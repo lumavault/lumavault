@@ -201,6 +201,9 @@ export function Player({
   const readyRef = React.useRef(false)
   const refreshedRef = React.useRef(false)
   const positionRef = React.useRef<Position | null>(null)
+  // The position on screen is an old one from a TV, not the viewer's. Nothing is saved from this
+  // page until the viewer plays on from it.
+  const stalePositionRef = React.useRef(false)
   const onReportRef = React.useRef(onReportProgress)
   onReportRef.current = onReportProgress
 
@@ -216,7 +219,7 @@ export function Player({
 
   const report = React.useCallback(() => {
     const position = positionRef.current
-    if (!position) {
+    if (!position || stalePositionRef.current) {
       return
     }
     onReportRef.current({
@@ -302,10 +305,11 @@ export function Player({
       // The TV has the position from here on, so nothing stale is saved from this page.
       positionRef.current = null
     },
-    onStop: (seconds, paused) => {
+    onStop: (seconds, paused, stale) => {
       if (seconds !== null) {
         startAtSecondsRef.current = seconds
       }
+      stalePositionRef.current = stale
       wantsPlayRef.current = !paused
       // The panel may have changed the remembered subtitles.
       subtitles.reloadPreference()
@@ -615,6 +619,7 @@ export function Player({
         onTimeUpdate={(event) => capture(event.currentTarget)}
         onPlay={() => {
           wantsPlayRef.current = true
+          stalePositionRef.current = false
         }}
         onPause={(event) => {
           wantsPlayRef.current = false
