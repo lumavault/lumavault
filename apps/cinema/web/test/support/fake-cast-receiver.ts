@@ -7,8 +7,11 @@ import { vi } from 'vitest'
 
 // What the stand-in TV says it plays.
 export interface FakeTv {
-  // Codec strings it decodes, each with the tallest picture it plays in that codec.
+  // The tallest picture it plays in each codec it decodes, by the codec string's first part:
+  // avc1, hvc1, av01 or vp09.
   maxHeightByCodec?: Record<string, number>
+  // It decodes Dolby Vision profile 5 (dvh1).
+  decodesDolbyVision?: boolean
   // Null stands for a Cast system that is not ready yet.
   deviceCapabilities?: {
     is_hdr_supported?: boolean
@@ -23,6 +26,8 @@ export interface FakeTv {
 export function fakeCast(tv: FakeTv = {}) {
   let loadInterceptor: ((request: LoadRequestData) => unknown) | undefined
   const messageListeners = new Map<string, (event: CustomMessage) => void>()
+  let started = false
+  let loggerMade = false
 
   const logger = {
     loggerLevelByEvents: {} as Record<string, string>,
@@ -33,7 +38,9 @@ export function fakeCast(tv: FakeTv = {}) {
   const context = {
     canDisplayType: vi.fn(
       (_mimeType: string, codecs = '', _width?: number, height = 0) => {
-        const maxHeight = tv.maxHeightByCodec?.[codecs]
+        const family = codecs.split('.')[0] ?? ''
+        if (family === 'dvh1') return tv.decodesDolbyVision === true
+        const maxHeight = tv.maxHeightByCodec?.[family]
         return maxHeight !== undefined && height <= maxHeight
       },
     ),
@@ -53,7 +60,23 @@ export function fakeCast(tv: FakeTv = {}) {
       messageListeners.set(namespace, listener)
     },
     sendCustomMessage: vi.fn(),
-    start: vi.fn(),
+    start: vi.fn(() => {
+      started = true
+    }),
+  }
+  const debug = {
+    CastDebugLogger: {
+      // As in Google's library, the logger cannot be made for the first time after start.
+      getInstance: () => {
+        if (started && !loggerMade) {
+          throw new Error(
+            'New namespaces can not be requested after start has been called',
+          )
+        }
+        loggerMade = true
+        return logger
+      },
+    },
   }
 
   const library = {
@@ -68,9 +91,7 @@ export function fakeCast(tv: FakeTv = {}) {
       },
       system: { MessageType: { JSON: 'JSON' } },
     },
-    ...(tv.debugScript === false
-      ? {}
-      : { debug: { CastDebugLogger: { getInstance: () => logger } } }),
+    ...(tv.debugScript === false ? {} : { debug }),
   } as unknown as CastLibrary
 
   return {

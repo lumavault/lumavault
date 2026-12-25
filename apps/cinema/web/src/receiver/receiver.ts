@@ -1,5 +1,10 @@
 import { detectAbilities } from './abilities'
-import type { CastLibrary, CustomMessage, LoadRequestData } from './cast'
+import type {
+  CastDebugLogger,
+  CastLibrary,
+  CustomMessage,
+  LoadRequestData,
+} from './cast'
 import {
   DEBUG_EVENT_CATEGORY,
   DEBUG_LOG_TAG,
@@ -25,9 +30,11 @@ export function markAsFmp4(
 }
 
 // Shows or hides Google's debug overlay, which lists player events over the picture.
-function setDebugOverlay(cast: CastLibrary, enabled: boolean): void {
-  if (!cast.debug) return
-  const logger = cast.debug.CastDebugLogger.getInstance()
+function setDebugOverlay(
+  cast: CastLibrary,
+  logger: CastDebugLogger,
+  enabled: boolean,
+): void {
   if (enabled) {
     logger.loggerLevelByEvents = {
       [DEBUG_EVENT_CATEGORY]: cast.framework.LoggerLevel.INFO,
@@ -44,6 +51,9 @@ function setDebugOverlay(cast: CastLibrary, enabled: boolean): void {
 export function startReceiver(cast: CastLibrary): void {
   const { framework } = cast
   const context = framework.CastReceiverContext.getInstance()
+  // Google's debug logger opens a message channel of its own when it is first made, which the
+  // library refuses once the receiver has started. So it is made here and kept.
+  const logger = cast.debug?.CastDebugLogger.getInstance()
 
   context
     .getPlayerManager()
@@ -64,13 +74,9 @@ export function startReceiver(cast: CastLibrary): void {
           answer,
         )
         // Shows in the overlay only while it is on.
-        cast.debug?.CastDebugLogger.getInstance().info(
-          DEBUG_LOG_TAG,
-          'abilities',
-          JSON.stringify(abilities),
-        )
-      } else if (message?.type === 'setDebug') {
-        setDebugOverlay(cast, message.enabled)
+        logger?.info(DEBUG_LOG_TAG, 'abilities', JSON.stringify(abilities))
+      } else if (message?.type === 'setDebug' && logger) {
+        setDebugOverlay(cast, logger, message.enabled)
       }
     },
   )

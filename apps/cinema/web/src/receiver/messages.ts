@@ -8,7 +8,7 @@ export interface ReceiverAbilities {
   videoCodecs: string[]
   hdr: boolean
   dolbyVision: boolean
-  // Largest picture the TV plays. Both are zero when the TV named no size.
+  // Largest picture the TV plays in any of those codecs. Both are zero when it plays none.
   maxWidth: number
   maxHeight: number
 }

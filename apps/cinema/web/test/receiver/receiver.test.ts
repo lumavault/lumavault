@@ -1,8 +1,7 @@
 import { CAST_MESSAGE_NAMESPACE } from '#/receiver/messages'
 import { startReceiver } from '#/receiver/receiver'
+import { fakeCast, type FakeTv } from '#test/support/fake-cast-receiver'
 import { describe, expect, it } from 'vitest'
-
-import { fakeCast, type FakeTv } from './fake-cast'
 
 function startedReceiver(tv: FakeTv = {}) {
   const cast = fakeCast(tv)
@@ -49,7 +48,7 @@ describe('startReceiver', () => {
 
   it('answers the sender that asked for abilities', () => {
     const cast = startedReceiver({
-      maxHeightByCodec: { 'avc1.640028': 1080, 'hvc1.2.4.L153.B0': 2160 },
+      maxHeightByCodec: { avc1: 1080, hvc1: 2160 },
       deviceCapabilities: { is_hdr_supported: true, is_dv_supported: false },
     })
 
@@ -90,6 +89,18 @@ describe('startReceiver', () => {
     })
     expect(cast.logger.showDebugLogs).toHaveBeenLastCalledWith(false)
     expect(cast.logger.setEnabled).toHaveBeenLastCalledWith(false)
+  })
+
+  it('lists the abilities answer in the debug overlay', () => {
+    const cast = startedReceiver({ maxHeightByCodec: { avc1: 720 } })
+
+    cast.send(CAST_MESSAGE_NAMESPACE, 'sender-1', { type: 'getAbilities' })
+
+    expect(cast.logger.info).toHaveBeenCalledExactlyOnceWith(
+      'LumaVault',
+      'abilities',
+      expect.stringContaining('"videoCodecs":["h264"]'),
+    )
   })
 
   it('leaves the debug overlay off until asked', () => {

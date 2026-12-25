@@ -1,8 +1,11 @@
 import type { CastReceiverContext } from './cast'
 import {
+  DOLBY_VISION_PROBE,
   PICTURE_SIZE_PROBES,
-  VIDEO_CODEC_PROBES,
+  VIDEO_CODEC_NAMES,
   VIDEO_PROBE_MIME_TYPE,
+  type PictureSizeProbe,
+  type VideoCodecName,
 } from './constants'
 import type { ReceiverAbilities } from './messages'
 
@@ -10,21 +13,29 @@ import type { ReceiverAbilities } from './messages'
 export function detectAbilities(
   context: CastReceiverContext,
 ): ReceiverAbilities {
-  const decoded = Object.entries(VIDEO_CODEC_PROBES).filter(([, codec]) =>
-    context.canDisplayType(VIDEO_PROBE_MIME_TYPE, codec),
+  const plays = (size: PictureSizeProbe, codec: VideoCodecName) =>
+    context.canDisplayType(
+      VIDEO_PROBE_MIME_TYPE,
+      size.codecs[codec],
+      size.width,
+      size.height,
+    )
+  const videoCodecs = VIDEO_CODEC_NAMES.filter((codec) =>
+    PICTURE_SIZE_PROBES.some((size) => plays(size, codec)),
   )
-  // The largest size any decoded codec plays. A TV that plays 4K only in HEVC still gets 4K.
-  const largest = PICTURE_SIZE_PROBES.find(({ width, height }) =>
-    decoded.some(([, codec]) =>
-      context.canDisplayType(VIDEO_PROBE_MIME_TYPE, codec, width, height),
-    ),
+  // The largest size any codec plays. A TV that plays 4K only in HEVC still gets 4K.
+  const largest = PICTURE_SIZE_PROBES.find((size) =>
+    videoCodecs.some((codec) => plays(size, codec)),
   )
   // Null until the Cast system is ready. A sender can only ask after that.
   const device = context.getDeviceCapabilities()
   return {
-    videoCodecs: decoded.map(([name]) => name),
+    videoCodecs,
     hdr: device?.is_hdr_supported === true,
-    dolbyVision: device?.is_dv_supported === true,
+    // The device flag alone covers any Dolby Vision profile, so the decoder is asked as well.
+    dolbyVision:
+      device?.is_dv_supported === true &&
+      context.canDisplayType(VIDEO_PROBE_MIME_TYPE, DOLBY_VISION_PROBE),
     maxWidth: largest?.width ?? 0,
     maxHeight: largest?.height ?? 0,
   }

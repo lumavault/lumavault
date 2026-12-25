@@ -12,9 +12,11 @@ export interface CastLibrary {
 export type CastReceiverContext = framework.CastReceiverContext
 export type LoadRequestData = framework.messages.LoadRequestData
 export type CustomMessage = framework.system.Message
+export type CastDebugLogger = debug.CastDebugLogger
 
 export function castLibrary(): CastLibrary {
-  const library = (globalThis as { cast?: CastLibrary }).cast
+  // Not globalThis: the receiver is built for TV browsers older than that name.
+  const library = (window as Window & { cast?: CastLibrary }).cast
   if (!library) {
     throw new Error("Google's Cast receiver library did not load")
   }
