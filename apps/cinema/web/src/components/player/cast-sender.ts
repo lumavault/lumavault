@@ -1,0 +1,40 @@
+// The only file that names the type package for Google's Web Sender library. Replacing the
+// package with hand-written declarations changes this file alone.
+/// <reference types="chromecast-caf-sender" />
+
+import { CAST_SENDER_SCRIPT_URL } from './constants'
+
+// The two globals Google's script defines on the page.
+export interface CastSender {
+  framework: typeof cast.framework
+  chromeCast: typeof chrome.cast
+}
+
+export type CastSession = cast.framework.CastSession
+export type SessionStateEvent = cast.framework.SessionStateEventData
+
+let loading: Promise<CastSender | null> | undefined
+
+// Loads Google's script once. Resolves null where Chrome has no Cast, and also in a browser
+// without the Presentation API, which Google's script itself requires, so nothing loads there.
+export function loadCastSender(): Promise<CastSender | null> {
+  loading ??= new Promise((resolve) => {
+    if (!('presentation' in navigator)) {
+      resolve(null)
+      return
+    }
+    // Google's script calls this once it knows whether the browser can cast.
+    window.__onGCastApiAvailable = (available) => {
+      resolve(
+        available
+          ? { framework: cast.framework, chromeCast: chrome.cast }
+          : null,
+      )
+    }
+    const script = document.createElement('script')
+    script.src = CAST_SENDER_SCRIPT_URL
+    script.onerror = () => resolve(null)
+    document.head.append(script)
+  })
+  return loading
+}

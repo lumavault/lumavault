@@ -40,6 +40,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import {
+  CAST_SENDER_SCRIPT_URL,
   FILE_CHECK_INTERVAL_MS,
   HLS_MIME_TYPE,
   PLAY_NOW_REPORT_DELAY_MS,
@@ -50,6 +51,7 @@ import {
   REQUEST_STATUS_REFRESH_MS,
 } from '#/components/sources/constants'
 import type { JobProgress } from '#/components/sources/request-progress'
+import { cinemaConfig } from '#/config'
 import { confirmAudio } from '#test/support/audio-language'
 import { makeEpisode } from '#test/support/cinema-series'
 import { outsideTitle } from '#test/support/cinema-title'
@@ -595,6 +597,32 @@ describe('Play now', () => {
     await waitForRefresh()
     expect(screen.getByRole('status')).toHaveTextContent('Connecting')
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  })
+
+  it('offers no Cast button, even where the library player has one', async () => {
+    cinemaConfig.castAppId = 'CAFE1234'
+    Object.defineProperty(navigator, 'presentation', {
+      configurable: true,
+      value: {},
+    })
+    try {
+      renderPlayNow('/title/watch/movie/693134', {
+        state: 'ready',
+        url: RELAY_URL,
+      })
+      loadVideo(await findVideo())
+
+      expect(
+        await screen.findByRole('button', { name: 'Full screen' }),
+      ).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Cast' })).toBeNull()
+      expect(
+        document.head.querySelector(`script[src="${CAST_SENDER_SCRIPT_URL}"]`),
+      ).toBeNull()
+    } finally {
+      cinemaConfig.castAppId = ''
+      Reflect.deleteProperty(navigator, 'presentation')
+    }
   })
 
   it('gets a fresh link and carries on when the link stops working', async () => {

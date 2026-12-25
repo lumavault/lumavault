@@ -25,6 +25,7 @@ import { NextEpisodeCard, useNextEpisodePrompt } from './next-episode-card'
 import {
   AirPlayButton,
   AudioMenu,
+  CastButton,
   PlayerControls,
   useControlsVisibility,
   type NowPlaying,
@@ -580,6 +581,8 @@ export function Player({
               className="absolute top-4 right-4 bg-black/40"
             />
           ) : null}
+          {/* Safari offers AirPlay and Chrome offers Cast, so only one of the two shows. */}
+          <CastButton className="absolute top-4 right-4 bg-black/40" />
         </>
       ) : video ? (
         <PlayerControls
