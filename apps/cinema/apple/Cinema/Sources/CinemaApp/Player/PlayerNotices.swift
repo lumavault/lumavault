@@ -53,6 +53,14 @@ struct NextEpisodeNotice: View {
                     session.dismissNextEpisodePrompt()
                 }
             )
+            #if os(iOS)
+            // Said once, when the card comes up, so VoiceOver users know the countdown began.
+            .onAppear {
+                AccessibilityNotification.Announcement(
+                    "Next episode in \(prompt.secondsRemaining) seconds"
+                ).post()
+            }
+            #endif
         }
     }
 }
