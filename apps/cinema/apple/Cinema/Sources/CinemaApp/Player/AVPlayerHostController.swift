@@ -33,6 +33,8 @@ final class AVPlayerHostController {
     private var seekCount = 0
     // True once the title played to its end, until a seek or another stream.
     private var hasPlayedToEnd = false
+    // True while the player sits paused by an interruption such as a phone call.
+    private var isPausedByInterruption = false
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var hasTornDown = false
@@ -183,17 +185,17 @@ final class AVPlayerHostController {
         let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
         PlaybackFailureLog.recordLoad(url: stream.url, mimeType: stream.mimeType)
         let item = AVPlayerItem(asset: asset)
+        let sameTitle = loadedTitleKey == stream.titleKey
+        loadedTitleKey = stream.titleKey
+        subtitles.detach()
+        observeItem(item, stream: stream, sameTitle: sameTitle)
+        player.replaceCurrentItem(with: item)
         nowPlaying.show(
             title: stream.title,
             subtitle: stream.subtitle,
             artworkURL: stream.artworkURL,
             on: item
         )
-        let sameTitle = loadedTitleKey == stream.titleKey
-        loadedTitleKey = stream.titleKey
-        subtitles.detach()
-        observeItem(item, stream: stream, sameTitle: sameTitle)
-        player.replaceCurrentItem(with: item)
 
         // Start buffering and playback immediately when starting from 0 so the player never
         // sits paused waiting for a second Play tap. Progress reporting remains gated on readyToPlay.
@@ -335,17 +337,21 @@ final class AVPlayerHostController {
         }
         nowPlaying.onSkip = { [weak self] deltaMs in self?.skip(byMs: deltaMs) }
         nowPlaying.onSeek = { [weak self] positionMs in self?.seek(toMs: positionMs) }
-        // The system paused the player for the interruption without the viewer asking, so it
-        // plays on unless the viewer had paused.
-        nowPlaying.onResumeAfterInterruption = { [weak self] in
+        // Only a title the interruption itself paused plays on after it, and only when the
+        // viewer has not paused since. One the system paused earlier, such as for a locked
+        // phone, stays paused.
+        nowPlaying.onInterruptionEnded = { [weak self] shouldResume in
             guard let self, !self.hasTornDown else { return }
+            let wasPausedByInterruption = self.isPausedByInterruption
+            self.isPausedByInterruption = false
+            guard shouldResume, wasPausedByInterruption else { return }
             if !self.isHoldingForSeek {
                 self.startIfWanted()
             }
             self.syncPlaybackState()
         }
         // Stays paused until the viewer plays, as when they pause.
-        nowPlaying.onOutputRemoved = { [weak self] in
+        nowPlaying.onHeadphonesRemoved = { [weak self] in
             guard let self, !self.hasTornDown else { return }
             self.pause()
         }
@@ -383,9 +389,10 @@ final class AVPlayerHostController {
     }
 
     // A rate the host did not set is a play or pause made outside it, taken as the viewer's.
-    private func playerRateChanged() {
+    private func playerRateChanged(reason: AVPlayer.RateDidChangeReason?) {
         let rate = player.rate
-        guard !hasTornDown, rate != hostRate else { return }
+        isPausedByInterruption = reason == .audioSessionInterrupted && rate == 0
+        guard reason == .setRateCalled, !hasTornDown, rate != hostRate else { return }
         hostRate = rate
         model.viewerSetPlayback(rate != 0)
         if rate != 0, isHoldingForSeek {
@@ -465,8 +472,8 @@ final class AVPlayerHostController {
                 }
             }
         }
-        rateObserver = Self.addRateObserver(for: player) { [weak self] in
-            self?.playerRateChanged()
+        rateObserver = Self.addRateObserver(for: player) { [weak self] reason in
+            self?.playerRateChanged(reason: reason)
         }
 
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
@@ -581,11 +588,11 @@ final class AVPlayerHostController {
         }
     }
 
-    // Reports the rate changes that came from a play, pause or rate call, by the host or from
-    // outside it. Pauses the system makes, such as for a phone call, are left out.
+    // Reports each rate change with its reason: a play, pause or rate call, by the host or from
+    // outside it, or a pause the system made, such as for a phone call.
     private nonisolated static func addRateObserver(
         for player: AVPlayer,
-        onRateCall: @escaping @MainActor @Sendable () -> Void
+        onChange: @escaping @MainActor @Sendable (AVPlayer.RateDidChangeReason?) -> Void
     ) -> NSObjectProtocol {
         NotificationCenter.default.addObserver(
             forName: AVPlayer.rateDidChangeNotification,
@@ -595,10 +602,7 @@ final class AVPlayerHostController {
             // The main queue delivers this, and the reason key can only be read on the main actor.
             nonisolated(unsafe) let notification = notification
             MainActor.assumeIsolated {
-                let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason
-                if reason == .setRateCalled {
-                    onRateCall()
-                }
+                onChange(notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason)
             }
         }
     }

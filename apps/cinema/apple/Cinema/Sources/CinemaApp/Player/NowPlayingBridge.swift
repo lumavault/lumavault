@@ -16,17 +16,16 @@ final class NowPlayingBridge {
     // Forward, or back for a negative amount.
     var onSkip: ((Int64) -> Void)?
     var onSeek: ((UInt64) -> Void)?
-    // Called when an interruption such as a phone call ends and the system says to play on.
-    var onResumeAfterInterruption: (() -> Void)?
-    // Called when the output the title played through goes away, such as unplugged headphones.
-    var onOutputRemoved: (() -> Void)?
+    // Called when an interruption such as a phone call ends, with whether the system says to
+    // play on.
+    var onInterruptionEnded: ((Bool) -> Void)?
+    // Called when headphones the title played through are unplugged or switched off.
+    var onHeadphonesRemoved: (() -> Void)?
 
     // Nil once the player closed, which takes the title off the lock screen.
     private var session: MPNowPlayingSession?
     private var commandTargets: [(command: MPRemoteCommand, target: Any)] = []
     private var artworkTask: Task<Void, Never>?
-    // Counts the titles shown, so artwork that loads late is not put on a later title.
-    private var showCount = 0
 
     private nonisolated(unsafe) var interruptionObserver: NSObjectProtocol?
     private nonisolated(unsafe) var routeObserver: NSObjectProtocol?
@@ -36,11 +35,11 @@ final class NowPlayingBridge {
         session.automaticallyPublishesNowPlayingInfo = true
         self.session = session
         addCommands(to: session.remoteCommandCenter)
-        interruptionObserver = Self.addInterruptionObserver { [weak self] in
-            self?.onResumeAfterInterruption?()
+        interruptionObserver = Self.addInterruptionObserver { [weak self] shouldResume in
+            self?.onInterruptionEnded?(shouldResume)
         }
         routeObserver = Self.addRouteObserver { [weak self] in
-            self?.onOutputRemoved?()
+            self?.onHeadphonesRemoved?()
         }
     }
 
@@ -54,11 +53,10 @@ final class NowPlayingBridge {
         }
     }
 
-    // Shows the title and episode line for the item about to play, and its artwork once loaded.
+    // Shows the title and episode line for the item the player now holds, and its artwork once
+    // loaded.
     func show(title: String, subtitle: String?, artworkURL: String, on item: AVPlayerItem) {
         guard let session else { return }
-        showCount += 1
-        let show = showCount
         var info: [String: Any] = [MPMediaItemPropertyTitle: title]
         // The lock screen draws the artist as the line under the title.
         if let subtitle, !subtitle.isEmpty {
@@ -70,9 +68,9 @@ final class NowPlayingBridge {
 
         artworkTask?.cancel()
         guard !artworkURL.isEmpty else { return }
-        artworkTask = Task { [weak self, weak item] in
-            guard let image = await Self.loadArtwork(artworkURL), !Task.isCancelled else { return }
-            guard let self, self.showCount == show, self.session != nil, let item else { return }
+        artworkTask = Task { [weak item] in
+            // Showing another title, or clearing, cancels this task.
+            guard let image = await Self.loadArtwork(artworkURL), !Task.isCancelled, let item else { return }
             var info = titleInfo
             info[MPMediaItemPropertyArtwork] = Self.makeArtwork(image)
             item.nowPlayingInfo = info
@@ -138,10 +136,10 @@ final class NowPlayingBridge {
         }
     }
 
-    // A phone call or an alarm pauses the player by itself. This reports only the end of one
-    // that the system says playback should carry on from.
+    // A phone call or an alarm pauses the player by itself. This reports the end of one, and
+    // whether the system says playback should carry on.
     private nonisolated static func addInterruptionObserver(
-        onResume: @escaping @MainActor @Sendable () -> Void
+        onEnded: @escaping @MainActor @Sendable (Bool) -> Void
     ) -> NSObjectProtocol {
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
@@ -150,29 +148,37 @@ final class NowPlayingBridge {
         ) { notification in
             let info = notification.userInfo
             guard let typeValue = info?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  AVAudioSession.InterruptionType(rawValue: typeValue) == .ended,
-                  let optionsValue = info?[AVAudioSessionInterruptionOptionKey] as? UInt,
-                  AVAudioSession.InterruptionOptions(rawValue: optionsValue).contains(.shouldResume)
+                  AVAudioSession.InterruptionType(rawValue: typeValue) == .ended
             else { return }
+            let optionsValue = info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsValue).contains(.shouldResume)
             Task { @MainActor in
-                onResume()
+                onEnded(shouldResume)
             }
         }
     }
 
+    // The outputs whose loss pauses the title. An AirPlay or cable screen going away does not.
+    private nonisolated static let headphonePorts: Set<AVAudioSession.Port> = [
+        .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE,
+    ]
+
     private nonisolated static func addRouteObserver(
-        onOutputRemoved: @escaping @MainActor @Sendable () -> Void
+        onHeadphonesRemoved: @escaping @MainActor @Sendable () -> Void
     ) -> NSObjectProtocol {
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification,
             object: nil,
             queue: nil
         ) { notification in
-            guard let reasonValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                  AVAudioSession.RouteChangeReason(rawValue: reasonValue) == .oldDeviceUnavailable
+            let info = notification.userInfo
+            guard let reasonValue = info?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  AVAudioSession.RouteChangeReason(rawValue: reasonValue) == .oldDeviceUnavailable,
+                  let previous = info?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription,
+                  previous.outputs.contains(where: { headphonePorts.contains($0.portType) })
             else { return }
             Task { @MainActor in
-                onOutputRemoved()
+                onHeadphonesRemoved()
             }
         }
     }
