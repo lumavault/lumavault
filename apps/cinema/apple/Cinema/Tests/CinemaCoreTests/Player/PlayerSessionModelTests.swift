@@ -11,7 +11,7 @@ struct PlayerSessionModelTests {
         let withoutAV1 = ApplePlaybackCapabilities.current(hardwareAV1Supported: false)
         #expect(withoutAV1.videoCodecs == ["h264", "hevc"])
         #expect(withoutAV1.audioCodecs == ["aac", "ac3", "eac3", "flac"])
-        #expect(withoutAV1.containers == ["mp4", "mov", "hls"])
+        #expect(withoutAV1.containers == ["hls"])
         #expect(withoutAV1.maxHeight == 0)
 
         let withAV1 = ApplePlaybackCapabilities.current(hardwareAV1Supported: true)
@@ -240,6 +240,7 @@ struct PlayerSessionModelTests {
         let client = FakePlayerCinemaClient()
         var detail = Lumavault_Cinema_V1_NoPlayableSourceError()
         detail.target.movieID = "m-missing"
+        detail.reason = .noAudio
         client.enqueueError(
             ConnectError(
                 code: .failedPrecondition,
@@ -250,7 +251,7 @@ struct PlayerSessionModelTests {
 
         let model = CinemaPlayerSessionModel(target: .movie(id: "m-missing"), client: client)
         await model.load()
-        #expect(model.state == .failed(.noPlayableSource))
+        #expect(model.state == .failed(.noPlayableSource(.noAudio)))
 
         // Unsupported decode failures map to .unsupportedFormat without retrying.
         let decodeClient = FakePlayerCinemaClient()
@@ -555,7 +556,7 @@ struct PlayerSessionModelTests {
     ) -> Lumavault_Cinema_V1_GetPlaybackResponse {
         var source = Lumavault_Cinema_V1_PlaybackSource()
         source.url = url
-        source.mimeType = "video/mp4"
+        source.mimeType = "application/vnd.apple.mpegurl"
         source.expiresAt = Google_Protobuf_Timestamp(date: expiresAt)
 
         var response = Lumavault_Cinema_V1_GetPlaybackResponse()

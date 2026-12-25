@@ -14,6 +14,7 @@ import {
   SeriesSeasons,
 } from '#/components/series/series-seasons'
 import { stepLabel } from '#/components/sources/my-requests'
+import { TitleAudioLine } from '#/components/sources/title-audio-line'
 import {
   episodeTarget,
   useRequestStatuses,
@@ -126,6 +127,13 @@ export function SeriesDetails({
             <TrailerButton trailers={details.trailers} />
             {extraAction}
           </>
+        }
+        audio={
+          <TitleAudioLine
+            kind="series"
+            tmdbId={series.tmdbId}
+            stored={playable}
+          />
         }
       />
 

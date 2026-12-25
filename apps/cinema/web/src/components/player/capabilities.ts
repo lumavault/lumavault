@@ -4,11 +4,11 @@ import Hls from 'hls.js'
 
 import {
   AUDIO_CODEC_PROBES,
-  CONTAINER_PROBES,
   DOLBY_VISION_PROBE,
   HDR_SCREEN_QUERY,
   VIDEO_CODEC_PROBES,
 } from './constants'
+import { canPlayHlsNatively } from './use-hls'
 
 export type PlaybackCapabilitiesInit = MessageInitShape<
   typeof PlaybackCapabilitiesSchema
@@ -33,14 +33,10 @@ export function detectPlaybackCapabilities(): PlaybackCapabilitiesInit {
   const decodes = mediaSource
     ? (mimeType: string) => mediaSource.isTypeSupported(mimeType)
     : canPlay
-  const containers = supported(CONTAINER_PROBES, canPlay)
-  if (!containers.includes('hls') && Hls.isSupported()) {
-    containers.push('hls')
-  }
   return {
     videoCodecs: supported(VIDEO_CODEC_PROBES, decodes),
     audioCodecs: supported(AUDIO_CODEC_PROBES, decodes),
-    containers,
+    containers: canPlayHlsNatively() || Hls.isSupported() ? ['hls'] : [],
     maxHeight: 0,
     hdr: window.matchMedia(HDR_SCREEN_QUERY).matches,
     dolbyVision: decodes(DOLBY_VISION_PROBE),

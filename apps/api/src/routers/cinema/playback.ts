@@ -18,16 +18,15 @@ import {
   createArtUrlSigner,
   createMediaUrlSigner,
   hlsPlaybackSourceToWire,
+  missingHlsReason,
   noPlayableSourceError,
   playableRefFromWire,
-  playbackSourceToWire,
   playerProfileFromWire,
   qualityCapFromWire,
   qualityTierToWire,
   requireCinemaAccess,
   resumePositionFromProgress,
   subtitleTrackToWire,
-  supportsHlsContainer,
   targetNotFoundError,
 } from './convert.js'
 import { planLadder } from './hls-ladder.js'
@@ -61,7 +60,7 @@ export const module: ApiModule = {
         throw targetNotFoundError(target)
       }
       if (lookup.status === 'no_file') {
-        throw noPlayableSourceError(target)
+        throw noPlayableSourceError(target, NoPlayableSourceReason.NO_FILE)
       }
 
       const { file } = lookup.source
@@ -69,18 +68,21 @@ export const module: ApiModule = {
         listAudioTracksByMediaFileId(ctx.db, file.id),
         listVideoVariantsByMediaFileId(ctx.db, file.id),
       ])
+      const missing = missingHlsReason(videoVariants.length > 0, audioTracks)
+      if (missing !== null) {
+        throw noPlayableSourceError(
+          target,
+          missing,
+          `${target.kind} has no HLS file`,
+        )
+      }
 
-      // A variant holds video only, so HLS also needs an audio track stored on its own.
-      const hasHls =
-        videoVariants.length > 0 &&
-        audioTracks.some((track) => track.objectId !== null)
-      const player =
-        hasHls && req.capabilities && supportsHlsContainer(req.capabilities)
-          ? {
-              profile: playerProfileFromWire(req.capabilities),
-              cap: qualityCapFromWire(req.capabilities.maxQuality),
-            }
-          : undefined
+      // The rest of the capabilities choose qualities. The containers do not matter, since HLS is
+      // all there is.
+      const player = req.capabilities && {
+        profile: playerProfileFromWire(req.capabilities),
+        cap: qualityCapFromWire(req.capabilities.maxQuality),
+      }
       const ladder =
         player &&
         planLadder(
@@ -95,24 +97,8 @@ export const module: ApiModule = {
       if (ladder?.appleDevicesOnly) {
         throw noPlayableSourceError(
           target,
-          `${target.kind} plays only on Apple devices`,
           NoPlayableSourceReason.APPLE_DEVICES_ONLY,
-        )
-      }
-      const sources = [
-        ...(player
-          ? [hlsPlaybackSourceToWire(signHlsMasterUrl(file.id, { player }))]
-          : []),
-        ...(lookup.source.hasMp4 && file.objectId !== null
-          ? [playbackSourceToWire(file, signMediaUrl(file.objectId))]
-          : []),
-      ]
-      if (sources.length === 0) {
-        throw noPlayableSourceError(
-          target,
-          hasHls
-            ? 'device does not play HLS'
-            : `${target.kind} has no HLS file`,
+          `${target.kind} plays only on Apple devices`,
         )
       }
 
@@ -139,7 +125,14 @@ export const module: ApiModule = {
       }
 
       return {
-        sources,
+        sources: [
+          hlsPlaybackSourceToWire(
+            signHlsMasterUrl(file.id, {
+              // Without capabilities there is no ladder to pick, so the original plays.
+              player: player ?? { videoObjectId: videoVariants[0]!.objectId },
+            }),
+          ),
+        ],
         subtitles: subtitles.map((track) =>
           subtitleTrackToWire(track, signMediaUrl(track.objectId)),
         ),

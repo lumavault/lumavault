@@ -16,6 +16,7 @@ import {
   MODE_LABELS,
   STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
+import { requestSummary } from '#/components/admin/cinema/sources/download-job-request'
 import {
   classifyQueueTier,
   targetBadgeLabel,
@@ -299,6 +300,9 @@ function OccupiedSlotCard({
               {candidate
                 ? `${candidate.sourceName}${candidate.resolutionHeight ? ` · ${candidate.resolutionHeight}p` : ''}${candidate.seeders !== undefined ? ` · ${candidate.seeders} seeds` : ''}`
                 : 'Selecting source...'}
+            </TruncatedText>
+            <TruncatedText className="text-xs text-muted-foreground">
+              {requestSummary(job)}
             </TruncatedText>
           </div>
 

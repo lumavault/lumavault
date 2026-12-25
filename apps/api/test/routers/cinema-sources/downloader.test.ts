@@ -723,11 +723,9 @@ describe('a fake downloader working a job', () => {
 
     const playback = await cinemaClient(admin.headers).getPlayback({
       target: { target: { case: 'movieId', value: file!.movieId! } },
-      capabilities: { containers: ['mp4', 'hls'] },
     })
     expect(playback.sources.map((source) => source.mimeType)).toEqual([
       'application/vnd.apple.mpegurl',
-      'video/mp4',
     ])
     expect(
       playback.audioTracks.map((track) => ({
@@ -959,7 +957,7 @@ describe('a fake downloader working a job', () => {
     }
   })
 
-  it('stores a single-track file with its track and no HLS copies', async () => {
+  it('stores a single-track file with its track and no HLS copies, which does not play', async () => {
     const jobId = await queueJob({})
     const task = await claim()
     const objectId = await store(task)
@@ -985,14 +983,18 @@ describe('a fake downloader working a job', () => {
         .from(cinemaVideoVariants)
         .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId)),
     ).toEqual([])
-    const playback = await cinemaClient(admin.headers).getPlayback({
-      target: { target: { case: 'movieId', value: file!.movieId! } },
-      capabilities: { containers: ['mp4', 'hls'] },
-    })
-    expect(playback.sources.map((source) => source.mimeType)).toEqual([
-      'video/mp4',
-    ])
-    expect(playback.audioTracks.map((track) => track.language)).toEqual(['en'])
+    const tracks = await ctx.db
+      .select()
+      .from(cinemaAudioTracks)
+      .where(eq(cinemaAudioTracks.mediaFileId, mediaFileId))
+    expect(tracks.map((track) => track.language)).toEqual(['en'])
+    expect(
+      await codeOf(
+        cinemaClient(admin.headers).getPlayback({
+          target: { target: { case: 'movieId', value: file!.movieId! } },
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition)
   })
 
   it('refuses an AAC fallback without its audio copy and removes every upload', async () => {
@@ -1701,12 +1703,10 @@ describe('swapping in an upgraded copy', () => {
       mediaFileId: swapped.mediaFileId,
     })
 
-    const playback = await cinemaClient(admin.headers).getPlayback({
+    const playing = await cinemaClient(admin.headers).getPlaybackFile({
       target: { target: { case: 'movieId', value: old.movie.id } },
     })
-    expect(new URL(playback.sources[0]!.url).pathname).toBe(
-      `/v1/stream/${swapped.objectId}`,
-    )
+    expect(playing.mediaFileId).toBe(swapped.mediaFileId)
 
     // The old copy and its subtitle are gone from the library, but their objects stay claimed
     // and are listed for release once every link handed out for them has expired.
@@ -2129,11 +2129,11 @@ describe('swapping in an upgraded copy', () => {
       return { jobId, task, objectId, hlsVideoObjectId }
     }
 
-    async function playedObjectId(movieId: string): Promise<string> {
+    async function playedFileId(movieId: string): Promise<string> {
       const playback = await cinemaClient(admin.headers).getPlayback({
         target: { target: { case: 'movieId', value: movieId } },
       })
-      return new URL(playback.sources[0]!.url).pathname.split('/').at(-1)!
+      return playback.mediaFileId
     }
 
     it.each([
@@ -2221,7 +2221,7 @@ describe('swapping in an upgraded copy', () => {
       const audioObjectId = await store(task, copyBytes(3))
 
       // Every copy is made and uploaded, and players still get the old file.
-      expect(await playedObjectId(old.movie.id)).toBe(old.file.objectId)
+      expect(await playedFileId(old.movie.id)).toBe(old.file.id)
       expect(await jobRow(jobId)).toMatchObject({
         status: 'downloading',
         downloaderStep: 'copying',
@@ -2251,7 +2251,7 @@ describe('swapping in an upgraded copy', () => {
       // A retry after a lost reply gets the same answer and swaps nothing again.
       expect((await finish()).mediaFileId).toBe(mediaFileId)
 
-      expect(await playedObjectId(old.movie.id)).toBe(objectId)
+      expect(await playedFileId(old.movie.id)).toBe(mediaFileId)
       const variants = await ctx.db
         .select()
         .from(cinemaVideoVariants)
@@ -2308,7 +2308,7 @@ describe('swapping in an upgraded copy', () => {
       const audioObjectId = await store(task, copyBytes(3))
       const copy1080 = await storeCopy(task, CopyKind.H264_1080P, copyBytes(1))
       const copy720 = await storeCopy(task, CopyKind.H264_720P, copyBytes(2))
-      expect(await playedObjectId(old.movie.id)).toBe(old.file.objectId)
+      expect(await playedFileId(old.movie.id)).toBe(old.file.id)
 
       const { mediaFileId, duplicate } = await sourcesClient(
         admin.headers,
@@ -2377,7 +2377,7 @@ describe('swapping in an upgraded copy', () => {
       })
       expect(res).toMatchObject({ mediaFileId: old.file.id, duplicate: true })
       expect(await ctx.gateway.stat(copy)).toBeNull()
-      expect(await playedObjectId(old.movie.id)).toBe(old.file.objectId)
+      expect(await playedFileId(old.movie.id)).toBe(old.file.id)
     })
 
     it('refuses copies without the HLS video or a kind named twice, and removes the uploads', async () => {

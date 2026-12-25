@@ -299,10 +299,19 @@ describe('failDownloadAttempt when no release has the chosen audio', () => {
 
   it('falls back when only some candidates lacked the audio', async () => {
     const job = await episodeJob(1, englishPacks)
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set({ targetPreset: '4k' })
+      .where(eq(cinemaDownloadJobs.id, job.id))
 
     const outcome = await failInTurn(job, [WRONG_AUDIO, RELEASE, RELEASE])
 
     expect(outcome).toEqual({ kind: 'requeued' })
+    // Its offers are chosen again, so the preset they were ranked for goes with them.
+    expect(await jobRow(job.id)).toMatchObject({
+      candidates: null,
+      targetPreset: null,
+    })
   })
 
   it.each(['upgrade', 'redownload'] as const)(

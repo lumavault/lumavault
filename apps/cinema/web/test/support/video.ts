@@ -1,4 +1,5 @@
 import { fireEvent } from '@testing-library/react'
+import { HLS_MIME_TYPE } from '#/components/player/constants'
 import { vi } from 'vitest'
 
 // jsdom's text track list has no events, so each media element gets a fake one.
@@ -25,6 +26,10 @@ export function stubMediaPlayback() {
     .mockResolvedValue(undefined)
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  // jsdom has no MediaSource, so hls.js is unsupported and the player plays HLS natively.
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+    (type) => (type === HLS_MIME_TYPE ? 'maybe' : ''),
+  )
   return { play }
 }
 

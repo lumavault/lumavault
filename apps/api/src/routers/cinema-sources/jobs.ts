@@ -1,11 +1,16 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
-import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
+import {
+  getDownloadJobEvents,
+  getDownloadJobRequesterNames,
+} from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { getDownloadJobById } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { getDownloadJobPage } from '#/data/cinema/download-job/get-download-job-page.js'
 import { getQueuedDownloadJobsInOrder } from '#/data/cinema/download-job/get-download-job-place.js'
+import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
+import type { DbOrTx } from '#/db/index.js'
 import { requireSuperAdmin } from '#/guards.js'
 import { paged, pageSize } from '#/lib/paging.js'
 import { parseInput, requiredUuidSchema, uuidSchema } from '#/lib/validation.js'
@@ -27,6 +32,15 @@ import {
 } from './convert.js'
 
 const jobIdSchema = requiredUuidSchema('job_id')
+
+// Jobs as messages, each with the names of the viewers who asked for it.
+async function jobsToWire(db: DbOrTx, rows: DownloadJobRow[]) {
+  const names = await getDownloadJobRequesterNames(
+    db,
+    rows.map((row) => row.id),
+  )
+  return rows.map((row) => downloadJobToWire(row, names.get(row.id)))
+}
 
 export const module: ApiModule = {
   name: 'cinema-sources-job-admin',
@@ -63,7 +77,7 @@ export const module: ApiModule = {
           },
           (row) => ({ createdAt: row.createdAt, id: row.id }),
         )
-        return { jobs: rows.map(downloadJobToWire), nextPageToken }
+        return { jobs: await jobsToWire(ctx.db, rows), nextPageToken }
       },
     )
 
@@ -75,10 +89,12 @@ export const module: ApiModule = {
         // One extra row tells whether more jobs wait behind the page.
         const rows = await getQueuedDownloadJobsInOrder(ctx.db, size + 1)
         const busyTorrents = await getBusyTorrents(ctx.db)
+        const page = rows.slice(0, size)
+        const jobs = await jobsToWire(ctx.db, page)
         return {
-          jobs: rows.slice(0, size).map((row) => ({
-            ...downloadJobToWire(row),
-            waitingForTorrent: waitsForTorrent(row, busyTorrents),
+          jobs: jobs.map((job, i) => ({
+            ...job,
+            waitingForTorrent: waitsForTorrent(page[i]!, busyTorrents),
           })),
           more: rows.length > size,
         }
@@ -105,7 +121,7 @@ export const module: ApiModule = {
           return row
         })
         if (cancelled) {
-          return { job: downloadJobToWire(cancelled) }
+          return { job: (await jobsToWire(ctx.db, [cancelled]))[0] }
         }
         const job = await getDownloadJobById(ctx.db, jobId)
         if (!job) {
@@ -117,7 +133,7 @@ export const module: ApiModule = {
             Code.FailedPrecondition,
           )
         }
-        return { job: downloadJobToWire(job) }
+        return { job: (await jobsToWire(ctx.db, [job]))[0] }
       },
     )
 

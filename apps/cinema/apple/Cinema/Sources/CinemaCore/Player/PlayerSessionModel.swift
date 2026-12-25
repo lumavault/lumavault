@@ -5,7 +5,7 @@ import LumaVaultSDK
 import Observation
 
 public enum PlayerFailureKind: Equatable, Sendable {
-    case noPlayableSource
+    case noPlayableSource(Lumavault_Cinema_V1_NoPlayableSourceReason)
     case unsupportedFormat
     case network(String)
 }
@@ -593,7 +593,7 @@ public final class CinemaPlayerSessionModel {
             guard let source = response.sources.first,
                   let url = URL(string: source.url) else {
                 if !keepingCurrentOnFailure {
-                    state = .failed(.noPlayableSource)
+                    state = .failed(.noPlayableSource(.unspecified))
                 }
                 return false
             }
@@ -749,8 +749,8 @@ public final class CinemaPlayerSessionModel {
     }
 
     private static func failure(for error: Error) -> PlayerFailureKind {
-        if let error = error as? ConnectError, isNoPlayableSourceError(error) {
-            return .noPlayableSource
+        if let error = error as? ConnectError, let reason = noPlayableSourceReason(error) {
+            return .noPlayableSource(reason)
         }
         return .network(UserFacingError.message(for: error, fallback: "Could not start playback."))
     }
@@ -774,13 +774,14 @@ public final class CinemaPlayerSessionModel {
         }
     }
 
-    private static func isNoPlayableSourceError(_ error: ConnectError) -> Bool {
-        guard error.code == .failedPrecondition else { return false }
+    // Why the server has nothing to play, or nil when the error is something else.
+    private static func noPlayableSourceReason(_ error: ConnectError) -> Lumavault_Cinema_V1_NoPlayableSourceReason? {
+        guard error.code == .failedPrecondition else { return nil }
         let details: [Lumavault_Cinema_V1_NoPlayableSourceError] = error.unpackedDetails()
-        if !details.isEmpty {
-            return true
+        if let detail = details.first {
+            return detail.reason
         }
-        return error.message?.localizedCaseInsensitiveContains("playable") == true
+        return error.message?.localizedCaseInsensitiveContains("playable") == true ? .unspecified : nil
     }
 
     private static func titleKey(of response: Lumavault_Cinema_V1_GetPlaybackResponse) -> String {

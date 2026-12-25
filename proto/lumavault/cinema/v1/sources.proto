@@ -63,6 +63,12 @@ service CinemaSourcesService {
   // are, and stored copies without it are replaced later, once a release has it.
   rpc SetTitleAudio(SetTitleAudioRequest) returns (SetTitleAudioResponse);
 
+  // Counts the downloads on their way that SetTitleAudio would affect with the same title and
+  // language, so a viewer can be warned first. Changes nothing.
+  rpc CheckTitleAudioChange(CheckTitleAudioChangeRequest) returns (CheckTitleAudioChangeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Lists the seasons of a catalog series with their episodes, so a viewer can request one.
   rpc ListCatalogSeasons(ListCatalogSeasonsRequest) returns (ListCatalogSeasonsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -364,6 +370,9 @@ message CandidateVerdict {
   optional uint32 rank = 2;
   // Set only when the outcome is dropped.
   CandidateDropReason drop_reason = 3;
+  // True for a ranked offer that is too small per hour of runtime for the quality its
+  // resolution names, so it counts for no quality tier and ranks after all of them.
+  bool below_size_floor = 4;
 }
 
 // One offered stream with what ranking did with it.
@@ -501,6 +510,18 @@ enum DownloadJobKind {
   DOWNLOAD_JOB_KIND_UPGRADE = 2;
   // A sweep fetches a stored title again at its quality or better. A few run at a time.
   DOWNLOAD_JOB_KIND_REDOWNLOAD = 3;
+}
+
+// Why a re-download was queued.
+enum RedownloadReason {
+  // Not a re-download, or one queued before reasons were stored.
+  REDOWNLOAD_REASON_UNSPECIFIED = 0;
+  // The stored copy was made by an older conversion rule.
+  REDOWNLOAD_REASON_CONVERSION_RULE = 1;
+  // The stored copy lacks an audio language its title wants.
+  REDOWNLOAD_REASON_MISSING_AUDIO = 2;
+  // The stored copy lacks quality copies.
+  REDOWNLOAD_REASON_MISSING_COPIES = 3;
 }
 
 // The step a request is at, in the words a viewer sees. Separate from DownloadStep so admin
@@ -660,6 +681,22 @@ message SetTitleAudioRequest {
 
 message SetTitleAudioResponse {}
 
+message CheckTitleAudioChangeRequest {
+  // The movie or series, in the library or not. A series covers every episode.
+  TmdbTitleRef title = 1;
+  // The language to change to, as a lowercase ISO 639-1 code, such as "hi". Required.
+  string audio_language = 2;
+}
+
+// Counts downloads any viewer has a request on. Background upgrades and re-downloads that nobody
+// requested, and downloads already in the language, are left out.
+message CheckTitleAudioChangeResponse {
+  // Queued downloads, which switch to the language.
+  uint32 waiting_downloads = 1;
+  // Running downloads, which finish in the language they are in.
+  uint32 running_downloads = 2;
+}
+
 message GetRequestStatusesRequest {
   repeated SourceTarget targets = 1;
 }
@@ -749,6 +786,24 @@ message DownloadJob {
   // True while a queued job waits for another job to finish downloading from the same torrent.
   // Set only by ListQueuedDownloadJobs.
   bool waiting_for_torrent = 16;
+  // Fastest mode among the job's requests. Download for an upgrade or a re-download.
+  RequestMode mode = 17;
+  // Set for a re-download only.
+  RedownloadReason redownload_reason = 18;
+  // The audio language the job downloads in, as an ISO 639-1 code. Empty for the title's
+  // original language.
+  string audio_language = 19;
+  // The audio language first asked for, which differs from audio_language once the job has
+  // fallen back. Empty for the title's original language.
+  string requested_audio_language = 20;
+  // The title's original language as ranking saw it. Empty until ranked or when TMDB did not say.
+  string original_language = 21;
+  // Names of the viewers who requested the job or joined it, in the order they did. Empty for
+  // an upgrade or a re-download. A viewer whose account is gone is left out.
+  repeated string requester_names = 22;
+  // The quality preset the job's candidates were ranked for. Unset until ranked, and for jobs
+  // ranked before it was saved.
+  QualityPreset target_preset = 23;
 }
 
 message ListDownloadJobsRequest {

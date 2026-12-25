@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { TOUCH_ONLY_QUERY } from '#/components/player/constants'
 import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
 import {
-  findVideo,
+  findNativeVideo,
   playbackResponse,
   renderPlayer,
 } from '#test/support/render-player'
@@ -44,7 +44,7 @@ async function openMovie() {
   const rendered = renderPlayer(() =>
     playbackResponse({ movie: makeMovie({ id: 'm1', title: 'Dune' }) }),
   )
-  const video = await findVideo()
+  const video = await findNativeVideo()
   loadVideo(video)
   return { ...rendered, video }
 }
@@ -72,7 +72,7 @@ describe('Player controls', () => {
 
   it('names the series and episode being watched', async () => {
     renderPlayer(episodePlayback, '/watch/episode/e2')
-    await findVideo()
+    await findNativeVideo()
 
     expect(
       screen.getByRole('heading', { name: 'Andor S1 E2 That Would Be Me' }),
@@ -177,7 +177,7 @@ describe('Player controls', () => {
       episodePlayback,
       '/watch/episode/e2',
     )
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video, { durationSeconds: 2700 })
 
     playTo(video, 2600)
@@ -201,7 +201,7 @@ describe('Player controls', () => {
 
   it('counts down to the next episode while playing, unless dismissed', async () => {
     const { router } = renderPlayer(episodePlayback, '/watch/episode/e2')
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video, { durationSeconds: 2700 })
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     setPlaying(video, true)
@@ -225,7 +225,7 @@ describe('Player controls', () => {
 
   it('has a next episode button only for episodes with one after them', async () => {
     const { router } = renderPlayer(episodePlayback, '/watch/episode/e2')
-    await findVideo()
+    await findNativeVideo()
 
     fireEvent.click(screen.getByRole('button', { name: 'Next episode' }))
     await waitFor(() =>
@@ -341,7 +341,7 @@ describe('Player controls on touch screens', () => {
 
   it('keeps Back and the next episode card', async () => {
     const { router } = renderPlayer(episodePlayback, '/watch/episode/e2')
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video, { durationSeconds: 2700 })
 
     expect(screen.getByRole('button', { name: 'Back' })).toBeVisible()

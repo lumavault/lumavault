@@ -11,6 +11,7 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import {
   CinemaService,
   NoPlayableSourceErrorSchema,
+  NoPlayableSourceReason,
   QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
@@ -660,17 +661,18 @@ describe('StartDownload', () => {
         capabilities: { ...IPHONE, containers: ['mp4'] },
       },
     ]
-    const messages = []
+    const failures = []
     for (const request of cases) {
       const err = await catchConnectError(client.startDownload(request))
       expect(err?.code).toBe(Code.FailedPrecondition)
-      expect(err?.findDetails(NoPlayableSourceErrorSchema)).toHaveLength(1)
-      messages.push(err?.rawMessage)
+      const details = err?.findDetails(NoPlayableSourceErrorSchema) ?? []
+      expect(details).toHaveLength(1)
+      failures.push([err?.rawMessage, details[0]?.reason])
     }
-    expect(messages).toEqual([
-      'movie has no playable source',
-      'movie has no HLS file',
-      'device does not play HLS',
+    expect(failures).toEqual([
+      ['movie has no playable source', NoPlayableSourceReason.NO_FILE],
+      ['movie has no HLS file', NoPlayableSourceReason.NOT_CONVERTED],
+      ['device does not play HLS', NoPlayableSourceReason.UNSPECIFIED],
     ])
     expect(await eventsFor(alice.id)).toEqual([])
   })

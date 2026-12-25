@@ -48,6 +48,7 @@ import {
   loadModules,
   type ModuleContext,
 } from '#/server/modules.js'
+import { addFileWithObjects } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -164,7 +165,7 @@ async function makeCinemaViewer(email: string): Promise<TestUser> {
   return account
 }
 
-// Adds an episode with a 1024-byte file to the library and returns its library ID.
+// Adds an episode with an HLS file to the library and returns its library ID.
 async function addEpisodeToLibrary(
   seasonNumber: number,
   episodeNumber: number,
@@ -188,16 +189,7 @@ async function addEpisodeToLibrary(
       overview: '',
     })
     .returning()
-  const objectId = `obj-${randomUUID()}`
-  await ctx.db
-    .insert(iamObjectClaims)
-    .values({ objectId, app: 'cinema', bytes: 1024n })
-  await ctx.db.insert(cinemaMediaFiles).values({
-    objectId,
-    filename: 'video.mp4',
-    container: 'mp4',
-    episodeId: episode!.id,
-  })
+  await addFileWithObjects(database, { episodeId: episode!.id })
   return episode!.id
 }
 

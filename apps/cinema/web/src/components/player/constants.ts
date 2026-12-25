@@ -36,11 +36,12 @@ export const HLS_MIME_TYPE = 'application/vnd.apple.mpegurl'
 export const HLS_STEREO_AUDIO_GROUP = 'stereo'
 export const HLS_SURROUND_AUDIO_GROUP = 'surround'
 
-export const CONTAINER_PROBES: Record<string, string> = {
-  mp4: 'video/mp4',
-  mov: 'video/quicktime',
-  hls: HLS_MIME_TYPE,
-}
+// Fatal hls.js error details meaning the browser cannot decode the title's codecs.
+export const HLS_CODEC_ERRORS: ReadonlySet<string> = new Set([
+  'manifestIncompatibleCodecsError',
+  'bufferAddCodecError',
+  'bufferIncompatibleCodecsError',
+])
 
 // MediaError codes meaning the browser cannot decode the file, rather than failing to fetch it.
 export const MEDIA_ERR_DECODE = 3
@@ -124,6 +125,10 @@ export const NO_PLAYABLE_SOURCE_MESSAGES: Record<
 > = {
   [NoPlayableSourceReason.UNSPECIFIED]:
     "This title isn't available to play yet.",
+  [NoPlayableSourceReason.NO_FILE]: "This title isn't available to play yet.",
+  [NoPlayableSourceReason.NOT_CONVERTED]: 'This title is still being prepared.',
+  [NoPlayableSourceReason.NO_AUDIO]:
+    "This copy has no sound and can't be played.",
   [NoPlayableSourceReason.APPLE_DEVICES_ONLY]:
     'This title plays only in the Cinema app on Apple devices.',
 }

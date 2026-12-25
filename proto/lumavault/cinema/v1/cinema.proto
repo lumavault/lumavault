@@ -91,7 +91,7 @@ service CinemaService {
   // Playback. Require Cinema access.
 
   // Returns signed playback sources and the caller's resume position for a movie or episode.
-  // Clients send what they can decode; v1 ignores capabilities and returns the original file.
+  // The one source is an HLS playlist of the videos that suit the client's capabilities.
   // Fails with FAILED_PRECONDITION and NoPlayableSourceError when no playable source exists.
   rpc GetPlayback(GetPlaybackRequest) returns (GetPlaybackResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -695,9 +695,9 @@ enum QualityTier {
   QUALITY_TIER_480P = 4;
 }
 
-// PlaybackCapabilities describes what the client player can decode. GetPlayback offers HLS when
-// containers lists it. GetDownloadOptions and StartDownload refuse a device without HLS, or one that
-// decodes none of the title's videos.
+// PlaybackCapabilities describes what the client player can decode. GetPlayback always returns HLS
+// and ignores containers. GetDownloadOptions and StartDownload refuse a device without HLS, or one
+// that decodes none of the title's videos.
 message PlaybackCapabilities {
   // Supported video codec names, for example "h264", "hevc", "av1".
   repeated string video_codecs = 1;
@@ -787,7 +787,7 @@ message GetPlaybackResponse {
   // do not depend on max_quality.
   repeated QualityTier quality_tiers = 12;
   // The HLS playlist for an Apple TV that a browser hands playback to over AirPlay. Unset when
-  // sources hold no HLS playlist.
+  // the request has no capabilities.
   PlaybackSource airplay_source = 13;
 }
 
@@ -1163,8 +1163,14 @@ message CatalogError {
 
 // Why a target has nothing to play, so players can tell the viewer.
 enum NoPlayableSourceReason {
-  // No reason given, for example a title with no file.
+  // No reason given, for example a device that cannot play the stored video.
   NO_PLAYABLE_SOURCE_REASON_UNSPECIFIED = 0;
+  // The title has no file in the library.
+  NO_PLAYABLE_SOURCE_REASON_NO_FILE = 1;
+  // The file's HLS video or audio is not stored yet.
+  NO_PLAYABLE_SOURCE_REASON_NOT_CONVERTED = 2;
+  // The file has HLS video but no audio track at all.
+  NO_PLAYABLE_SOURCE_REASON_NO_AUDIO = 3;
   // The only video is Dolby Vision profile 5, which other devices cannot show.
   NO_PLAYABLE_SOURCE_REASON_APPLE_DEVICES_ONLY = 4;
 }

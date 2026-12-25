@@ -18,6 +18,7 @@ import {
   ListDownloadJobsResponseSchema,
   ListQueuedDownloadJobsResponseSchema,
   ListSourcesResponseSchema,
+  QualityPreset,
   RequestMode,
   RequestPriority,
   SavingPhase,
@@ -104,6 +105,12 @@ const DOWNLOADING: JobInit = {
   totalBytes: 4n * GIB,
   error: 'no peers after 10 minutes',
   createdAt: timestampFromMs(T0),
+  kind: DownloadJobKind.REQUEST,
+  mode: RequestMode.ASAP,
+  audioLanguage: 'en',
+  requestedAudioLanguage: 'hi',
+  requesterNames: ['Ada'],
+  targetPreset: QualityPreset.QUALITY_PRESET_PLAY_NOW,
 }
 
 const QUEUED: JobInit = {
@@ -332,6 +339,11 @@ describe('Cinema downloads card', () => {
     expect(
       within(slot).getByText('Beta · 1080p · 42 seeds'),
     ).toBeInTheDocument()
+    expect(
+      within(slot).getByText(
+        'Play now · Watchable floor · English, asked for Hindi · Ada',
+      ),
+    ).toBeInTheDocument()
     await waitFor(() =>
       expect(
         within(slot).getByRole('img', { name: 'Arrival (2016)' }),
@@ -359,7 +371,12 @@ describe('Cinema downloads card', () => {
     expect(
       within(slotDialog).getByText('Arrival 1080p WEB'),
     ).toBeInTheDocument()
-    expect(within(slotDialog).getByText('Ada')).toBeInTheDocument()
+    // The dialog says what the job is after and who asked for it.
+    const request = within(slotDialog).getByLabelText('Request')
+    expect(request).toHaveTextContent('TypePlay now')
+    expect(request).toHaveTextContent('Quality targetWatchable floor')
+    expect(request).toHaveTextContent('AudioEnglish, asked for Hindi')
+    expect(request).toHaveTextContent('Asked byAda')
     fireEvent.click(
       within(slotDialog).getAllByRole('button', { name: 'Close' })[0]!,
     )
@@ -505,7 +522,7 @@ describe('Cinema downloads card', () => {
     expect(within(card).getByText('from #1')).toBeInTheDocument()
   })
 
-  it('lists each job in the History tab with its priority, status, progress, source, attempts, and error', async () => {
+  it('lists each job in the History tab with its request, priority, status, progress, source, attempts, and error', async () => {
     const calls = renderDownloads()
     await openHistoryTab()
 
@@ -513,6 +530,12 @@ describe('Cinema downloads card', () => {
     expect(calls.list[0]?.pageToken).toBe('')
 
     const arrival = jobRow('Arrival')
+    expect(within(arrival).getByText('Play now')).toBeInTheDocument()
+    expect(
+      within(arrival).getByText(
+        'Watchable floor · English, asked for Hindi · Ada',
+      ),
+    ).toBeInTheDocument()
     expect(within(arrival).getByText('High')).toBeInTheDocument()
     expect(within(arrival).getByText('Downloading')).toBeInTheDocument()
     expect(within(arrival).getByText('1 GB of 4 GB')).toBeInTheDocument()
@@ -530,6 +553,7 @@ describe('Cinema downloads card', () => {
     ).toBeInTheDocument()
 
     const dune = jobRow('Dune')
+    expect(within(dune).getByText('Download')).toBeInTheDocument()
     expect(within(dune).getByText('Medium')).toBeInTheDocument()
     expect(within(dune).getByText('Queued')).toBeInTheDocument()
     expect(within(dune).getAllByText('—')).toHaveLength(3)
@@ -885,14 +909,14 @@ describe('Live download stats', () => {
     expect(
       file(heat, '720p').queryByRole('progressbar'),
     ).not.toBeInTheDocument()
-    for (const name of ['4K HEVC', '1080p HEVC']) {
-      expect(file(heat, name).getByText(/Making/)).toBeVisible()
-      expect(file(heat, name).getByText(/1 h 15 min left/)).toBeVisible()
-      expect(file(heat, name).getByRole('progressbar')).toHaveAttribute(
-        'aria-valuenow',
-        '42',
-      )
-    }
+    // One encode makes both, so they share a bar.
+    const encode = file(heat, '4K HEVC, 1080p HEVC')
+    expect(encode.getByText(/Making/)).toBeVisible()
+    expect(encode.getByText(/1 h 15 min left/)).toBeVisible()
+    expect(encode.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '42',
+    )
     // A new title is in the library already, so there is no job to open or cancel.
     expect(within(heat).queryByRole('button')).not.toBeInTheDocument()
 
@@ -945,6 +969,23 @@ describe('Live download stats', () => {
                 },
               },
               made(CopyKind.H264_720P),
+              made(CopyKind.H264_480P),
+            ],
+          },
+          // Its H.264 encode failed after one copy was stored, so both encodes wait.
+          {
+            jobId: 'job-alien',
+            displayTitle: 'Alien (1979)',
+            step: CopyQueueStep.WAITING,
+            files: [
+              {
+                kind: CopyKind.H264_1080P,
+                state: { case: 'storedInMs', value: 95_000 },
+              },
+              { kind: CopyKind.H264_720P },
+              { kind: CopyKind.H264_480P },
+              { kind: CopyKind.HEVC_4K },
+              { kind: CopyKind.HEVC_1080P },
             ],
           },
         ],
@@ -966,7 +1007,17 @@ describe('Live download stats', () => {
       'aria-valuenow',
       '25',
     )
+    // Made copies are saved one by one, so each has its own row again.
     expect(file(dune, '720p').getByText(/Made/)).toBeVisible()
+    expect(file(dune, '480p').getByText(/Made/)).toBeVisible()
+    // Copies that wait for different encodes do not share a row.
+    const alienNow = within(copies).getByRole('listitem', {
+      name: 'Alien (1979)',
+    })
+    expect(file(alienNow, '720p, 480p').getByText(/Waiting/)).toBeVisible()
+    expect(
+      file(alienNow, '4K HEVC, 1080p HEVC').getByText(/Waiting/),
+    ).toBeVisible()
     expect(heat).not.toBeInTheDocument()
 
     fireEvent.click(

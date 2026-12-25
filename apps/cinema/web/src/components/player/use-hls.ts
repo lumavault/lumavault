@@ -3,6 +3,7 @@ import type Hls from 'hls.js'
 import type { ErrorData, PlaylistContextType, PlaylistLevelType } from 'hls.js'
 
 import {
+  HLS_CODEC_ERRORS,
   HLS_MIME_TYPE,
   HLS_STEREO_AUDIO_GROUP,
   HLS_SURROUND_AUDIO_GROUP,
@@ -143,7 +144,12 @@ export function useHls(
             }
             return
           }
-          if (data.fatal) {
+          if (!data.fatal) {
+            return
+          }
+          if (HLS_CODEC_ERRORS.has(data.details)) {
+            onFailureRef.current('unsupported')
+          } else {
             onFailureRef.current(rejected ? 'rejected' : 'failed')
           }
         })

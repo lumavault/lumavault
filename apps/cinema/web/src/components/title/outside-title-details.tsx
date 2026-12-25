@@ -10,6 +10,7 @@ import {
   SeriesRequestAction,
   SeriesSeasons,
 } from '#/components/series/series-seasons'
+import { TitleAudioLine } from '#/components/sources/title-audio-line'
 import {
   CastAndCrew,
   type TitleCredits,
@@ -66,6 +67,12 @@ export function OutsideTitleDetails({
             <TrailerButton trailers={details.trailers} />
             {extraAction}
           </>
+        }
+        audio={
+          <TitleAudioLine
+            kind={kind === CatalogKind.MOVIE ? 'movie' : 'series'}
+            tmdbId={tmdbId}
+          />
         }
       />
       {kind === CatalogKind.SERIES && firstSeason !== undefined ? (

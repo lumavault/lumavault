@@ -101,6 +101,7 @@ async function moveToCandidate(
     // Without candidates, the candidate worker asks every source again.
     await updateDownloadJob(tx, job.id, {
       candidates: null,
+      targetPreset: null,
       attempts: 0,
       leaseExpirations: 0,
       error: null,

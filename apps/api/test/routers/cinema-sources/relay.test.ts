@@ -28,10 +28,12 @@ import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import {
   cinemaDownloadJobs,
@@ -39,9 +41,10 @@ import {
 } from '#/db/schemas/cinema/requests.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
-import { RPC_PREFIX } from '#/routes.js'
+import { CINEMA_HLS_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { claimObject } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -235,6 +238,22 @@ async function finish(task: DownloadTask): Promise<string> {
     },
   })
   return mediaFileId
+}
+
+// Gives a finished file the video variant and stored audio track GetPlayback needs.
+async function addHlsCopies(mediaFileId: string): Promise<void> {
+  await database.db.insert(cinemaVideoVariants).values({
+    mediaFileId,
+    objectId: await claimObject(database, 64n),
+  })
+  await database.db.insert(cinemaAudioTracks).values({
+    mediaFileId,
+    streamIndex: 1,
+    codec: 'aac',
+    channels: 2,
+    isDefault: true,
+    objectId: await claimObject(database, 64n),
+  })
 }
 
 // Stores a WebVTT track on the Gateway and attaches it, as the downloader does after finishing.
@@ -650,7 +669,8 @@ describe('a served title with no file yet', () => {
     await queueJob()
     const task = await claimAndWin()
     await startServing(task)
-    await finish(task)
+    const mediaFileId = await finish(task)
+    await addHlsCopies(mediaFileId)
     const { libraryTarget } = await relayPlayback(viewer)
 
     const playback = await cinemaClient(viewer.headers).getPlayback({
@@ -658,7 +678,9 @@ describe('a served title with no file yet', () => {
     })
     expect(playback.sources.length).toBeGreaterThan(0)
     for (const source of playback.sources) {
-      expect(new URL(source.url).origin).toBe(new URL(gw.baseUrl).origin)
+      expect(new URL(source.url).pathname).toBe(
+        `${CINEMA_HLS_PATH}/${mediaFileId}/master.m3u8`,
+      )
       expect(source.url).not.toContain(TEST_ENV.LUMAVAULT_RELAY_URL)
     }
   })

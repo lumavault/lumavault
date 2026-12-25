@@ -340,6 +340,50 @@ describe('SetTitleAudio', () => {
       })
     })
 
+    it('counts the downloads a change affects, whoever requested them, and changes none', async () => {
+      const request = async (job: { id: string }) => {
+        await ctx.db
+          .insert(cinemaRequests)
+          .values({ userId: bob.id, jobId: job.id, priority: 'medium' })
+        return job
+      }
+      const waiting = await request(await addJob(1))
+      await request(await addJob(2, { seasonNumber: 2, kind: 'upgrade' }))
+      await request(await addJob(3, { status: 'downloading' }))
+      // Asked for in Hindi, but no release had it.
+      await request(
+        await addJob(4, {
+          status: 'downloading',
+          requestedAudioLanguage: 'hi',
+          audioLanguage: 'ja',
+        }),
+      )
+      // Already in Hindi, done, another show's, or running with nobody waiting for it.
+      await request(await addJob(5, { requestedAudioLanguage: 'hi' }))
+      await request(
+        await addJob(6, { status: 'downloading', audioLanguage: 'hi' }),
+      )
+      await request(await addJob(7, { status: 'ready' }))
+      await request(await addJob(1, { tmdbSeriesId: 1 }))
+      await addJob(8, { kind: 'upgrade' })
+      const before = await jobRow(waiting.id)
+
+      const check = (audioLanguage: string) =>
+        sources(alice).checkTitleAudioChange({
+          title: { kind: CatalogKind.SERIES, tmdbId: FRIEREN_TMDB_ID },
+          audioLanguage,
+        })
+      expect(await check('hi')).toMatchObject({
+        waitingDownloads: 2,
+        runningDownloads: 2,
+      })
+      expect(await check('ja')).toMatchObject({
+        waitingDownloads: 1,
+        runningDownloads: 1,
+      })
+      expect(await jobRow(waiting.id)).toEqual(before)
+    })
+
     it('cancels upgrades and language re-downloads, and switches other re-downloads', async () => {
       const upgrade = await addJob(1, { kind: 'upgrade' })
       const language = await addJob(2, {
@@ -379,6 +423,7 @@ describe('SetTitleAudio', () => {
       setAudio(alice, MOVIE, RRR_TMDB_ID, ''),
       setAudio(alice, MOVIE, RRR_TMDB_ID, 'HI'),
       setAudio(alice, MOVIE, RRR_TMDB_ID, 'hin'),
+      sources(alice).checkTitleAudioChange({ audioLanguage: 'hi' }),
     ]
     expect(await Promise.all(refused.map(codeOf))).toEqual(
       refused.map(() => Code.InvalidArgument),
@@ -386,6 +431,14 @@ describe('SetTitleAudio', () => {
     expect(await codeOf(setAudio(outsider, MOVIE, RRR_TMDB_ID, 'hi'))).toBe(
       Code.PermissionDenied,
     )
+    expect(
+      await codeOf(
+        sources(outsider).checkTitleAudioChange({
+          title: { kind: MOVIE, tmdbId: RRR_TMDB_ID },
+          audioLanguage: 'hi',
+        }),
+      ),
+    ).toBe(Code.PermissionDenied)
     expect(await ctx.db.select().from(cinemaTitleAudio)).toEqual([])
   })
 })

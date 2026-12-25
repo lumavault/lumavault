@@ -7,13 +7,6 @@ import {
   type IFrameSource,
 } from './iframe-preview'
 
-// What the seek bar previews: a file seeks a hidden video, an HLS master decodes keyframes
-// from its I-frame playlist.
-export interface PreviewSource {
-  url: string
-  format: 'file' | 'hls'
-}
-
 export interface FramePreview {
   preview: (seconds: number) => void
   hasFrame: boolean
@@ -32,9 +25,10 @@ interface IFrameState {
   frames: Map<number, ImageData>
 }
 
-// Shows the keyframe of the fragment under a hovered time, one fetch and decode at a time,
-// the latest hover running next. Shows nothing where WebCodecs or the codec is missing.
-function useIFramePreview(
+// Shows the keyframe of the fragment under a hovered time, read from the HLS master's I-frame
+// playlist, one fetch and decode at a time, the latest hover running next. Shows nothing without
+// a master link, or where WebCodecs or the codec is missing.
+export function useFramePreview(
   url: string | undefined,
   canvasRef: React.RefObject<HTMLCanvasElement | null>,
 ): FramePreview {
@@ -136,110 +130,4 @@ function useIFramePreview(
   )
 
   return { preview, hasFrame }
-}
-
-// Draws the frame at a hovered time by seeking a hidden copy of the file, one seek at a time.
-// Does nothing without a file.
-function useFilePreview(
-  src: string | undefined,
-  canvasRef: React.RefObject<HTMLCanvasElement | null>,
-): FramePreview {
-  const videoRef = React.useRef<HTMLVideoElement | null>(null)
-  const seekingRef = React.useRef(false)
-  const pendingRef = React.useRef<number | null>(null)
-  const [hasFrame, setHasFrame] = React.useState(false)
-
-  React.useEffect(() => {
-    return () => {
-      const video = videoRef.current
-      if (video) {
-        video.removeAttribute('src')
-        video.load()
-      }
-      videoRef.current = null
-      seekingRef.current = false
-      pendingRef.current = null
-      setHasFrame(false)
-    }
-  }, [src])
-
-  const seekNext = React.useCallback((video: HTMLVideoElement) => {
-    const time = pendingRef.current
-    if (time === null) {
-      seekingRef.current = false
-      return
-    }
-    pendingRef.current = null
-    seekingRef.current = true
-    // fastSeek lands on the nearest keyframe, which is much quicker on large files.
-    if (typeof video.fastSeek === 'function') {
-      video.fastSeek(time)
-    } else {
-      video.currentTime = time
-    }
-  }, [])
-
-  const ensureVideo = React.useCallback(() => {
-    if (videoRef.current || !src) {
-      return videoRef.current
-    }
-    const video = document.createElement('video')
-    video.muted = true
-    video.preload = 'metadata'
-    // Keep Safari from offering the hidden thumbnail video as an AirPlay target.
-    video.disableRemotePlayback = true
-    video.setAttribute('x-webkit-airplay', 'deny')
-    video.src = src
-    video.addEventListener('seeked', () => {
-      const canvas = canvasRef.current
-      const context = canvas?.getContext('2d')
-      if (canvas && context && video.videoWidth > 0) {
-        context.drawImage(video, 0, 0, canvas.width, canvas.height)
-        setHasFrame(true)
-      }
-      seekNext(video)
-    })
-    video.addEventListener('loadedmetadata', () => seekNext(video))
-    video.addEventListener('error', () => {
-      seekingRef.current = false
-      setHasFrame(false)
-    })
-    videoRef.current = video
-    return video
-  }, [src, canvasRef, seekNext])
-
-  const preview = React.useCallback(
-    (seconds: number) => {
-      const video = ensureVideo()
-      if (!video) {
-        return
-      }
-      pendingRef.current = seconds
-      if (
-        !seekingRef.current &&
-        video.readyState >= HTMLMediaElement.HAVE_METADATA
-      ) {
-        seekNext(video)
-      }
-    },
-    [ensureVideo, seekNext],
-  )
-
-  return { preview, hasFrame }
-}
-
-// Previews the frame at a hovered time onto the canvas. Does nothing without a source.
-export function useFramePreview(
-  source: PreviewSource | undefined,
-  canvasRef: React.RefObject<HTMLCanvasElement | null>,
-): FramePreview {
-  const file = useFilePreview(
-    source?.format === 'file' ? source.url : undefined,
-    canvasRef,
-  )
-  const iframes = useIFramePreview(
-    source?.format === 'hls' ? source.url : undefined,
-    canvasRef,
-  )
-  return source?.format === 'hls' ? iframes : file
 }

@@ -141,6 +141,11 @@ export interface QualityPresetRule {
   releaseTypes: readonly (AddonReleaseType | null)[]
   videoCodecs: readonly (AddonVideoCodec | null)[]
   minGibPerHour: number
+  /**
+   * A release under this many GiB per hour is small for the tier. Where small releases do not
+   * count, it is the tier's floor in place of minGibPerHour.
+   */
+  fullSizeGibPerHour: number
   maxGibPerHour: number
 }
 
@@ -230,6 +235,11 @@ export interface RankedCandidate {
   verdict: CandidateVerdict
   /** Set only when the Play now fallback ran: the floor rule this ranked candidate failed. */
   playNowReason?: CandidateDropReason
+  /**
+   * Set when only its size keeps this ranked candidate out of a tier, as too small per hour of
+   * runtime, so it ranks after every tier.
+   */
+  belowSizeFloor?: true
 }
 
 /** Every offered candidate, ranked ones first by rank, then dropped ones in offered order. */

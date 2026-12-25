@@ -15,11 +15,13 @@ import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { getSubtitleTrackById } from '#/data/cinema/subtitle/get-subtitle.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
   cinemaSubtitleTracks,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
@@ -841,6 +843,24 @@ describe('GetPlayback with subtitles against a running Gateway', () => {
       matched.file!.match.case === 'movie'
         ? matched.file!.match.value.movieId
         : ''
+    // GetPlayback plays only HLS, so the file also needs a video variant and its own audio.
+    const [videoVariantId, audioId] = [`obj-${randomUUID()}`, `obj-${randomUUID()}`]
+    await database.db.insert(iamObjectClaims).values([
+      { objectId: videoVariantId, app: 'cinema', bytes: 1024n },
+      { objectId: audioId, app: 'cinema', bytes: 1024n },
+    ])
+    await database.db.insert(cinemaVideoVariants).values({
+      mediaFileId: addedVideo.file!.id,
+      objectId: videoVariantId,
+    })
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: addedVideo.file!.id,
+      streamIndex: 1,
+      codec: 'aac',
+      channels: 2,
+      isDefault: true,
+      objectId: audioId,
+    })
 
     // Upload a WebVTT subtitle track to the media file.
     const vttData = encoder.encode(SAMPLE_VTT)
