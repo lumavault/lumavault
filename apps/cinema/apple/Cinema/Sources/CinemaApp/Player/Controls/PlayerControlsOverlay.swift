@@ -64,6 +64,8 @@ struct PlayerControlsOverlay: View {
 
     var body: some View {
         ZStack {
+            ExternalScreenPanel(player: host.player)
+
             gestureLayer
 
             if controls.isVisible {
