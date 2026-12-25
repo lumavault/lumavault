@@ -6,19 +6,23 @@ import type { TvPlayback } from './use-cast'
 
 // Saves watch progress from the TV's position while a title plays there: every 10 seconds while
 // it plays, when it pauses or ends, and when the cast or the page goes away. This is the only
-// place the browser reports progress for a cast.
+// place the browser reports progress for a cast. It stays quiet while the receiver saves the
+// progress itself, and takes over again the moment the receiver stops.
 export function useCastProgress(
   tv: TvPlayback,
   onReportProgress: (report: ProgressReport) => void,
+  receiverSaves: boolean,
 ) {
   const onReportRef = React.useRef(onReportProgress)
   onReportRef.current = onReportProgress
   const positionRef = React.useRef<ProgressReport | null>(null)
   // The last report sent, so a pause followed by the cast ending saves the position once.
   const sentRef = React.useRef<ProgressReport | null>(null)
+  const quietRef = React.useRef(receiverSaves)
+  quietRef.current = receiverSaves
   const report = React.useCallback(() => {
     const position = positionRef.current
-    if (position && position !== sentRef.current) {
+    if (!quietRef.current && position && position !== sentRef.current) {
       sentRef.current = position
       onReportRef.current(position)
     }
@@ -39,6 +43,9 @@ export function useCastProgress(
 
   const playing = tv.loaded && !tv.paused
   React.useEffect(() => {
+    if (receiverSaves) {
+      return
+    }
     if (!playing) {
       // Paused, ended, or dropped by the TV.
       report()
@@ -46,7 +53,7 @@ export function useCastProgress(
     }
     const interval = window.setInterval(report, PROGRESS_REPORT_INTERVAL_MS)
     return () => window.clearInterval(interval)
-  }, [playing, report])
+  }, [playing, receiverSaves, report])
 
   React.useEffect(() => {
     window.addEventListener('pagehide', report)

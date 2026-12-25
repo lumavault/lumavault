@@ -75,6 +75,7 @@ export function playbackResponse(
     subtitles?: Array<MessageInitShape<typeof SubtitleTrackSchema>>
     mediaFileId?: string
     qualityTiers?: QualityTier[]
+    progressUrl?: string
   } = {},
 ) {
   const { url, sources, expiresInMs, resumeMs, ...rest } = options

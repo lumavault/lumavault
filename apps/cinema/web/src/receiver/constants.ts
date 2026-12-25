@@ -79,3 +79,9 @@ export const CAPTION_STYLE: TextTrackStyle = {
   edgeType: 'DROP_SHADOW',
   edgeColor: '#000000FF',
 }
+
+// How often the receiver saves the position of a playing title, the same rhythm as a browser.
+export const PROGRESS_POST_INTERVAL_MS = 10_000
+
+// A progress link is a web address. Anything else a sender hands over is not posted to.
+export const PROGRESS_LINK_PATTERN = /^https?:\/\//
