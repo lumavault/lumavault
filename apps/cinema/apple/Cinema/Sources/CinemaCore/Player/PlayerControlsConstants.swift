@@ -5,6 +5,10 @@ public enum PlayerControlsConstants {
     // uses the same delay.
     public static let hideDelay: Duration = .seconds(3)
     public static let normalSpeed: Float = 1
+    // The speeds the Speed menu offers. The web player offers the same ones.
+    public static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+    // The width and height, in points, of a button in the menu row.
+    public static let menuButtonSize: Double = 40
     // How far a skip button, an arrow key or one VoiceOver step of the scrubber moves. The web
     // player skips by the same amount.
     public static let skipIntervalMs: Int64 = 10_000
