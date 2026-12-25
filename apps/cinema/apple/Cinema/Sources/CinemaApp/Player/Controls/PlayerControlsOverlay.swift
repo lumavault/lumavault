@@ -95,7 +95,7 @@ struct PlayerControlsOverlay: View {
                     )
                     Spacer(minLength: 0)
                     PlayerScrubber(host: host)
-                    PlayerMenuRow()
+                    PlayerMenuRow(host: host)
                 }
                 .padding(.horizontal, isWide ? 28 : 16)
                 .padding(.top, 12)
