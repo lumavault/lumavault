@@ -18,6 +18,7 @@ struct PlayerControlsOverlay: View {
     @FocusState private var hasKeyboardFocus: Bool
     // True from a tap on the picture until a second tap can no longer make it a double tap.
     @State private var isAwaitingSecondTap = false
+    @State private var secondTapTimer: Task<Void, Never>?
     // The size of the whole screen and how much of its bottom is outside the safe area.
     @State private var screen = ScreenGeometry()
 
@@ -70,12 +71,12 @@ struct PlayerControlsOverlay: View {
                     .transition(.opacity)
             }
 
+            // The notice takes the centre while a stream refreshes. The second tap of a double
+            // tap must reach the picture, not a control that the first tap just brought up under
+            // the finger, so the controls take no touches until it can no longer come.
             if isRecovering {
                 RefreshingStreamNotice()
             } else if controls.isVisible {
-                // The notice takes the centre while a stream refreshes.
-                // The second tap of a double tap must reach the picture, not a button that the
-                // first tap just brought up under the finger.
                 PlayerCenterControls(host: host, isWide: isWide, onTogglePlayback: togglePlayback)
                     .offset(x: cardCrowdsCentre ? -Self.centreShiftForCard : 0)
                     .allowsHitTesting(!isAwaitingSecondTap)
@@ -97,6 +98,7 @@ struct PlayerControlsOverlay: View {
                 .padding(.horizontal, isWide ? 28 : 16)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
+                .allowsHitTesting(!isAwaitingSecondTap)
                 .transition(.opacity)
             }
         }
@@ -205,6 +207,7 @@ struct PlayerControlsOverlay: View {
     // A tap acts at once, without waiting to see whether a second follows. The second tap of
     // a double tap switches between fit and fill and leaves the controls showing.
     private func handleTap() {
+        secondTapTimer?.cancel()
         if isAwaitingSecondTap {
             isAwaitingSecondTap = false
             host.setVideoFit(controls.videoFit == .fit ? .fill : .fit)
@@ -212,8 +215,9 @@ struct PlayerControlsOverlay: View {
         } else {
             isAwaitingSecondTap = true
             controls.toggleVisibility()
-            Task {
+            secondTapTimer = Task {
                 try? await Task.sleep(for: PlayerControlsConstants.doubleTapWindow)
+                guard !Task.isCancelled else { return }
                 isAwaitingSecondTap = false
             }
         }
