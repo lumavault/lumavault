@@ -17,6 +17,9 @@ struct SubtitlesMenu: View {
                 value: menu.checked.map(Self.title(of:)) ?? "",
                 items: menu.rows.map { row in
                     PlayerMenuItem(title: Self.title(of: row), isChecked: row == menu.checked) {
+                        // A language's row stands for its first track, which may not be the
+                        // one playing. Picking the checked row keeps what plays.
+                        guard row != menu.checked else { return }
                         host.selectSubtitles(row.selection)
                     }
                 }

@@ -116,25 +116,21 @@ final class SubtitleTrackSelector {
         let selection = item.currentMediaSelection
         let index = selection.selectedMediaOption(in: group).flatMap { group.options.firstIndex(of: $0) }
         let playing = SubtitleSelection.chosen(index.map { rules.tracks[$0] })
-        if selection.mediaSelectionCriteriaCanBeAppliedAutomatically(to: group), !isOwnPick(playing) {
-            rules.playerChanged(to: .automatic)
-        } else {
-            rules.playerChanged(to: playing)
-        }
+        rules.playerReported(
+            playing: playing,
+            systemChoosing: selection.mediaSelectionCriteriaCanBeAppliedAutomatically(to: group),
+            onlyAppPicks: Self.onlyAppPicks
+        )
         onChange?()
     }
 
-    // The player also reports the system as choosing while a picked track, or Off, is what the
-    // system would choose itself. On iPhone and iPad only the app changes the selection, so a
-    // report that matches the pick is the pick. Apple TV's own menu has an Auto row, so there
-    // the report is taken as given.
-    private func isOwnPick(_ playing: SubtitleSelection) -> Bool {
-        #if os(iOS)
-        playing == rules.selection
-        #else
-        false
-        #endif
-    }
+    // On iPhone and iPad only the app changes the selection. Apple TV's own menu changes it too,
+    // and has an Auto row.
+    #if os(iOS)
+    private static let onlyAppPicks = true
+    #else
+    private static let onlyAppPicks = false
+    #endif
 
     private static func track(of option: AVMediaSelectionOption) -> SubtitleOption {
         SubtitleOption(

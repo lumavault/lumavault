@@ -152,6 +152,15 @@ public struct SubtitleRules: Sendable {
         remember(current)
     }
 
+    // What the player reports after a change: the option playing, and whether it says the system
+    // is choosing. It also says so while a picked track, or Off, is what the system would choose
+    // itself. Where only the app picks, a report that matches the pick is therefore the pick.
+    // Where the system's own menu picks too, the report is taken as given.
+    public mutating func playerReported(playing: SubtitleSelection, systemChoosing: Bool, onlyAppPicks: Bool) {
+        let isOwnPick = onlyAppPicks && playing == selection
+        playerChanged(to: systemChoosing && !isOwnPick ? .automatic : playing)
+    }
+
     // The viewer picked a row in the app's own menu, which is remembered as a pick in the
     // system's menu is. The player reports the same selection afterwards, which changes nothing.
     public mutating func viewerChose(_ choice: SubtitleSelection) {

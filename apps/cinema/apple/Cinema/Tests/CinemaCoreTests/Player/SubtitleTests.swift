@@ -241,6 +241,34 @@ struct SubtitleTests {
         #expect(rules.start(tracks: Self.tracks, audioLanguage: "en", sameTitle: true) == .chosen(nil))
     }
 
+    @Test func aReportThatMatchesThePickIsThePickWhereOnlyTheAppPicks() throws {
+        let (preference, defaults, suite) = try makePreference()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var rules = SubtitleRules(preference: preference)
+        _ = rules.start(tracks: Self.tracks, audioLanguage: "en", sameTitle: false)
+
+        // The player says the system is choosing while the picked track is the system's own choice.
+        rules.viewerChose(.chosen(Self.english))
+        rules.playerReported(playing: .chosen(Self.english), systemChoosing: true, onlyAppPicks: true)
+        #expect(rules.selection == .chosen(Self.english))
+        // Off is kept the same way.
+        rules.viewerChose(.chosen(nil))
+        rules.playerReported(playing: .chosen(nil), systemChoosing: true, onlyAppPicks: true)
+        #expect(rules.selection == .chosen(nil))
+
+        // Another track under the system's choice is the system choosing.
+        rules.playerReported(playing: .chosen(Self.spanish), systemChoosing: true, onlyAppPicks: true)
+        #expect(rules.selection == .automatic)
+
+        // A report without the system choosing is the track playing.
+        rules.playerReported(playing: .chosen(Self.spanish), systemChoosing: false, onlyAppPicks: true)
+        #expect(rules.selection == .chosen(Self.spanish))
+
+        // Where the system's own menu picks too, the report is taken as given.
+        rules.playerReported(playing: .chosen(Self.spanish), systemChoosing: true, onlyAppPicks: false)
+        #expect(rules.selection == .automatic)
+    }
+
     private func makePreference() throws -> (SubtitlePreference, UserDefaults, String) {
         let suite = "subtitle-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
