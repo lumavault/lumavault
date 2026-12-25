@@ -160,9 +160,19 @@ export function chooseTvSubtitles(
   return activeIdsWith(tracks, tracks.text, track?.id ?? null)
 }
 
+// The full subtitle track showing on the TV, if one is.
+export function activeFullSubtitles(tracks: TvTracks): TvTrack | undefined {
+  const active = activeOf(tracks, tracks.text)
+  return active && !active.forced ? active : undefined
+}
+
 // The active tracks once the viewer presses the subtitle shortcut, as the shortcut works in the
-// browser: off when full subtitles show, else on in the remembered language.
-export function toggleTvSubtitles(tracks: TvTracks): number[] {
+// browser: off when full subtitles show, else on with the full track last shown, or without one
+// in the remembered language.
+export function toggleTvSubtitles(
+  tracks: TvTracks,
+  last: TvTrack | null,
+): number[] {
   const active = activeOf(tracks, tracks.text)
   // A forced track showing counts as subtitles off, unless the TV lists nothing fuller.
   if (
@@ -174,11 +184,20 @@ export function toggleTvSubtitles(tracks: TvTracks): number[] {
   const foreignAudio = isForeignAudio(
     activeOf(tracks, tracks.audio)?.language ?? '',
   )
-  const picked = resolveRegularTrack(
-    tvSubtitleTracks(tracks),
-    activePreference(loadSubtitlePreference(), foreignAudio).language,
+  // The TV may number the track anew after a load, so it is found by its name.
+  const shown = tracks.text.find(
+    (track) =>
+      !track.forced &&
+      track.name === last?.name &&
+      track.language === last.language,
   )
-  return chooseTvSubtitles(tracks, picked?.id ?? null)
+  const picked = shown
+    ? String(shown.id)
+    : resolveRegularTrack(
+        tvSubtitleTracks(tracks),
+        activePreference(loadSubtitlePreference(), foreignAudio).language,
+      )?.id
+  return chooseTvSubtitles(tracks, picked ?? null)
 }
 
 // Asks the TV to make these its active tracks. The menus follow once the TV reports the change,

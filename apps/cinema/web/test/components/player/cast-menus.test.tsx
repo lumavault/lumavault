@@ -324,6 +324,25 @@ describe('the subtitle menu while casting', () => {
     expect(sender.trackEdits[1]).toEqual([ENGLISH.trackId])
   })
 
+  it('brings back the very track that showed when the C key turns subtitles on again', async () => {
+    const sdh: FakeTrack = {
+      trackId: 6,
+      type: 'TEXT',
+      name: 'English (SDH)',
+      language: 'en',
+    }
+    await cast([...ALL_TRACKS, sdh])
+    act(() => sender.tvActivates([ENGLISH.trackId, sdh.trackId]))
+
+    fireEvent.keyDown(window, { key: 'c' })
+    fireEvent.keyDown(window, { key: 'c' })
+
+    expect(sender.trackEdits).toEqual([
+      [ENGLISH.trackId],
+      [ENGLISH.trackId, sdh.trackId],
+    ])
+  })
+
   it('turns full subtitles on with the C key while only a forced track shows', async () => {
     rememberSubtitles(false, 'en')
     await cast()
@@ -554,6 +573,34 @@ describe('the quality menu while casting', () => {
     )
     await openQuality()
     expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toBeChecked()
+  })
+
+  it('leaves another title alone that reached the TV while the old quality was on its way back', async () => {
+    let releaseOldCap = () => {}
+    const heldOldCap = new Promise<void>((resolve) => {
+      releaseOldCap = resolve
+    })
+    let tvAsks = 0
+    const { tv } = await cast(ALL_TRACKS, async (req) => {
+      if (isForTv(req)) {
+        tvAsks += 1
+        // The third request is the one that puts the title back.
+        if (tvAsks === 3) await heldOldCap
+      }
+      return moviePlayback(req)
+    })
+    tv.failNextLoad()
+
+    await pickQuality('720p')
+    await waitFor(() => expect(tvAsks).toBe(3))
+    act(() => sender.tvLoadsAnother('movieId:m2'))
+    releaseOldCap()
+    await screen.findByText("Couldn't change the quality")
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(tv.loads).toHaveLength(2)
   })
 
   it('does nothing for a click on the quality already chosen', async () => {

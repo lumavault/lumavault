@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { CastButton } from './cast-button'
 import { tvQualityTiers } from './cast-media'
 import {
+  activeFullSubtitles,
   activeTvAudioIndex,
   activeTvSubtitleId,
   chooseTvAudio,
@@ -13,6 +14,7 @@ import {
   toggleTvSubtitles,
   tvAudioTracks,
   tvSubtitleTracks,
+  type TvTrack,
 } from './cast-tracks'
 import { ControlButton } from './control-button'
 import { usePlayerShortcuts } from './media-actions'
@@ -77,11 +79,15 @@ export function CastPanel({
   const { tracks } = tv
   const audioTracks = React.useMemo(() => tvAudioTracks(tracks), [tracks])
   const subtitleTracks = React.useMemo(() => tvSubtitleTracks(tracks), [tracks])
+  // The full subtitle track last shown, which the C key brings back as it does in the browser.
+  const lastSubtitlesRef = React.useRef<TvTrack | null>(null)
+  lastSubtitlesRef.current =
+    activeFullSubtitles(tracks) ?? lastSubtitlesRef.current
   usePlayerShortcuts(
     castTarget,
     noActivity,
     tracks.text.length > 0
-      ? () => setCastTracks(toggleTvSubtitles(tracks))
+      ? () => setCastTracks(toggleTvSubtitles(tracks, lastSubtitlesRef.current))
       : undefined,
   )
 

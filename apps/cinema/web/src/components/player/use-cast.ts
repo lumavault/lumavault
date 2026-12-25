@@ -220,23 +220,28 @@ export async function recastTitle(
   oldCap: QualityTier,
 ): Promise<CastLoadResult> {
   let start: CastStart | null = null
+  // What the TV must still have loaded for a load to be sent: the title, or nothing for the
+  // load that puts it back. A load is stale when anything else took its place meanwhile. Null
+  // once a load is sent, since the TV then drops what it has for a moment.
+  let expected: string | null = key
   const load = (to: QualityTier) =>
     castFromServer(
       key,
       onCastPlayback,
       to,
-      () =>
-        (start ??= {
+      () => {
+        expected = null
+        return (start ??= {
           seconds: media.currentTime,
           tracks: currentTracks(media.tracks),
           paused: media.paused,
-        }),
-      // The TV drops the title for a moment once a load is sent, which is no other title taking
-      // its place.
-      () => !start && media.key !== key,
+        })
+      },
+      () => expected !== null && media.key !== expected,
     )
   const result = await load(cap)
   if (result === 'unplayable' && start && media.key === '' && !media.failed) {
+    expected = ''
     await load(oldCap)
   }
   return result

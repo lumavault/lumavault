@@ -311,7 +311,7 @@ export function Player({
       subtitles.reloadPreference()
       // The quality was changed on the TV, and the browser's stream is still the old one.
       if (qualityCap !== playingCapRef.current) {
-        void reload()
+        void loadQuality(qualityCap)
       }
     },
   })
@@ -389,12 +389,7 @@ export function Player({
 
   // Reloads at the same position from a playlist for the new cap. The current stream plays on
   // until the link arrives, and stays if none does. Only the latest pick counts.
-  const changeQuality = async (cap: QualityTier) => {
-    // The menu also reports a click on the choice already made, and one left open during a
-    // reload still takes clicks.
-    if (cap === qualityCap || recovering) {
-      return
-    }
+  const loadQuality = async (cap: QualityTier) => {
     qualityPickRef.current += 1
     const pick = qualityPickRef.current
     setQualityCap(cap)
@@ -413,6 +408,13 @@ export function Player({
       // The old stream may have failed for good while the link was on its way.
       setFailure(null)
       applyFresh(fresh, cap)
+    }
+  }
+  const changeQuality = async (cap: QualityTier) => {
+    // The menu also reports a click on the choice already made, and one left open during a
+    // reload still takes clicks.
+    if (cap !== qualityCap && !recovering) {
+      await loadQuality(cap)
     }
   }
 
@@ -554,7 +556,6 @@ export function Player({
         onCastPlayback={onCastPlayback}
         onQualityChange={(cap) => {
           setQualityCap(cap)
-          savedCapRef.current = cap
           saveQualityCap(cap)
         }}
       />

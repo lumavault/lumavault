@@ -1,3 +1,5 @@
+import { FORCED_NAME, FORCED_SUBTITLE_ROLE } from './constants'
+
 // The one custom Cast message channel between a sender and the receiver page. Both sides import
 // these shapes. Every message is a JSON object with a type.
 export const CAST_MESSAGE_NAMESPACE = 'urn:x-cast:lumavault.cinema'
@@ -71,11 +73,6 @@ export function parseStartingTracks(data: unknown): StartingTracks | null {
   const text = parseTrackWish(tracks.text)
   return audio === undefined || text === undefined ? null : { audio, text }
 }
-
-// The role Google's library gives a subtitle track that only translates foreign lines.
-const FORCED_SUBTITLE_ROLE = 'forced_subtitle'
-// The playlist names such a track with this word among its qualifiers, as in English (Forced).
-const FORCED_NAME = /\bForced\b/
 
 // Whether a subtitle track on the TV is a forced one. Google's docs do not say that the role is
 // set for an HLS playlist, so the name the playlist gives the track counts too.
