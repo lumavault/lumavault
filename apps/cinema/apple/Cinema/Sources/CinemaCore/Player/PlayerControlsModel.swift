@@ -1,0 +1,192 @@
+import Foundation
+import Observation
+
+// How the picture sits in the player: whole and letterboxed, or filling the screen and cropped.
+public enum PlayerVideoFit: Equatable, Sendable {
+    case fit
+    case fill
+}
+
+// What the iPhone and iPad player controls show, and the rules for when they show and how
+// scrubbing and skipping behave. The player host feeds it and the controls read it.
+@Observable
+@MainActor
+public final class PlayerControlsModel {
+    public private(set) var positionMs: UInt64 = 0
+    public private(set) var durationMs: UInt64 = 0
+    public private(set) var isPlaying = false
+    public private(set) var isWaitingForData = false
+    public private(set) var speed = PlayerControlsConstants.normalSpeed
+    public private(set) var videoFit = PlayerVideoFit.fit
+    public private(set) var isPictureInPicturePossible = false
+    public private(set) var isPictureInPictureActive = false
+    // True from when a stream is handed to the player until it is ready at its start position.
+    public private(set) var isLoadingStream = false
+    public private(set) var isScrubbing = false
+    // Changes on each activity. The controls wait out the hide delay once per value.
+    public private(set) var activityID = 0
+
+    private var isShownByActivity = true
+    private var isMenuOpen = false
+    private var isAssistiveTechnologyOn = false
+    private var scrubPositionMs: UInt64 = 0
+    // Where a seek under way will land, shown until the player gets there.
+    private var seekTargetMs: UInt64?
+
+    public init() {}
+
+    public var isVisible: Bool {
+        isShownByActivity || isHeldOpen
+    }
+
+    // The position to show: under the finger while scrubbing, the target of a seek under way,
+    // and otherwise where the player is.
+    public var shownPositionMs: UInt64 {
+        if isScrubbing {
+            return scrubPositionMs
+        }
+        return seekTargetMs ?? positionMs
+    }
+
+    private var isHeldOpen: Bool {
+        !isPlaying || isScrubbing || isMenuOpen || isAssistiveTechnologyOn
+    }
+
+    // MARK: Visibility
+
+    // A tap, pointer movement or key press.
+    public func noteActivity() {
+        isShownByActivity = true
+        activityID += 1
+    }
+
+    // A tap on the video hides controls that are showing, unless something holds them open.
+    public func toggleVisibility() {
+        if isVisible && !isHeldOpen {
+            isShownByActivity = false
+        } else {
+            noteActivity()
+        }
+    }
+
+    // The hide delay passed with no activity since.
+    public func quietDelayElapsed() {
+        isShownByActivity = false
+    }
+
+    public func setMenuOpen(_ open: Bool) {
+        changeHold { isMenuOpen = open }
+    }
+
+    // VoiceOver or Switch Control.
+    public func setAssistiveTechnologyOn(_ on: Bool) {
+        changeHold { isAssistiveTechnologyOn = on }
+    }
+
+    // Controls that were held open stay up for the hide delay once nothing holds them.
+    private func changeHold(_ change: () -> Void) {
+        let wasHeldOpen = isHeldOpen
+        change()
+        if wasHeldOpen && !isHeldOpen {
+            noteActivity()
+        }
+    }
+
+    // MARK: Fed by the host
+
+    public func playbackChanged(isPlaying: Bool, isWaitingForData: Bool) {
+        changeHold { self.isPlaying = isPlaying }
+        self.isWaitingForData = isWaitingForData
+    }
+
+    // Ignored while a stream loads or a seek is under way, so the shown position holds still.
+    public func timeChanged(positionMs: UInt64, durationMs: UInt64) {
+        guard !isLoadingStream, seekTargetMs == nil else { return }
+        self.positionMs = positionMs
+        if durationMs > 0 {
+            self.durationMs = durationMs
+        }
+    }
+
+    // A stream that carries on from the current one keeps the shown position and duration. Any
+    // other starts at startMs, with the duration the server gave or zero when it gave none.
+    public func streamWillLoad(continuesPlayback: Bool, startMs: UInt64, durationMs: UInt64) {
+        if continuesPlayback {
+            positionMs = seekTargetMs ?? positionMs
+        } else {
+            positionMs = startMs
+            self.durationMs = durationMs
+        }
+        isLoadingStream = true
+        seekTargetMs = nil
+        changeHold { isScrubbing = false }
+    }
+
+    public func streamReady(positionMs: UInt64, durationMs: UInt64) {
+        isLoadingStream = false
+        self.positionMs = positionMs
+        if durationMs > 0 {
+            self.durationMs = durationMs
+        }
+    }
+
+    public func seekStarted(toMs targetMs: UInt64) {
+        seekTargetMs = targetMs
+    }
+
+    public func seekFinished(positionMs: UInt64) {
+        seekTargetMs = nil
+        self.positionMs = positionMs
+    }
+
+    public func speedChanged(_ speed: Float) {
+        self.speed = speed
+    }
+
+    public func videoFitChanged(_ fit: PlayerVideoFit) {
+        videoFit = fit
+    }
+
+    public func pictureInPictureChanged(isPossible: Bool, isActive: Bool) {
+        isPictureInPicturePossible = isPossible
+        isPictureInPictureActive = isActive
+    }
+
+    // MARK: Scrubbing and skipping
+
+    private var canSeek: Bool {
+        !isLoadingStream && durationMs > 0
+    }
+
+    public func beginScrub() {
+        guard canSeek, !isScrubbing else { return }
+        scrubPositionMs = shownPositionMs
+        isScrubbing = true
+    }
+
+    public func scrub(toMs positionMs: UInt64) {
+        guard isScrubbing else { return }
+        scrubPositionMs = min(positionMs, durationMs)
+    }
+
+    // Returns the one position to seek to, or nil when the scrub was dropped by a reload.
+    public func endScrub() -> UInt64? {
+        guard isScrubbing else { return nil }
+        let targetMs = scrubPositionMs
+        changeHold { isScrubbing = false }
+        return targetMs
+    }
+
+    // The position a seek may go to, kept inside the title, or nil while a stream loads.
+    public func seekTarget(forMs positionMs: UInt64) -> UInt64? {
+        guard canSeek else { return nil }
+        return min(positionMs, durationMs)
+    }
+
+    // Skips add up: a skip made while a seek is under way starts from where that seek lands.
+    public func skipTarget(byMs deltaMs: Int64) -> UInt64? {
+        guard canSeek else { return nil }
+        let targetMs = Int64(clamping: seekTargetMs ?? positionMs) + deltaMs
+        return min(UInt64(max(0, targetMs)), durationMs)
+    }
+}
