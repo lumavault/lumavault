@@ -95,8 +95,8 @@ public struct CinemaPlayerView: View {
             coordinator.completePendingPictureInPictureRestoreIfNeeded()
         }
         .onDisappear {
-            // When dismissed by Apple's built-in close button or swipe down (not Picture-in-Picture),
-            // flush progress and tear down the player cleanly.
+            // However the player screen went away, other than for Picture in Picture, flush
+            // progress and tear down the player cleanly.
             if !coordinator.isPictureInPictureActive {
                 #if os(iOS)
                 closePlayer()
@@ -134,8 +134,8 @@ public struct CinemaPlayerView: View {
             if shouldLoad {
                 async let loadTask: Void = sessionModel.load()
                 #if os(iOS)
-                // Let the fullScreenCover start animating before instantiating AVPlayerViewController,
-                // hiding controller creation inside the getPlayback network round-trip.
+                // Let the fullScreenCover start animating before creating the player, hiding its
+                // creation inside the getPlayback network round-trip.
                 await Task.yield()
                 _ = ensureHost()
                 #endif
@@ -172,13 +172,21 @@ public struct CinemaPlayerView: View {
 
     @ViewBuilder
     private func activePlayerLayer(stream: ActivePlaybackStream, recovering: Bool) -> some View {
+        #if os(iOS)
+        // The overlay places the notices and the next episode card around its controls.
+        if let host {
+            PlayerLayerRepresentable(host: host)
+                .ignoresSafeArea()
+            PlayerControlsOverlay(
+                host: host,
+                session: sessionModel,
+                isRecovering: recovering,
+                onClose: closePlayer
+            )
+        }
+        #else
         ZStack {
-            #if os(iOS)
-            if let host {
-                AVPlayerControllerRepresentable(host: host)
-                    .ignoresSafeArea()
-            }
-            #elseif os(tvOS)
+            #if os(tvOS)
             if let tvHost {
                 TVPlayerControllerRepresentable(controller: tvHost.controller)
                     .ignoresSafeArea()
@@ -189,44 +197,15 @@ public struct CinemaPlayerView: View {
             #endif
 
             if recovering {
-                ProgressView("Refreshing stream...")
-                    .padding(16)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .allowsHitTesting(false)
+                RefreshingStreamNotice()
             }
         }
         .overlay(alignment: .top) {
-            if let upgradedAt = sessionModel.qualityUpgradedAt {
-                Label("Quality upgraded", systemImage: "sparkles")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(CinemaTheme.foreground)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.top, 24)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                    .task(id: upgradedAt) {
-                        try? await Task.sleep(for: .seconds(CinemaPlayerSessionModel.qualityNoticeSeconds))
-                        guard !Task.isCancelled else { return }
-                        withAnimation { sessionModel.dismissQualityNotice() }
-                    }
-            }
+            QualityUpgradedNotice(session: sessionModel)
+                .padding(.top, 24)
         }
-        // Rely on AVPlayerViewController's native close button instead of duplicating one.
-        // Only the Next Episode prompt sits above the player, strictly within its own bounds.
         .overlay(alignment: .bottomTrailing) {
-            if let prompt = sessionModel.nextEpisodePrompt {
-                NextEpisodeOverlayCard(
-                    episode: prompt.episode,
-                    secondsRemaining: prompt.secondsRemaining,
-                    onPlayNow: {
-                        Task { await sessionModel.playNextEpisode() }
-                    },
-                    onDismiss: {
-                        sessionModel.dismissNextEpisodePrompt()
-                    }
-                )
+            NextEpisodeNotice(session: sessionModel)
                 #if os(tvOS)
                 .padding(.trailing, 60)
                 .padding(.bottom, 60)
@@ -234,8 +213,8 @@ public struct CinemaPlayerView: View {
                 .padding(.trailing, 20)
                 .padding(.bottom, 72)
                 #endif
-            }
         }
+        #endif
     }
 
     private var loadingOverlay: some View {
@@ -245,16 +224,9 @@ public struct CinemaPlayerView: View {
                 .tint(CinemaTheme.accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if !os(tvOS)
-            Button(action: closePlayer) {
-                Image(systemName: "xmark")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.black.opacity(0.55), in: Circle())
-            }
-            .padding(.top, 16)
-            .padding(.leading, 16)
-            .accessibilityLabel("Close player")
+            PlayerCloseButton(action: closePlayer)
+                .padding(.top, 16)
+                .padding(.leading, 16)
             #endif
         }
     }
@@ -361,83 +333,20 @@ public struct CinemaPlayerView: View {
     }
 }
 
-private struct NextEpisodeOverlayCard: View {
-    let episode: Lumavault_Cinema_V1_Episode
-    let secondsRemaining: Int
-    let onPlayNow: () -> Void
-    let onDismiss: () -> Void
+#if !os(tvOS)
+// The round Close button, shown while a title loads and in the iPhone and iPad controls.
+struct PlayerCloseButton: View {
+    let action: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Next Episode in \(secondsRemaining)s")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(CinemaTheme.accent)
-                Spacer()
-                #if !os(tvOS)
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(CinemaTheme.mutedForeground)
-                        .frame(width: 24, height: 24)
-                }
-                .accessibilityLabel("Dismiss next episode")
-                #endif
-            }
-
-            HStack(spacing: 12) {
-                SignedArtView(
-                    urlString: episode.stillURL,
-                    title: CinemaFormatting.episodeCode(
-                        season: episode.seasonNumber,
-                        episode: episode.episodeNumber
-                    ),
-                    aspectRatio: 16 / 9
-                )
-                .frame(width: 96, height: 54)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(CinemaTheme.mutedForeground)
-                    Text(episode.title.isEmpty ? "Episode \(episode.episodeNumber)" : episode.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(CinemaTheme.foreground)
-                        .lineLimit(2)
-                }
-            }
-
-            #if os(tvOS)
-            HStack(spacing: 16) {
-                Button(action: onPlayNow) {
-                    Label("Play Next", systemImage: "play.fill")
-                }
-                .cinemaPrimaryButton()
-
-                Button("Dismiss", action: onDismiss)
-                    .cinemaSecondaryButton()
-            }
-            #else
-            Button(action: onPlayNow) {
-                Label("Play Next", systemImage: "play.fill")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(CinemaPrimaryButtonStyle())
-            #endif
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(Color.black.opacity(0.55), in: Circle())
         }
-        #if os(tvOS)
-        .padding(24)
-        .frame(maxWidth: 460)
-        #else
-        .padding(14)
-        .frame(maxWidth: 310)
-        #endif
-        .background(CinemaTheme.card.opacity(0.95), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(CinemaTheme.border, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+        .accessibilityLabel("Close player")
     }
 }
+#endif
