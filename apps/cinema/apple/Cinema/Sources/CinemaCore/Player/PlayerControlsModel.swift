@@ -22,6 +22,10 @@ public final class PlayerControlsModel {
     public private(set) var isPictureInPictureActive = false
     // The size of the picture the player is showing, zero until it is known.
     public private(set) var pictureSize = CGSize.zero
+    // The names of the audio tracks the viewer can switch between, empty until they load.
+    public private(set) var audioTrackNames: [String] = []
+    public private(set) var checkedAudioTrack: Int?
+    public private(set) var subtitleMenu = SubtitleMenuRows()
     // True from when a stream is handed to the player until it is ready at its start position.
     public private(set) var isLoadingStream = false
     public private(set) var isScrubbing = false
@@ -175,6 +179,15 @@ public final class PlayerControlsModel {
 
     public func pictureSizeChanged(_ size: CGSize) {
         pictureSize = size
+    }
+
+    public func audioTracksChanged(names: [String], checked: Int?) {
+        audioTrackNames = names
+        checkedAudioTrack = checked
+    }
+
+    public func subtitleMenuChanged(_ menu: SubtitleMenuRows) {
+        subtitleMenu = menu
     }
 
     // MARK: Scrubbing and skipping

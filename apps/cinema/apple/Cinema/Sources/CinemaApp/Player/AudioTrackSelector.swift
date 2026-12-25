@@ -4,14 +4,21 @@ import CinemaCore
 import Foundation
 
 // Starts each file in the viewer's audio pick for the title, else its original language, and
-// remembers the language when the viewer switches in AVKit's own audio menu.
+// remembers the language when the viewer switches, in AVKit's own audio menu or in the app's.
 @MainActor
 final class AudioTrackSelector {
     // Called with the new language when the viewer switches audio.
     var onViewerSwitch: ((String) -> Void)?
+    // Called when the track list or the playing track changes.
+    var onChange: (() -> Void)?
+
+    // The tracks the viewer can switch between, as the player names them. Empty until they load.
+    private(set) var trackNames: [String] = []
+    private(set) var selectedIndex: Int?
 
     private let preference: TitleAudioPreference
     private var group: AVMediaSelectionGroup?
+    private weak var item: AVPlayerItem?
     private var choices: [AudioChoice] = []
     private var titleKey = ""
     private var currentLanguage = ""
@@ -46,6 +53,8 @@ final class AudioTrackSelector {
             return currentLanguage
         }
         group = loaded
+        self.item = item
+        trackNames = loaded.options.map(\.displayName)
         choices = AudioSelection.choices(
             playerLanguages: loaded.options.map(Self.language(of:)),
             recorded: stream.audioTracks
@@ -58,9 +67,21 @@ final class AudioTrackSelector {
             // Set first so the change notification for this pick is not taken as the viewer's.
             currentLanguage = choices[index].language
             item.select(loaded.options[index], in: loaded)
+            selectedIndex = index
+        } else {
+            selectedIndex = Self.selectedIndex(on: item, in: loaded)
         }
         observeChanges(of: item)
+        onChange?()
         return currentLanguage
+    }
+
+    // The viewer picked a track in the app's own menu. It is remembered as a pick in AVKit's
+    // menu is.
+    func pick(_ index: Int) {
+        guard let item, let group, group.options.indices.contains(index), index != selectedIndex else { return }
+        item.select(group.options[index], in: group)
+        selectionChanged(to: index)
     }
 
     func reset() {
@@ -69,7 +90,11 @@ final class AudioTrackSelector {
             self.changeObserver = nil
         }
         group = nil
+        item = nil
         choices = []
+        trackNames = []
+        selectedIndex = nil
+        onChange?()
     }
 
     private func observeChanges(of item: AVPlayerItem) {
@@ -82,15 +107,25 @@ final class AudioTrackSelector {
     }
 
     private func handleSelectionChange(on item: AVPlayerItem) {
-        guard let group,
-              let selected = item.currentMediaSelection.selectedMediaOption(in: group),
-              let index = group.options.firstIndex(of: selected),
-              choices.indices.contains(index) else { return }
+        guard let group, let index = Self.selectedIndex(on: item, in: group) else { return }
+        selectionChanged(to: index)
+    }
+
+    private func selectionChanged(to index: Int) {
+        guard choices.indices.contains(index) else { return }
+        if index != selectedIndex {
+            selectedIndex = index
+            onChange?()
+        }
         let language = choices[index].language
         guard CinemaLanguage.base(language) != CinemaLanguage.base(currentLanguage) else { return }
         currentLanguage = language
         preference.save(language: language, forTitle: titleKey)
         onViewerSwitch?(language)
+    }
+
+    private static func selectedIndex(on item: AVPlayerItem, in group: AVMediaSelectionGroup) -> Int? {
+        item.currentMediaSelection.selectedMediaOption(in: group).flatMap { group.options.firstIndex(of: $0) }
     }
 
     private static func language(of option: AVMediaSelectionOption) -> String {
