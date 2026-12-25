@@ -71,8 +71,6 @@ final class AudioTrackSelector {
             currentLanguage = choices[index].language
             item.select(loaded.options[index], in: loaded)
             selectedIndex = index
-        } else {
-            selectedIndex = Self.selectedIndex(on: item, in: loaded)
         }
         observeChanges(of: item)
         onChange?()
