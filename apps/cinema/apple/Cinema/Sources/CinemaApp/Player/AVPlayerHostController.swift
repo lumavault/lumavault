@@ -21,6 +21,7 @@ final class AVPlayerHostController {
     private let audio = AudioTrackSelector()
     private let subtitles = SubtitleTrackSelector()
     private let pictureInPicture: PictureInPictureBridge
+    private let nowPlaying: NowPlayingBridge
     private var loadedGeneration: Int?
     private var loadedTitleKey: String?
     private var handledReadyGeneration: Int?
@@ -41,11 +42,9 @@ final class AVPlayerHostController {
     private nonisolated(unsafe) var failedToEndObserver: NSObjectProtocol?
     private nonisolated(unsafe) var rateObserver: NSObjectProtocol?
     private nonisolated(unsafe) var countdownTask: Task<Void, Never>?
-    private nonisolated(unsafe) var artworkTask: Task<Void, Never>?
 
     deinit {
         countdownTask?.cancel()
-        artworkTask?.cancel()
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
         }
@@ -98,9 +97,11 @@ final class AVPlayerHostController {
 
         playerView.playerLayer.player = player
         pictureInPicture = PictureInPictureBridge(playerLayer: playerView.playerLayer)
+        nowPlaying = NowPlayingBridge(player: player)
 
         installObservers()
         followPictureInPicture()
+        followNowPlaying()
         audio.onViewerSwitch = { [weak self] language in
             self?.subtitles.audioLanguageChanged(language)
         }
@@ -182,10 +183,11 @@ final class AVPlayerHostController {
         let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
         PlaybackFailureLog.recordLoad(url: stream.url, mimeType: stream.mimeType)
         let item = AVPlayerItem(asset: asset)
-        item.externalMetadata = makeExternalMetadata(
+        nowPlaying.show(
             title: stream.title,
             subtitle: stream.subtitle,
-            artwork: nil
+            artworkURL: stream.artworkURL,
+            on: item
         )
         let sameTitle = loadedTitleKey == stream.titleKey
         loadedTitleKey = stream.titleKey
@@ -197,27 +199,6 @@ final class AVPlayerHostController {
         // sits paused waiting for a second Play tap. Progress reporting remains gated on readyToPlay.
         if !isHoldingForSeek {
             startIfWanted()
-        }
-
-        artworkTask?.cancel()
-        if !stream.artworkURL.isEmpty {
-            let generation = stream.generation
-            artworkTask = Task { [weak self, weak item] in
-                guard let data = await Self.loadArtwork(stream.artworkURL), !Task.isCancelled else { return }
-                let normalized = await Task.detached(priority: .utility) {
-                    Self.normalizeArtwork(data)
-                }.value
-                guard !Task.isCancelled,
-                      let normalized,
-                      let self,
-                      self.loadedGeneration == generation,
-                      let item else { return }
-                item.externalMetadata = self.makeExternalMetadata(
-                    title: stream.title,
-                    subtitle: stream.subtitle,
-                    artwork: normalized
-                )
-            }
         }
     }
 
@@ -339,6 +320,37 @@ final class AVPlayerHostController {
         }
     }
 
+    // Commands from the lock screen, Control Centre and headphone buttons run the same host
+    // commands as the controls on screen.
+    private func followNowPlaying() {
+        nowPlaying.onPlay = { [weak self] in self?.play() }
+        nowPlaying.onPause = { [weak self] in self?.pause() }
+        nowPlaying.onTogglePlayPause = { [weak self] in
+            guard let self else { return }
+            if self.controls.isPlaying {
+                self.pause()
+            } else {
+                self.play()
+            }
+        }
+        nowPlaying.onSkip = { [weak self] deltaMs in self?.skip(byMs: deltaMs) }
+        nowPlaying.onSeek = { [weak self] positionMs in self?.seek(toMs: positionMs) }
+        // The system paused the player for the interruption without the viewer asking, so it
+        // plays on unless the viewer had paused.
+        nowPlaying.onResumeAfterInterruption = { [weak self] in
+            guard let self, !self.hasTornDown else { return }
+            if !self.isHoldingForSeek {
+                self.startIfWanted()
+            }
+            self.syncPlaybackState()
+        }
+        // Stays paused until the viewer plays, as when they pause.
+        nowPlaying.onOutputRemoved = { [weak self] in
+            guard let self, !self.hasTornDown else { return }
+            self.pause()
+        }
+    }
+
     private func performSeek(toMs targetMs: UInt64) {
         hasPlayedToEnd = false
         seekCount += 1
@@ -407,8 +419,7 @@ final class AVPlayerHostController {
         handledReadyGeneration = nil
         countdownTask?.cancel()
         countdownTask = nil
-        artworkTask?.cancel()
-        artworkTask = nil
+        nowPlaying.clear()
         subtitles.reset()
         audio.reset()
         pictureInPicture.stop()
@@ -544,59 +555,6 @@ final class AVPlayerHostController {
                 await self.model.handlePlaybackFailure(isUnsupportedDecode: isDecodeFailure)
             }
         }
-    }
-
-    private func makeExternalMetadata(
-        title: String,
-        subtitle: String?,
-        artwork: (data: Data, dataType: String)?
-    ) -> [AVMetadataItem] {
-        var items: [AVMetadataItem] = []
-
-        let titleItem = AVMutableMetadataItem()
-        titleItem.identifier = .commonIdentifierTitle
-        titleItem.value = title as NSString
-        titleItem.extendedLanguageTag = "und"
-        items.append(titleItem)
-
-        if let subtitle, !subtitle.isEmpty {
-            let subtitleItem = AVMutableMetadataItem()
-            subtitleItem.identifier = .commonIdentifierDescription
-            subtitleItem.value = subtitle as NSString
-            subtitleItem.extendedLanguageTag = "und"
-            items.append(subtitleItem)
-        }
-
-        if let artwork {
-            let artItem = AVMutableMetadataItem()
-            artItem.identifier = .commonIdentifierArtwork
-            artItem.value = artwork.data as NSData
-            artItem.dataType = artwork.dataType
-            items.append(artItem)
-        }
-
-        return items
-    }
-
-    // A download's poster is a file on the device; streamed art is a signed link.
-    private static func loadArtwork(_ urlString: String) async -> Data? {
-        if let url = URL(string: urlString), url.isFileURL {
-            return await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
-        }
-        return await SignedArtLoader.shared.loadData(for: urlString)
-    }
-
-    private nonisolated static func normalizeArtwork(_ data: Data) -> (data: Data, dataType: String)? {
-        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
-            return (data, kCMMetadataBaseDataType_PNG as String)
-        }
-        if data.starts(with: [0xFF, 0xD8, 0xFF]) {
-            return (data, kCMMetadataBaseDataType_JPEG as String)
-        }
-        guard let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.85) else {
-            return nil
-        }
-        return (jpeg, kCMMetadataBaseDataType_JPEG as String)
     }
 
     // KVO and notification closures are created in nonisolated helpers so Swift 6 never asserts
