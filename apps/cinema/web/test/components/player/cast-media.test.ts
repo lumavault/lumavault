@@ -3,13 +3,14 @@ import {
   loadOnTv,
   NO_CAST_MEDIA,
   tvCapabilities,
+  tvQualityTiers,
   tvTarget,
   watchCastMedia,
   type CastMedia,
 } from '#/components/player/cast-media'
 import type { CastSession } from '#/components/player/cast-sender'
 import { CAST_FALLBACK_ABILITIES } from '#/components/player/constants'
-import type { ReceiverAbilities } from '#/receiver/messages'
+import type { ReceiverAbilities, StartingTracks } from '#/receiver/messages'
 import {
   FAKE_TV_DURATION_SECONDS,
   fakeCastSender,
@@ -17,6 +18,12 @@ import {
 import { describe, expect, it } from 'vitest'
 
 const AUTO = QualityTier.QUALITY_TIER_UNSPECIFIED
+const UHD = QualityTier.QUALITY_TIER_4K
+const FHD = QualityTier.QUALITY_TIER_1080P
+const HD = QualityTier.QUALITY_TIER_720P
+
+// A load that leaves the audio to the TV and shows no subtitles.
+const NO_CHOICE: StartingTracks = { audio: null, text: null }
 
 const TV_4K: ReceiverAbilities = {
   videoCodecs: ['h264', 'hevc'],
@@ -89,6 +96,20 @@ describe('tvCapabilities', () => {
   })
 })
 
+describe('tvQualityTiers', () => {
+  it("offers the title's tiers up to the TV's largest picture", () => {
+    expect(tvQualityTiers([UHD, FHD, HD], CAST_FALLBACK_ABILITIES)).toEqual([
+      FHD,
+      HD,
+    ])
+    expect(tvQualityTiers([UHD, FHD, HD], TV_4K)).toEqual([UHD, FHD, HD])
+  })
+
+  it('offers every tier while the TV has not said what it plays', () => {
+    expect(tvQualityTiers([UHD, FHD], null)).toEqual([UHD, FHD])
+  })
+})
+
 describe('loadOnTv', () => {
   it('loads the link at the position with the title, the line under it and the artwork', async () => {
     const sender = fakeCastSender()
@@ -104,7 +125,7 @@ describe('loadOnTv', () => {
         subtitle: 'S1 E2 That Would Be Me',
         imageUrl: 'https://art.test/s1/poster',
       },
-      42,
+      { seconds: 42, tracks: NO_CHOICE },
     )
 
     expect(tv.loads).toHaveLength(1)
@@ -133,13 +154,49 @@ describe('loadOnTv', () => {
       tv as unknown as CastSession,
       'movieId:m1',
       { url: 'https://api.test/master.m3u8', title: 'Dune' },
-      0,
+      { seconds: 0, tracks: NO_CHOICE },
     )
 
     const metadata = tv.loads[0]!.media.metadata!
     expect(metadata.title).toBe('Dune')
     expect(metadata).not.toHaveProperty('subtitle')
     expect(metadata).not.toHaveProperty('images')
+  })
+
+  it('carries the audio and subtitles to start with, and plays', async () => {
+    const sender = fakeCastSender()
+    const tv = sender.pickTv('Living Room TV')
+    const tracks: StartingTracks = {
+      audio: { language: 'es' },
+      text: { language: 'en', name: 'English (CC)' },
+    }
+
+    await loadOnTv(
+      sender.library,
+      tv as unknown as CastSession,
+      'movieId:m1',
+      { url: 'https://api.test/master.m3u8', title: 'Dune' },
+      { seconds: 30, tracks },
+    )
+
+    expect(tv.loads[0]!.media.customData).toEqual({ key: 'movieId:m1', tracks })
+    expect(tv.loads[0]!.autoplay).toBe(true)
+  })
+
+  it('loads a title without playing it when asked to start paused', async () => {
+    const sender = fakeCastSender()
+    const tv = sender.pickTv('Living Room TV')
+
+    await loadOnTv(
+      sender.library,
+      tv as unknown as CastSession,
+      'movieId:m1',
+      { url: 'https://api.test/master.m3u8', title: 'Dune' },
+      { seconds: 30, tracks: NO_CHOICE, paused: true },
+    )
+
+    expect(tv.loads[0]!.autoplay).toBe(false)
+    expect(sender.tvPaused()).toBe(true)
   })
 
   it('rejects when the TV refuses the load', async () => {
@@ -153,7 +210,7 @@ describe('loadOnTv', () => {
         tv as unknown as CastSession,
         'movieId:m1',
         { url: 'https://api.test/master.m3u8', title: 'Dune' },
-        0,
+        { seconds: 0, tracks: NO_CHOICE },
       ),
     ).rejects.toBe('load_media_failed')
   })
@@ -235,6 +292,65 @@ describe('watchCastMedia', () => {
     sender.stop()
 
     expect(changes.at(-1)).toEqual(NO_CAST_MEDIA)
+  })
+
+  it("follows the TV's tracks and which of them are on", () => {
+    const { sender, changes } = watch()
+    sender.rejoin('Living Room TV', { key: 'movieId:m1', seconds: 754 })
+
+    sender.tvLists([
+      { trackId: 1, type: 'AUDIO', name: 'English (5.1)', language: 'en' },
+      { trackId: 2, type: 'AUDIO', name: 'Spanish (5.1)', language: 'es' },
+      { trackId: 3, type: 'TEXT', name: 'English', language: 'en' },
+      {
+        trackId: 4,
+        type: 'TEXT',
+        name: 'English (Forced)',
+        language: 'en',
+        roles: ['forced_subtitle'],
+      },
+    ])
+    expect(changes.at(-1)!.tracks).toEqual({
+      audio: [
+        { id: 1, name: 'English (5.1)', language: 'en', forced: false },
+        { id: 2, name: 'Spanish (5.1)', language: 'es', forced: false },
+      ],
+      text: [
+        { id: 3, name: 'English', language: 'en', forced: false },
+        { id: 4, name: 'English (Forced)', language: 'en', forced: true },
+      ],
+      activeIds: [1],
+    })
+
+    // A change of active tracks alone raises no event on Google's remote player.
+    sender.tvActivates([2, 3])
+    expect(changes.at(-1)!.tracks.activeIds).toEqual([2, 3])
+  })
+
+  it('keeps the same tracks object while only the position moves', () => {
+    const { sender, changes } = watch()
+    sender.rejoin('Living Room TV', { key: 'movieId:m1', seconds: 754 })
+    sender.tvLists([{ trackId: 1, type: 'AUDIO', language: 'en' }])
+    const { tracks } = changes.at(-1)!
+
+    sender.tvAt(760)
+
+    expect(changes.at(-1)!.currentTime).toBe(760)
+    expect(changes.at(-1)!.tracks).toBe(tracks)
+  })
+
+  it('has no tracks once the TV has dropped the title', () => {
+    const { sender, changes } = watch()
+    sender.rejoin('Living Room TV', { key: 'movieId:m1', seconds: 754 })
+    sender.tvLists([{ trackId: 1, type: 'AUDIO', language: 'en' }])
+
+    sender.tvUnloads()
+
+    expect(changes.at(-1)!.tracks).toEqual({
+      audio: [],
+      text: [],
+      activeIds: [],
+    })
   })
 
   it('names media that carries no key by its link', async () => {

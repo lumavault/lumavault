@@ -1,3 +1,4 @@
+import { CAPTION_STYLE } from '#/receiver/constants'
 import { CAST_MESSAGE_NAMESPACE } from '#/receiver/messages'
 import { startReceiver } from '#/receiver/receiver'
 import { fakeCast, type FakeTv } from '#test/support/fake-cast-receiver'
@@ -42,8 +43,51 @@ describe('startReceiver', () => {
         hlsSegmentFormat: 'fmp4',
         hlsVideoSegmentFormat: 'fmp4',
         metadata,
+        textTrackStyle: CAPTION_STYLE,
       },
     })
+  })
+
+  it('gives subtitles a size and colors that read from across a room', () => {
+    expect(CAPTION_STYLE.fontScale).toBeGreaterThan(1)
+    expect(CAPTION_STYLE.foregroundColor).toBe('#FFFFFFFF')
+    expect(CAPTION_STYLE.backgroundColor).toBe('#000000BF')
+  })
+
+  it('turns on the audio and subtitles a load asked to start with', () => {
+    const cast = startedReceiver({
+      audioTracks: [
+        { trackId: 1, name: 'English (5.1)', language: 'en' },
+        { trackId: 2, name: 'Spanish (5.1)', language: 'es' },
+      ],
+      textTracks: [{ trackId: 3, name: 'English', language: 'en' }],
+    })
+
+    cast.finishLoad({
+      customData: {
+        key: 'movieId:m1',
+        tracks: { audio: { language: 'es' }, text: { language: 'en' } },
+      },
+    })
+
+    expect(cast.audioTracks.setActiveById).toHaveBeenCalledExactlyOnceWith(2)
+    expect(cast.textTracks.setActiveByIds).toHaveBeenCalledExactlyOnceWith([3])
+  })
+
+  it.each([
+    ['no custom data', {}],
+    ['no starting tracks', { customData: { key: 'movieId:m1' } }],
+    ['starting tracks that are not tracks', { customData: { tracks: 'es' } }],
+  ])('leaves the tracks alone for a load with %s', (_name, media) => {
+    const cast = startedReceiver({
+      audioTracks: [{ trackId: 1, name: 'English', language: 'en' }],
+      textTracks: [{ trackId: 3, name: 'English', language: 'en' }],
+    })
+
+    cast.finishLoad(media)
+
+    expect(cast.audioTracks.setActiveById).not.toHaveBeenCalled()
+    expect(cast.textTracks.setActiveByIds).not.toHaveBeenCalled()
   })
 
   it('answers the sender that asked for abilities', () => {

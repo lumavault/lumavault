@@ -1,6 +1,6 @@
 import { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { HLS_CONTENT_TYPE } from '#/receiver/constants'
-import type { ReceiverAbilities } from '#/receiver/messages'
+import type { ReceiverAbilities, StartingTracks } from '#/receiver/messages'
 
 import type { PlaybackCapabilitiesInit } from './capabilities'
 import type {
@@ -11,6 +11,7 @@ import type {
   RemotePlayer,
   RemotePlayerController,
 } from './cast-sender'
+import { NO_TV_TRACKS, readTvTracks, type TvTracks } from './cast-tracks'
 import { CAST_AUDIO_CODECS, SEEK_STEP_SECONDS, VOLUME_STEP } from './constants'
 import type { PlaybackTarget } from './media-actions'
 import { tierOfSize } from './quality-prefs'
@@ -33,6 +34,8 @@ export interface CastMedia {
   muted: boolean
   // False for a TV whose volume only its own remote changes.
   canControlVolume: boolean
+  // The audio and subtitle tracks of what is loaded. The same object until one changes.
+  tracks: TvTracks
 }
 
 export const NO_CAST_MEDIA: CastMedia = {
@@ -45,6 +48,7 @@ export const NO_CAST_MEDIA: CastMedia = {
   volume: 1,
   muted: false,
   canControlVolume: true,
+  tracks: NO_TV_TRACKS,
 }
 
 // A title to start on the TV.
@@ -55,6 +59,15 @@ export interface CastTitle {
   // The line under the title, such as the episode.
   subtitle?: string
   imageUrl?: string
+}
+
+// Where and how a title starts on the TV.
+export interface CastStart {
+  seconds: number
+  // The audio and subtitles to start with, which the receiver turns on before anything plays.
+  tracks: StartingTracks
+  // The title loads without playing. Left out, it plays.
+  paused?: boolean
 }
 
 // Google's remote player for the connected TV. Its fields hold the TV's playback state, and the
@@ -96,6 +109,20 @@ export function tvCapabilities(
   }
 }
 
+// The qualities worth offering for a TV: the title's tiers up to the TV's largest picture.
+// Tiers come highest first, and a higher tier has a lower number.
+export function tvQualityTiers(
+  tiers: readonly QualityTier[],
+  abilities: ReceiverAbilities | null,
+): QualityTier[] {
+  const top = abilities
+    ? tierOfSize(abilities.maxWidth, abilities.maxHeight)
+    : QualityTier.QUALITY_TIER_UNSPECIFIED
+  return tiers.filter(
+    (tier) => top === QualityTier.QUALITY_TIER_UNSPECIFIED || tier >= top,
+  )
+}
+
 // The key the loading page gave the media. Media loaded by anything else has none, and its
 // link stands in so it still counts as some other title.
 function keyOf(info: CastMediaInfo): string {
@@ -127,7 +154,12 @@ export function watchCastMedia(
     }
     let next: CastMedia
     if (player.isMediaLoaded && player.mediaInfo) {
-      last = context.getCurrentSession()?.getMediaSession() ?? last
+      const live = context.getCurrentSession()?.getMediaSession() ?? null
+      if (live && live !== last) {
+        // Google's remote player raises no event when only the active tracks change.
+        live.addUpdateListener(refresh)
+      }
+      last = live ?? last
       next = {
         ...tv,
         key: keyOf(player.mediaInfo),
@@ -136,6 +168,7 @@ export function watchCastMedia(
         paused: player.isPaused,
         failed: false,
         ended: false,
+        tracks: readTvTracks(player.mediaInfo, live, media.tracks),
       }
     } else {
       next = {
@@ -211,14 +244,14 @@ export function tvTarget(getRemote: () => CastRemote | null): PlaybackTarget {
   }
 }
 
-// Starts a title on the TV at a position in seconds. The key travels with the media, where every
-// page connected to the TV can read it. Rejects when the TV refuses the load.
+// Starts a title on the TV. The key and the starting tracks travel with the media, where every
+// page connected to the TV can read them. Rejects when the TV refuses the load.
 export async function loadOnTv(
   sender: CastSender,
   session: CastSession,
   key: string,
   title: CastTitle,
-  startSeconds: number,
+  start: CastStart,
 ): Promise<void> {
   const { media, Image } = sender.chromeCast
   // The receiver marks every load as HLS with fMP4 pieces itself.
@@ -229,8 +262,9 @@ export async function loadOnTv(
   if (title.subtitle) metadata.subtitle = title.subtitle
   if (title.imageUrl) metadata.images = [new Image(title.imageUrl)]
   info.metadata = metadata
-  info.customData = { key }
+  info.customData = { key, tracks: start.tracks }
   const request = new media.LoadRequest(info)
-  request.currentTime = startSeconds
+  request.currentTime = start.seconds
+  request.autoplay = !start.paused
   await session.loadMedia(request)
 }

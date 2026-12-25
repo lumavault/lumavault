@@ -273,7 +273,7 @@ describe('starting a cast', () => {
     renderPlayer(moviePlayback, '/watch/movie/m1')
     await waitFor(() => expect(tv.loads).toHaveLength(1))
 
-    expect(tv.loads[0]!.media.customData).toEqual({ key: 'movieId:m1' })
+    expect(tv.loads[0]!.media.customData).toMatchObject({ key: 'movieId:m1' })
     expect(
       await screen.findByText('Playing on Living Room TV'),
     ).toBeInTheDocument()

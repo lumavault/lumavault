@@ -1,30 +1,28 @@
 import * as React from 'react'
 import type { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import type { ReceiverAbilities } from '#/receiver/messages'
+import type { StartingTracks } from '#/receiver/messages'
 import { toast } from 'sonner'
 
-import type { PlaybackCapabilitiesInit } from './capabilities'
-import { tvCapabilities, type CastTitle } from './cast-media'
 import type { CastSession } from './cast-sender'
 import {
-  castTitle,
+  castFromServer,
   currentCastSession,
   useCast,
   useCastMedia,
+  type CastPlaybackRequest,
 } from './use-cast'
 
 interface CastPlaybackOptions {
   // Names the title to the TV, so a page that loads later can tell the TV already plays it.
   // A player without one never casts.
   castKey: string | undefined
-  // Asks the server for the title in a form the TV plays, resolving null when it has none.
-  onCastPlayback:
-    | ((capabilities: PlaybackCapabilitiesInit) => Promise<CastTitle | null>)
-    | undefined
+  onCastPlayback: CastPlaybackRequest | undefined
   // The viewer's own quality cap.
   qualityCap: QualityTier
   // Where the browser is in the title, in seconds.
   getPosition: () => number
+  // The audio and subtitles the title starts with on the TV, by the viewer's remembered choices.
+  getStartingTracks: () => StartingTracks
   // The TV plays the title now, so the browser's own video must stop.
   onStart: () => void
   // The TV stopped playing the title for this page. The browser carries on at the TV's last
@@ -92,46 +90,30 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
       enter('local')
       optionsRef.current.onStop(last?.seconds ?? null, paused)
     }
-    const start = async (
-      session: CastSession,
-      key: string,
-      tv: ReceiverAbilities,
-    ) => {
-      // The player closed, the cast ended, or another page put this very title on the TV
-      // meanwhile and this one joined it. Nothing here may undo that.
-      const superseded = () =>
-        !aliveRef.current ||
-        currentCastSession() !== session ||
-        phaseRef.current !== 'starting'
-      const fail = (message: string) => {
-        if (superseded()) return
-        toast.error(message)
-        enter('local')
-      }
-      const cannotPlay = `${deviceName} can't play this title`
-      const capabilities = tvCapabilities(tv, optionsRef.current.qualityCap)
-      let title: CastTitle | null
-      try {
-        title = capabilities
-          ? ((await optionsRef.current.onCastPlayback?.(capabilities)) ?? null)
-          : null
-      } catch {
-        fail("Couldn't start playing on the TV")
+    const start = async (session: CastSession, key: string) => {
+      const result = await castFromServer(
+        key,
+        optionsRef.current.onCastPlayback,
+        optionsRef.current.qualityCap,
+        () => ({
+          seconds: optionsRef.current.getPosition(),
+          tracks: optionsRef.current.getStartingTracks(),
+        }),
+        // The player closed, or another page put this very title on the TV meanwhile and this
+        // one joined it. Nothing here may undo that.
+        () => !aliveRef.current || phaseRef.current !== 'starting',
+      )
+      if (result === 'stale') return
+      if (result === 'loaded') {
+        watchOnTv(session)
         return
       }
-      if (!title) {
-        fail(cannotPlay)
-        return
-      }
-      if (superseded()) return
-      try {
-        await castTitle(key, title, optionsRef.current.getPosition())
-      } catch {
-        fail(cannotPlay)
-        return
-      }
-      if (superseded()) return
-      watchOnTv(session)
+      toast.error(
+        result === 'failed'
+          ? "Couldn't start playing on the TV"
+          : `${deviceName} can't play this title`,
+      )
+      enter('local')
     }
 
     const session = connected ? currentCastSession() : null
@@ -174,7 +156,7 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
     // The session fills these in once the TV answers or is given up on.
     if (!abilities) return
     answeredRef.current = session
-    void start(session, castKey, abilities)
+    void start(session, castKey)
   }, [connected, joined, castKey, abilities, deviceName, media])
 
   return {

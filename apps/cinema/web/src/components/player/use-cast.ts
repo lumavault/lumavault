@@ -1,14 +1,18 @@
 import * as React from 'react'
+import type { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { cinemaConfig } from '#/config'
 import { toast } from 'sonner'
 
+import type { PlaybackCapabilitiesInit } from './capabilities'
 import {
   loadOnTv,
   NO_CAST_MEDIA,
+  tvCapabilities,
   tvTarget,
   watchCastMedia,
   type CastMedia,
   type CastRemote,
+  type CastStart,
   type CastTitle,
 } from './cast-media'
 import {
@@ -22,6 +26,12 @@ import {
   type CastConnection,
   type CastState,
 } from './cast-session'
+import {
+  currentTracks,
+  editTvTracks,
+  NO_TV_TRACKS,
+  type TvTracks,
+} from './cast-tracks'
 
 // False under the Play now page, whose streams cannot be cast.
 export const CastAllowedContext = React.createContext(true)
@@ -102,6 +112,8 @@ export interface TvPlayback {
   volume: number
   muted: boolean
   canControlVolume: boolean
+  // The title's audio and subtitle tracks on the TV. None while the TV does not have it loaded.
+  tracks: TvTracks
 }
 
 // Follows the title a player has on the TV, named by the key it was loaded under.
@@ -125,6 +137,7 @@ export function useTvPlayback(castKey: string): TvPlayback {
     volume: media.volume,
     muted: media.muted,
     canControlVolume: media.canControlVolume,
+    tracks: loaded ? media.tracks : NO_TV_TRACKS,
   }
 }
 
@@ -146,16 +159,79 @@ export function castRemote(): CastRemote | null {
 // The player's controls and keyboard shortcuts, acting on the connected TV.
 export const castTarget = tvTarget(castRemote)
 
-// Starts a title on the connected TV at a position in seconds, under a key that names it.
-// Rejects when no TV is connected or the TV refuses the load.
-export async function castTitle(
-  key: string,
-  title: CastTitle,
-  startSeconds: number,
-): Promise<void> {
-  const session = currentCastSession()
-  if (!sender || !session) {
-    throw new Error('no TV connected')
+// Asks the TV to make these its active tracks. Does nothing while the TV has no title loaded.
+export function setCastTracks(activeIds: number[]) {
+  const live = currentCastSession()?.getMediaSession()
+  if (sender && live) {
+    editTvTracks(sender, live, activeIds)
   }
-  await loadOnTv(sender, session, key, title, startSeconds)
+}
+
+// Asks the server for a title in a form the TV plays, resolving null when it has none.
+export type CastPlaybackRequest = (
+  capabilities: PlaybackCapabilitiesInit,
+) => Promise<CastTitle | null>
+
+// How loading a title on the TV went. Unplayable means the server has no version the TV plays,
+// or the TV refused it. Stale means the load was no longer wanted by the time it could be made
+// or had finished, so the caller must leave things as they are.
+export type CastLoadResult = 'loaded' | 'unplayable' | 'failed' | 'stale'
+
+// Asks the server for a title in a form the connected TV plays, up to a quality cap, and loads it
+// there under a key that names it. The start is read once the server has answered, and stale is
+// asked after every wait. The first start, a quality change and any later way to play a title
+// again all load through here.
+export async function castFromServer(
+  key: string,
+  onCastPlayback: CastPlaybackRequest | undefined,
+  cap: QualityTier,
+  start: () => CastStart,
+  stale: () => boolean = () => false,
+): Promise<CastLoadResult> {
+  const session = currentCastSession()
+  const gone = () => stale() || currentCastSession() !== session
+  const capabilities = state.abilities && tvCapabilities(state.abilities, cap)
+  let title: CastTitle | null
+  try {
+    title = capabilities
+      ? ((await onCastPlayback?.(capabilities)) ?? null)
+      : null
+  } catch {
+    return gone() ? 'stale' : 'failed'
+  }
+  if (gone()) return 'stale'
+  if (!title || !sender || !session) return 'unplayable'
+  try {
+    await loadOnTv(sender, session, key, title, start())
+  } catch {
+    return gone() ? 'stale' : 'unplayable'
+  }
+  return gone() ? 'stale' : 'loaded'
+}
+
+// Loads the title the TV is playing again, up to a new quality cap, where the TV has got to and
+// with the audio and subtitles it has on. Stale when the TV no longer plays the title by the
+// time the server has answered.
+export function recastTitle(
+  key: string,
+  onCastPlayback: CastPlaybackRequest | undefined,
+  cap: QualityTier,
+): Promise<CastLoadResult> {
+  // The TV drops the title for a moment once the load is sent, which is no other title taking
+  // its place.
+  let sent = false
+  return castFromServer(
+    key,
+    onCastPlayback,
+    cap,
+    () => {
+      sent = true
+      return {
+        seconds: media.currentTime,
+        tracks: currentTracks(media.tracks),
+        paused: media.paused,
+      }
+    },
+    () => !sent && media.key !== key,
+  )
 }

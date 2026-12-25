@@ -13,8 +13,10 @@ import {
 import {
   CAST_MESSAGE_NAMESPACE,
   parseSenderMessage,
+  parseStartingTracks,
   type ReceiverMessage,
 } from './messages'
+import { applyStartingTracks, withCaptionStyle } from './tracks'
 
 // Every title is HLS with fragmented MP4 pieces. Without these marks Google's older HLS player
 // reads the pieces as transport stream. The start position in the request is left as sent.
@@ -55,11 +57,22 @@ export function startReceiver(cast: CastLibrary): void {
   // library refuses once the receiver has started. So it is made here and kept.
   const logger = cast.debug?.CastDebugLogger.getInstance()
 
-  context
-    .getPlayerManager()
-    .setMessageInterceptor(framework.messages.MessageType.LOAD, (request) =>
-      markAsFmp4(cast, request),
-    )
+  const playerManager = context.getPlayerManager()
+  playerManager.setMessageInterceptor(
+    framework.messages.MessageType.LOAD,
+    (request) => withCaptionStyle(markAsFmp4(cast, request)),
+  )
+  // Google's guide names this event as the place to choose tracks: the playlist is read and
+  // nothing has played yet.
+  playerManager.addEventListener(
+    framework.events.EventType.PLAYER_LOAD_COMPLETE,
+    () => {
+      const custom: { tracks?: unknown } | undefined =
+        playerManager.getMediaInformation()?.customData
+      const tracks = parseStartingTracks(custom?.tracks)
+      if (tracks) applyStartingTracks(playerManager, tracks)
+    },
+  )
 
   context.addCustomMessageListener(
     CAST_MESSAGE_NAMESPACE,

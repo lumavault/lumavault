@@ -20,8 +20,34 @@ export interface FakeLoadRequest {
       images?: Array<{ url: string }>
     }
     customData?: unknown
+    tracks?: FakeTrack[]
   }
   currentTime?: number
+  autoplay?: boolean
+}
+
+// A track as the TV lists it once it has read a playlist.
+export interface FakeTrack {
+  trackId: number
+  type: 'AUDIO' | 'TEXT'
+  name?: string
+  language?: string
+  // The receiver reports roles, though Google's sender types leave them out.
+  roles?: string[]
+}
+
+// The media the TV has loaded, as the object Google's library keeps for it. The library writes
+// the reason the TV dropped it to the same object.
+interface FakeMedia {
+  idleReason: string | null
+  media: FakeLoadRequest['media']
+  activeTrackIds: number[]
+  addUpdateListener: (listener: () => void) => void
+  editTracksInfo: (
+    request: { activeTrackIds: number[] },
+    onSuccess: () => void,
+    onError: () => void,
+  ) => void
 }
 
 // What the TV is playing when a page joins a running cast.
@@ -46,6 +72,9 @@ export interface FakeCastSession {
   loads: FakeLoadRequest[]
   // Makes the TV refuse every load from now on, as it does for a title it cannot play.
   refuseLoads: () => void
+  // Makes the TV take its time over the next load: it drops what it had loaded and has nothing
+  // loaded until the returned function is called.
+  holdLoad: () => () => void
 }
 
 // A stand-in for the two globals Google's sender script defines in Chrome. It keeps what the
@@ -82,22 +111,50 @@ export function fakeCastSender() {
   // What the page asked of the TV through the controller, oldest first.
   const seeks: number[] = []
   const volumes: number[] = []
-  // The media the TV has loaded, as the object Google's library keeps for it. The library writes
-  // the reason the TV dropped it to the same object.
-  let live: { idleReason: string | null } | null = null
+  // The active tracks the page asked the TV for, oldest first.
+  const trackEdits: number[][] = []
+  // The tracks the TV finds in every playlist it loads.
+  let listed: FakeTrack[] = []
+  let live: FakeMedia | null = null
+  let tvUpdatesTracks = () => {}
   const tvReports = (patch: Partial<typeof remote>) => {
     Object.assign(remote, patch)
     for (const listener of [...remoteListeners]) listener()
   }
+  // The audio a TV plays when nobody chose: the first track. No subtitles show.
+  const defaultActiveIds = () =>
+    listed
+      .filter((track) => track.type === 'AUDIO')
+      .slice(0, 1)
+      .map((track) => track.trackId)
   const tvPlays = (
     mediaInfo: FakeLoadRequest['media'],
     seconds: number,
     paused = false,
   ) => {
-    live = { idleReason: null }
+    const updateListeners: Array<() => void> = []
+    const media: FakeMedia = {
+      idleReason: null,
+      media: { ...mediaInfo, tracks: listed },
+      activeTrackIds: defaultActiveIds(),
+      addUpdateListener: (listener) => updateListeners.push(listener),
+      // As in Google's library, the TV answers with a status update, which raises no event on
+      // the remote player.
+      editTracksInfo: (request, onSuccess) => {
+        trackEdits.push(request.activeTrackIds)
+        media.activeTrackIds = request.activeTrackIds
+        for (const listener of [...updateListeners]) listener()
+        onSuccess()
+      },
+    }
+    // The media's own listeners, for a change the TV reports about its tracks alone.
+    tvUpdatesTracks = () => {
+      for (const listener of [...updateListeners]) listener()
+    }
+    live = media
     tvReports({
       isMediaLoaded: true,
-      mediaInfo,
+      mediaInfo: media.media,
       currentTime: seconds,
       duration: FAKE_TV_DURATION_SECONDS,
       isPaused: paused,
@@ -130,6 +187,7 @@ export function fakeCastSender() {
     const sent: unknown[] = []
     const loads: FakeLoadRequest[] = []
     let refusing = false
+    let held: Array<() => void> | null = null
     const receiveText = (text: string) => {
       for (const listener of messageListeners) {
         listener(CAST_MESSAGE_NAMESPACE, text)
@@ -158,14 +216,39 @@ export function fakeCastSender() {
           if (refusing) {
             return Promise.reject(chromeCast.ErrorCode.LOAD_MEDIA_FAILED)
           }
-          tvPlays(request.media, request.currentTime ?? 0)
-          return Promise.resolve(undefined)
+          // A load takes the place of what the TV had, which it drops first.
+          if (live && !live.idleReason) tvUnloads('INTERRUPTED')
+          const play = () =>
+            tvPlays(
+              request.media,
+              request.currentTime ?? 0,
+              request.autoplay === false,
+            )
+          if (!held) {
+            play()
+            return Promise.resolve(undefined)
+          }
+          const waiting = held
+          held = null
+          return new Promise<undefined>((resolve) => {
+            waiting.push(() => {
+              play()
+              resolve(undefined)
+            })
+          })
         },
       },
       {
         loads,
         refuseLoads: () => {
           refusing = true
+        },
+        holdLoad: () => {
+          const waiting: Array<() => void> = []
+          held = waiting
+          return () => {
+            for (const finish of waiting) finish()
+          }
         },
         sent,
         receiveText,
@@ -252,7 +335,11 @@ export function fakeCastSender() {
         metadataType = 0
       },
       LoadRequest: class {
+        autoplay = true
         constructor(public media: FakeLoadRequest['media']) {}
+      },
+      EditTracksInfoRequest: class {
+        constructor(public activeTrackIds: number[]) {}
       },
     },
   }
@@ -271,6 +358,8 @@ export function fakeCastSender() {
     // The positions the page asked the TV to seek to, and the volumes it asked for.
     seeks,
     volumes,
+    // The active tracks the page asked the TV for.
+    trackEdits,
     // Whether the TV is paused and muted, as the page's controls left it.
     tvPaused: () => remote.isPaused,
     tvMuted: () => remote.isMuted,
@@ -324,6 +413,21 @@ export function fakeCastSender() {
         canControlVolume: !fixed,
       })
     },
+    // The TV lists these tracks for every title it loads from now on, and for the one it has
+    // loaded. The first audio track plays and no subtitles show, unless active says otherwise.
+    tvLists(tracks: FakeTrack[], active?: number[]) {
+      listed = tracks
+      if (live && !live.idleReason) {
+        live.media.tracks = tracks
+        live.activeTrackIds = active ?? defaultActiveIds()
+        tvUpdatesTracks()
+      }
+    },
+    // The TV reports other active tracks, as when the receiver or another sender changes them.
+    tvActivates(active: number[]) {
+      if (live) live.activeTrackIds = active
+      tvUpdatesTracks()
+    },
     // Another page connected to the TV loads a title of its own.
     tvLoadsAnother(key: string) {
       tvPlays(mediaOf(key), 0)
@@ -353,6 +457,8 @@ export function fakeCastSender() {
       tvReports({ volumeLevel: 1, isMuted: false, canControlVolume: true })
       seeks.length = 0
       volumes.length = 0
+      trackEdits.length = 0
+      listed = []
       dialog?.resolve()
       dialog = null
     },

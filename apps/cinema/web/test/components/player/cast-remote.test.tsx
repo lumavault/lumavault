@@ -329,7 +329,9 @@ describe('the end of a title on the TV', () => {
 
     await waitFor(() => expect(tv.loads).toHaveLength(2))
     expect(router.state.location.pathname).toBe('/watch/episode/e3')
-    expect(tv.loads[1]!.media.customData).toEqual({ key: 'episodeId:e3' })
+    expect(tv.loads[1]!.media.customData).toMatchObject({
+      key: 'episodeId:e3',
+    })
   })
 
   it('stays on the episode when the cast is stopped before the end', async () => {
