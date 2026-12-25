@@ -211,27 +211,33 @@ export async function castFromServer(
 
 // Loads the title the TV is playing again, up to a new quality cap, where the TV has got to and
 // with the audio and subtitles it has on. Stale when the TV no longer plays the title by the
-// time the server has answered.
-export function recastTitle(
+// time the server has answered. A TV that drops the title for the new load and then refuses it
+// gets the title back up to the old cap.
+export async function recastTitle(
   key: string,
   onCastPlayback: CastPlaybackRequest | undefined,
   cap: QualityTier,
+  oldCap: QualityTier,
 ): Promise<CastLoadResult> {
-  // The TV drops the title for a moment once the load is sent, which is no other title taking
-  // its place.
-  let sent = false
-  return castFromServer(
-    key,
-    onCastPlayback,
-    cap,
-    () => {
-      sent = true
-      return {
-        seconds: media.currentTime,
-        tracks: currentTracks(media.tracks),
-        paused: media.paused,
-      }
-    },
-    () => !sent && media.key !== key,
-  )
+  let start: CastStart | null = null
+  const load = (to: QualityTier) =>
+    castFromServer(
+      key,
+      onCastPlayback,
+      to,
+      () =>
+        (start ??= {
+          seconds: media.currentTime,
+          tracks: currentTracks(media.tracks),
+          paused: media.paused,
+        }),
+      // The TV drops the title for a moment once a load is sent, which is no other title taking
+      // its place.
+      () => !start && media.key !== key,
+    )
+  const result = await load(cap)
+  if (result === 'unplayable' && start && media.key === '' && !media.failed) {
+    await load(oldCap)
+  }
+  return result
 }

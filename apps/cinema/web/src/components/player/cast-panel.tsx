@@ -104,7 +104,7 @@ export function CastPanel({
       return
     }
     setChangingQuality(true)
-    const result = await recastTitle(castKey, onCastPlayback, cap)
+    const result = await recastTitle(castKey, onCastPlayback, cap, qualityCap)
     setChangingQuality(false)
     if (result === 'loaded') {
       onQualityChange(cap)

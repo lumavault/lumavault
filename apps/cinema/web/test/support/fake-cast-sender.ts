@@ -72,6 +72,8 @@ export interface FakeCastSession {
   loads: FakeLoadRequest[]
   // Makes the TV refuse every load from now on, as it does for a title it cannot play.
   refuseLoads: () => void
+  // Makes the TV drop what it had loaded for the next load and then refuse it. Later loads work.
+  failNextLoad: () => void
   // Makes the TV take its time over the next load: it drops what it had loaded and has nothing
   // loaded until the returned function is called.
   holdLoad: () => () => void
@@ -187,6 +189,7 @@ export function fakeCastSender() {
     const sent: unknown[] = []
     const loads: FakeLoadRequest[] = []
     let refusing = false
+    let failingNext = false
     let held: Array<() => void> | null = null
     const receiveText = (text: string) => {
       for (const listener of messageListeners) {
@@ -218,6 +221,10 @@ export function fakeCastSender() {
           }
           // A load takes the place of what the TV had, which it drops first.
           if (live && !live.idleReason) tvUnloads('INTERRUPTED')
+          if (failingNext) {
+            failingNext = false
+            return Promise.reject(chromeCast.ErrorCode.LOAD_MEDIA_FAILED)
+          }
           const play = () =>
             tvPlays(
               request.media,
@@ -242,6 +249,9 @@ export function fakeCastSender() {
         loads,
         refuseLoads: () => {
           refusing = true
+        },
+        failNextLoad: () => {
+          failingNext = true
         },
         holdLoad: () => {
           const waiting: Array<() => void> = []

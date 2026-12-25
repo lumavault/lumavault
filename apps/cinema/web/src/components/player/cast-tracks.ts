@@ -16,9 +16,13 @@ import {
   loadSubtitlePreference,
   resolveRegularTrack,
   saveSubtitlePreference,
-  withEnabled,
+  withPick,
 } from './subtitle-prefs'
-import { baseLanguage, formatAudioTrackLabel } from './track-labels'
+import {
+  baseLanguage,
+  canonicalLanguage,
+  formatAudioTrackLabel,
+} from './track-labels'
 import {
   isForeignAudio,
   preferredAudioLanguage,
@@ -146,25 +150,25 @@ export function chooseTvSubtitles(
   trackId: string | null,
 ): number[] {
   const track = tracks.text.find((item) => String(item.id) === trackId)
-  const pref = loadSubtitlePreference()
-  const foreignAudio = isForeignAudio(
-    activeOf(tracks, tracks.audio)?.language ?? '',
-  )
   saveSubtitlePreference(
-    withEnabled(
-      pref,
-      track !== undefined && !track.forced,
-      track?.language || pref.language,
-      foreignAudio,
+    withPick(
+      loadSubtitlePreference(),
+      track ? { language: track.language, isForced: track.forced } : null,
+      isForeignAudio(activeOf(tracks, tracks.audio)?.language ?? ''),
     ),
   )
   return activeIdsWith(tracks, tracks.text, track?.id ?? null)
 }
 
-// The active tracks once the viewer presses the subtitle shortcut: off when subtitles show, else
-// on in the remembered language.
+// The active tracks once the viewer presses the subtitle shortcut, as the shortcut works in the
+// browser: off when full subtitles show, else on in the remembered language.
 export function toggleTvSubtitles(tracks: TvTracks): number[] {
-  if (activeOf(tracks, tracks.text)) {
+  const active = activeOf(tracks, tracks.text)
+  // A forced track showing counts as subtitles off, unless the TV lists nothing fuller.
+  if (
+    active &&
+    (!active.forced || tracks.text.every((track) => track.forced))
+  ) {
     return chooseTvSubtitles(tracks, null)
   }
   const foreignAudio = isForeignAudio(
@@ -211,7 +215,10 @@ export function preferredTracks(
   const audio = baseLanguage(language)
   return {
     audio: audio ? { language: audio } : null,
-    text: subtitles.enabled ? { language: subtitles.language ?? '' } : null,
+    // The remembered tag may be a file's raw one, and the TV lists canonical tags.
+    text: subtitles.enabled
+      ? { language: canonicalLanguage(subtitles.language) }
+      : null,
   }
 }
 

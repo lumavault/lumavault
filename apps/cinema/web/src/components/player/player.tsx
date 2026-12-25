@@ -307,6 +307,8 @@ export function Player({
         startAtSecondsRef.current = seconds
       }
       wantsPlayRef.current = !paused
+      // The panel may have changed the remembered subtitles.
+      subtitles.reloadPreference()
       // The quality was changed on the TV, and the browser's stream is still the old one.
       if (qualityCap !== playingCapRef.current) {
         void reload()

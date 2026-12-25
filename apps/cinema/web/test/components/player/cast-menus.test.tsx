@@ -324,6 +324,17 @@ describe('the subtitle menu while casting', () => {
     expect(sender.trackEdits[1]).toEqual([ENGLISH.trackId])
   })
 
+  it('turns full subtitles on with the C key while only a forced track shows', async () => {
+    rememberSubtitles(false, 'en')
+    await cast()
+    act(() => sender.tvActivates([ENGLISH.trackId, FORCED_SUBS.trackId]))
+
+    fireEvent.keyDown(window, { key: 'c' })
+
+    expect(sender.trackEdits).toEqual([[ENGLISH.trackId, ENGLISH_SUBS.trackId]])
+    expect(rememberedSubtitles()).toMatchObject({ enabled: true })
+  })
+
   it('has no subtitle menu or shortcut when the TV lists no subtitles', async () => {
     await cast([ENGLISH, FRENCH])
 
@@ -363,6 +374,15 @@ describe('the audio and subtitles a cast starts with', () => {
     expect(startingTracks(tv.loads[0]!)).toEqual({
       audio: { language: 'fr' },
       text: { language: 'en' },
+    })
+  })
+
+  it("asks for subtitles by the canonical tag when a file's raw one was remembered", async () => {
+    rememberSubtitles(true, 'spa')
+    const { tv } = await cast()
+
+    expect(startingTracks(tv.loads[0]!)).toMatchObject({
+      text: { language: 'es' },
     })
   })
 
@@ -501,6 +521,37 @@ describe('the quality menu while casting', () => {
     ).toBeInTheDocument()
     expect(tv.loads).toHaveLength(1)
     expect(window.localStorage.getItem(QUALITY_CAP_STORAGE_KEY)).toBeNull()
+    await openQuality()
+    expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toBeChecked()
+  })
+
+  it('puts the title back as it was when the TV drops it and then refuses the new quality', async () => {
+    const { tv, getPlayback } = await cast()
+    act(() => {
+      sender.tvActivates([FRENCH.trackId])
+      sender.tvAt(1800)
+    })
+    tv.failNextLoad()
+
+    await pickQuality('720p')
+
+    expect(
+      await screen.findByText("Couldn't change the quality"),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(tv.loads).toHaveLength(3))
+    expect(tvRequests(getPlayback).map(capOf)).toEqual([UHD, HD, UHD])
+    expect(tv.loads[2]).toMatchObject({
+      media: {
+        customData: {
+          tracks: { audio: { language: 'fr', name: 'French' }, text: null },
+        },
+      },
+      currentTime: 1800,
+    })
+    expect(window.localStorage.getItem(QUALITY_CAP_STORAGE_KEY)).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Quality' })).toBeEnabled(),
+    )
     await openQuality()
     expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toBeChecked()
   })

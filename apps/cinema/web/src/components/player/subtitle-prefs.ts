@@ -58,6 +58,21 @@ export function withEnabled(
     : { ...pref, language, enabled }
 }
 
+// The preference once the viewer picks a track, or Off with null. A full track turns subtitles on
+// for the audio playing and anything else turns them off, and the language follows the track.
+export function withPick(
+  pref: SubtitlePreference,
+  track: { language: string; isForced: boolean } | null,
+  foreignAudio: boolean,
+): SubtitlePreference {
+  return withEnabled(
+    pref,
+    track !== null && !track.isForced,
+    track?.language || pref.language,
+    foreignAudio,
+  )
+}
+
 export function loadSubtitlePreference(): SubtitlePreference {
   try {
     const raw = window.localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY)
