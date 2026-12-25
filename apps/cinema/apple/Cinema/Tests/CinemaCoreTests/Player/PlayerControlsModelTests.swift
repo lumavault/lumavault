@@ -18,17 +18,25 @@ struct PlayerControlsModelTests {
     @Test func controlsHideAfterAQuietDelayWhilePlaying() {
         let model = playingModel()
         #expect(model.isVisible)
-        model.quietDelayElapsed()
+        model.quietDelayElapsed(for: model.activityID)
         #expect(!model.isVisible)
     }
 
     @Test func activityShowsTheControlsAndRestartsTheDelay() {
         let model = playingModel()
-        model.quietDelayElapsed()
+        model.quietDelayElapsed(for: model.activityID)
         let before = model.activityID
         model.noteActivity()
         #expect(model.isVisible)
         #expect(model.activityID != before)
+    }
+
+    @Test func aDelayFromBeforeTheLatestActivityHidesNothing() {
+        let model = playingModel()
+        let earlier = model.activityID
+        model.noteActivity()
+        model.quietDelayElapsed(for: earlier)
+        #expect(model.isVisible)
     }
 
     @Test func aTapHidesShowingControlsAndShowsHiddenOnes() {
@@ -42,7 +50,7 @@ struct PlayerControlsModelTests {
     @Test func controlsStayUpWhilePaused() {
         let model = playingModel()
         model.playbackChanged(isPlaying: false, isWaitingForData: false)
-        model.quietDelayElapsed()
+        model.quietDelayElapsed(for: model.activityID)
         #expect(model.isVisible)
         model.toggleVisibility()
         #expect(model.isVisible)
@@ -51,33 +59,33 @@ struct PlayerControlsModelTests {
     @Test func controlsStayUpWhileScrubbing() {
         let model = playingModel()
         model.beginScrub()
-        model.quietDelayElapsed()
+        model.quietDelayElapsed(for: model.activityID)
         #expect(model.isVisible)
     }
 
     @Test func controlsStayUpWhileAMenuIsOpen() {
         let model = playingModel()
         model.setMenuOpen(true)
-        model.quietDelayElapsed()
+        model.quietDelayElapsed(for: model.activityID)
         #expect(model.isVisible)
     }
 
     @Test func controlsStayUpWhileVoiceOverOrSwitchControlIsOn() {
         let model = playingModel()
         model.setAssistiveTechnologyOn(true)
-        model.quietDelayElapsed()
+        model.quietDelayElapsed(for: model.activityID)
         #expect(model.isVisible)
     }
 
     @Test func controlsHeldOpenStayForTheDelayOnceReleased() {
         let model = playingModel()
         model.playbackChanged(isPlaying: false, isWaitingForData: false)
-        model.quietDelayElapsed()
+        model.quietDelayElapsed(for: model.activityID)
         let before = model.activityID
         model.playbackChanged(isPlaying: true, isWaitingForData: false)
         #expect(model.isVisible)
         #expect(model.activityID != before)
-        model.quietDelayElapsed()
+        model.quietDelayElapsed(for: model.activityID)
         #expect(!model.isVisible)
     }
 
@@ -140,6 +148,14 @@ struct PlayerControlsModelTests {
         model.streamReady(positionMs: 124_800, durationMs: 600_000)
         #expect(model.shownPositionMs == 124_800)
         #expect(!model.isLoadingStream)
+    }
+
+    @Test func aReloadDuringASeekHoldsWhereTheNewStreamStarts() {
+        let model = playingModel()
+        model.seekStarted(toMs: 300_000)
+        model.streamWillLoad(continuesPlayback: true, startMs: 60_500, durationMs: 0)
+        #expect(model.shownPositionMs == 60_500)
+        #expect(model.durationMs == 600_000)
     }
 
     @Test func skipAndScrubDoNothingUntilTheNewStreamIsReady() {

@@ -69,8 +69,10 @@ public final class PlayerControlsModel {
         }
     }
 
-    // The hide delay passed with no activity since.
-    public func quietDelayElapsed() {
+    // The hide delay that started at this activity passed. Ignored when there was activity
+    // since, which has its own delay.
+    public func quietDelayElapsed(for activityID: Int) {
+        guard activityID == self.activityID else { return }
         isShownByActivity = false
     }
 
@@ -108,11 +110,15 @@ public final class PlayerControlsModel {
         }
     }
 
-    // A stream that carries on from the current one keeps the shown position and duration. Any
-    // other starts at startMs, with the duration the server gave or zero when it gave none.
+    // A stream that carries on from the current one keeps the shown position and duration,
+    // unless a seek was under way: the new stream starts at startMs, not where the seek was
+    // going. Any other starts at startMs, with the duration the server gave or zero when it
+    // gave none.
     public func streamWillLoad(continuesPlayback: Bool, startMs: UInt64, durationMs: UInt64) {
         if continuesPlayback {
-            positionMs = seekTargetMs ?? positionMs
+            if seekTargetMs != nil {
+                positionMs = startMs
+            }
         } else {
             positionMs = startMs
             self.durationMs = durationMs
