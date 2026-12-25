@@ -16,6 +16,8 @@ export interface CastState {
   // Chrome can cast here and Google's library is ready, so the Cast button shows.
   available: boolean
   connected: boolean
+  // This page joined a cast that was already running, rather than starting it.
+  joined: boolean
   // The connected TV's name, empty when none is connected.
   deviceName: string
   // What the connected TV plays. Null until the TV answers, or is given up on and taken to
@@ -26,6 +28,7 @@ export interface CastState {
 export const CAST_OFF: CastState = {
   available: false,
   connected: false,
+  joined: false,
   deviceName: '',
   abilities: null,
 }
@@ -104,7 +107,7 @@ export function watchCast(
     asking = undefined
   }
 
-  const connect = (session: CastSession) => {
+  const connect = (session: CastSession, joined: boolean) => {
     stopAsking()
     connected = session
     session.addMessageListener(
@@ -120,6 +123,7 @@ export function watchCast(
     )
     update({
       connected: true,
+      joined,
       deviceName: deviceNameOf(session),
       abilities: null,
     })
@@ -143,7 +147,7 @@ export function watchCast(
   const disconnect = () => {
     stopAsking()
     connected = null
-    update({ connected: false, deviceName: '', abilities: null })
+    update({ connected: false, joined: false, deviceName: '', abilities: null })
   }
 
   context.setOptions({
@@ -155,8 +159,10 @@ export function watchCast(
     (event: SessionStateEvent) => {
       switch (event.sessionState) {
         case SessionState.SESSION_STARTED:
+          connect(event.session, false)
+          break
         case SessionState.SESSION_RESUMED:
-          connect(event.session)
+          connect(event.session, true)
           break
         case SessionState.SESSION_START_FAILED:
           disconnect()

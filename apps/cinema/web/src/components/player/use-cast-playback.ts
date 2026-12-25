@@ -43,6 +43,10 @@ export interface CastPlayback {
 
 type Phase = 'local' | 'starting' | 'casting'
 
+// The connections a player on this page has had its title on. They outlive one player, so the
+// next title the viewer opens on this page goes to the TV too.
+const playedOn = new WeakSet<CastSession>()
+
 // Moves a player's title to the TV while one is connected, and back when the cast ends. A player
 // that opens while the TV already plays its title joins that cast instead of starting it over.
 export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
@@ -59,8 +63,8 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
       aliveRef.current = false
     }
   }, [])
-  // The session this player has answered, by starting, joining or failing. Each connection is
-  // answered once, so two pages with different titles never take the TV from each other in turn.
+  // The session this player has had its turn on, by starting, joining or failing. Each connection
+  // gets one turn, so two pages with different titles never take the TV from each other in turn.
   const answeredRef = React.useRef<CastSession | null>(null)
   // Where the TV last was in this title.
   const lastRef = React.useRef<{ seconds: number; paused: boolean } | null>(
@@ -68,13 +72,19 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
   )
 
   const { castKey } = options
-  const { deviceName, abilities } = cast
+  const { deviceName, abilities, joined } = cast
   const connected = cast.connected && castKey !== undefined
 
   React.useEffect(() => {
     const enter = (next: Phase) => {
       phaseRef.current = next
       setPhase(next)
+    }
+    const watchOnTv = (session: CastSession) => {
+      playedOn.add(session)
+      answeredRef.current = session
+      enter('casting')
+      optionsRef.current.onStart()
     }
     const leave = (paused: boolean) => {
       const last = lastRef.current
@@ -108,16 +118,17 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
         fail(cannotPlay)
         return
       }
-      if (stale()) return
+      // Another page may have put this very title on the TV meanwhile, which this one then joined.
+      const superseded = () => stale() || phaseRef.current !== 'starting'
+      if (superseded()) return
       try {
         await castTitle(key, title, optionsRef.current.getPosition())
       } catch {
         fail(cannotPlay)
         return
       }
-      if (stale()) return
-      enter('casting')
-      optionsRef.current.onStart()
+      if (superseded()) return
+      watchOnTv(session)
     }
 
     const session = connected ? currentCastSession() : null
@@ -135,24 +146,33 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
       lastRef.current = { seconds: media.currentTime, paused: media.paused }
     }
     if (phaseRef.current === 'casting') {
-      // Another page put a different title on the TV, so this one goes back to the browser,
-      // paused, rather than play beside the TV.
-      if (lastRef.current && media.key !== '' && !ours) leave(true)
+      if (!lastRef.current || ours) return
+      if (media.failed) {
+        // The TV took the title and then gave up on it, so the browser plays on from there.
+        toast.error(`${deviceName} can't play this title`)
+        leave(false)
+      } else if (media.key !== '') {
+        // Another page put a different title on the TV, so this one goes back to the browser,
+        // paused, rather than play beside the TV.
+        leave(true)
+      }
+      return
+    }
+    // The TV plays this title already, started by this page before a reload or by another page.
+    if (ours) {
+      watchOnTv(session)
       return
     }
     if (answeredRef.current === session) return
-    if (ours) {
-      answeredRef.current = session
-      enter('casting')
-      optionsRef.current.onStart()
-      return
-    }
+    // A cast this page was only joined to, and has not played on, is another page's. Without
+    // this, every open Cinema tab would put its own title on the TV when one of them connects.
+    if (joined && !playedOn.has(session)) return
     enter('starting')
     // The session fills these in once the TV answers or is given up on.
     if (!abilities) return
     answeredRef.current = session
     void start(session, castKey, abilities)
-  }, [connected, castKey, abilities, deviceName, media])
+  }, [connected, joined, castKey, abilities, deviceName, media])
 
   return {
     starting: phase === 'starting',

@@ -5,6 +5,7 @@ import type { ReceiverAbilities } from '#/receiver/messages'
 import type { PlaybackCapabilitiesInit } from './capabilities'
 import type {
   CastMediaInfo,
+  CastMediaSession,
   CastSender,
   CastSession,
   RemotePlayer,
@@ -20,12 +21,15 @@ export interface CastMedia {
   // Seconds into the title.
   currentTime: number
   paused: boolean
+  // Nothing is loaded because the TV gave up on the last title with an error.
+  failed: boolean
 }
 
 export const NO_CAST_MEDIA: CastMedia = {
   key: '',
   currentTime: 0,
   paused: false,
+  failed: false,
 }
 
 // A title to start on the TV.
@@ -89,23 +93,33 @@ export function watchCastMedia(
 ): CastRemote {
   const { RemotePlayer, RemotePlayerController, RemotePlayerEventType } =
     sender.framework
+  const context = sender.framework.CastContext.getInstance()
+  const { IdleReason } = sender.chromeCast.media
   const player = new RemotePlayer()
   const controller = new RemotePlayerController(player)
   let media = NO_CAST_MEDIA
+  // The media the TV last had loaded. Google's library keeps writing to the object after the TV
+  // drops it, which is where the reason for dropping it shows.
+  let last: CastMediaSession | null = null
   controller.addEventListener(RemotePlayerEventType.ANY_CHANGE, () => {
-    const next =
-      player.isMediaLoaded && player.mediaInfo
-        ? {
-            key: keyOf(player.mediaInfo),
-            currentTime: player.currentTime,
-            paused: player.isPaused,
-          }
-        : NO_CAST_MEDIA
+    let next: CastMedia
+    if (player.isMediaLoaded && player.mediaInfo) {
+      last = context.getCurrentSession()?.getMediaSession() ?? last
+      next = {
+        key: keyOf(player.mediaInfo),
+        currentTime: player.currentTime,
+        paused: player.isPaused,
+        failed: false,
+      }
+    } else {
+      next = { ...NO_CAST_MEDIA, failed: last?.idleReason === IdleReason.ERROR }
+    }
     // One update from the TV changes several fields, each with its own event.
     if (
       next.key === media.key &&
       next.currentTime === media.currentTime &&
-      next.paused === media.paused
+      next.paused === media.paused &&
+      next.failed === media.failed
     ) {
       return
     }

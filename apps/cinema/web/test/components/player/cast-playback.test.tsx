@@ -256,21 +256,24 @@ describe('starting a cast', () => {
     expect(tv.loads[0]!.currentTime).toBe(90)
   })
 
-  it('puts its title on a TV that is playing something else', async () => {
-    const { video } = await open()
-    loadVideo(video)
-    playTo(video, 30)
-
+  it('puts the next title the viewer opens on the TV, in place of the one it plays', async () => {
+    const first = await open()
     const tv = sender.rejoin('Living Room TV', {
-      key: 'movieId:other',
+      key: 'movieId:m1',
       seconds: 400,
     })
     tv.receive({ type: 'abilities', abilities: TV_4K })
     await screen.findByText('Playing on Living Room TV')
+    first.unmount()
+    sender.tvLoadsAnother('movieId:other')
 
-    expect(tv.loads).toHaveLength(1)
+    renderPlayer(moviePlayback, '/watch/movie/m1')
+    await waitFor(() => expect(tv.loads).toHaveLength(1))
+
     expect(tv.loads[0]!.media.customData).toEqual({ key: 'movieId:m1' })
-    expect(tv.loads[0]!.currentTime).toBe(30)
+    expect(
+      await screen.findByText('Playing on Living Room TV'),
+    ).toBeInTheDocument()
   })
 
   it('does not count down to the next episode while the TV plays', async () => {
@@ -391,7 +394,63 @@ describe('joining a running cast', () => {
   })
 })
 
+describe('a cast that another tab started', () => {
+  it('is left to that tab when it plays another title', async () => {
+    const { video, getPlayback } = await open()
+    loadVideo(video)
+    playTo(video, 30)
+    const pause = vi.spyOn(video, 'pause')
+
+    const tv = sender.rejoin('Living Room TV', {
+      key: 'movieId:other',
+      seconds: 400,
+    })
+    tv.receive({ type: 'abilities', abilities: TV_4K })
+    await act(afterAMoment)
+
+    expect(tv.loads).toEqual([])
+    expect(tvRequests(getPlayback)).toEqual([])
+    expect(pause).not.toHaveBeenCalled()
+    expect(video).toBeInTheDocument()
+    expect(screen.queryByText(/Playing on/)).toBeNull()
+  })
+
+  it('is left alone when the TV has not said what it plays yet', async () => {
+    const { video, getPlayback } = await open()
+    loadVideo(video)
+
+    const tv = sender.rejoin('Living Room TV')
+    tv.receive({ type: 'abilities', abilities: TV_4K })
+    await act(afterAMoment)
+    expect(tv.loads).toEqual([])
+    expect(tvRequests(getPlayback)).toEqual([])
+
+    // The TV's title arrives after its abilities, and it is this page's.
+    act(() => sender.tvLoadsAnother('movieId:m1'))
+
+    expect(
+      await screen.findByText('Playing on Living Room TV'),
+    ).toBeInTheDocument()
+    expect(tv.loads).toEqual([])
+  })
+})
+
 describe('a TV that cannot play the title', () => {
+  it('says so and plays on in the browser when the TV gives up after taking the title', async () => {
+    await castMovie(754)
+    act(() => sender.tvAt(760))
+    play.mockClear()
+
+    act(() => sender.tvFails())
+
+    expect(
+      await screen.findByText("Living Room TV can't play this title"),
+    ).toBeInTheDocument()
+    const video = await videoBackInBrowser()
+    expect(video.currentTime).toBe(760)
+    expect(play).toHaveBeenCalled()
+  })
+
   it('says so and plays on in the browser when the server has no version for the TV', async () => {
     const { video } = await open(async (req) => {
       if (!isForTv(req)) return moviePlayback(req)

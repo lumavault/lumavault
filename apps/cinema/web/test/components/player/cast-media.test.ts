@@ -171,9 +171,9 @@ describe('watchCastMedia', () => {
     sender.tvAt(501, true)
 
     expect(changes).toEqual([
-      { key: 'movieId:m1', currentTime: 500, paused: false },
-      { key: 'movieId:m1', currentTime: 501, paused: false },
-      { key: 'movieId:m1', currentTime: 501, paused: true },
+      { key: 'movieId:m1', currentTime: 500, paused: false, failed: false },
+      { key: 'movieId:m1', currentTime: 501, paused: false, failed: false },
+      { key: 'movieId:m1', currentTime: 501, paused: true, failed: false },
     ])
   })
 
@@ -192,6 +192,24 @@ describe('watchCastMedia', () => {
     sender.rejoin('Living Room TV', { key: 'movieId:m1', seconds: 500 })
 
     sender.tvUnloads()
+
+    expect(changes.at(-1)).toEqual(NO_CAST_MEDIA)
+  })
+
+  it('says so when the TV gives up on the title with an error', () => {
+    const { sender, changes } = watch()
+    sender.rejoin('Living Room TV', { key: 'movieId:m1', seconds: 500 })
+
+    sender.tvFails()
+
+    expect(changes.at(-1)).toEqual({ ...NO_CAST_MEDIA, failed: true })
+  })
+
+  it('does not call the end of a cast a failure', () => {
+    const { sender, changes } = watch()
+    sender.rejoin('Living Room TV', { key: 'movieId:m1', seconds: 500 })
+
+    sender.stop()
 
     expect(changes.at(-1)).toEqual(NO_CAST_MEDIA)
   })

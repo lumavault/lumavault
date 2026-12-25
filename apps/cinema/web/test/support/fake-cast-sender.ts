@@ -68,6 +68,9 @@ export function fakeCastSender() {
     isPaused: false,
   }
   const remoteListeners: Array<() => void> = []
+  // The media the TV has loaded, as the object Google's library keeps for it. The library writes
+  // the reason the TV dropped it to the same object.
+  let live: { idleReason: string | null } | null = null
   const tvReports = (patch: Partial<typeof remote>) => {
     Object.assign(remote, patch)
     for (const listener of [...remoteListeners]) listener()
@@ -77,6 +80,7 @@ export function fakeCastSender() {
     seconds: number,
     paused = false,
   ) => {
+    live = { idleReason: null }
     tvReports({
       isMediaLoaded: true,
       mediaInfo,
@@ -84,7 +88,8 @@ export function fakeCastSender() {
       isPaused: paused,
     })
   }
-  const tvUnloads = () => {
+  const tvUnloads = (idleReason = 'FINISHED') => {
+    if (live) live.idleReason = idleReason
     tvReports({
       isMediaLoaded: false,
       mediaInfo: undefined,
@@ -129,6 +134,7 @@ export function fakeCastSender() {
           }
         },
         getCastDevice: () => ({ friendlyName: deviceName }),
+        getMediaSession: () => (live && !live.idleReason ? live : null),
         // As in Google's library, the promise settles once the TV has answered, and a refused
         // load rejects with an error code.
         loadMedia: (request: FakeLoadRequest) => {
@@ -154,6 +160,7 @@ export function fakeCastSender() {
 
   const context = {
     setOptions: vi.fn(),
+    getCurrentSession: () => session,
     addEventListener: (_type: string, listener: SessionListener) => {
       listeners.push(listener)
     },
@@ -199,6 +206,12 @@ export function fakeCastSender() {
       constructor(public url: string) {}
     },
     media: {
+      IdleReason: {
+        CANCELLED: 'CANCELLED',
+        INTERRUPTED: 'INTERRUPTED',
+        FINISHED: 'FINISHED',
+        ERROR: 'ERROR',
+      },
       MediaInfo: class {
         constructor(
           public contentId: string,
@@ -252,7 +265,8 @@ export function fakeCastSender() {
       dialog = null
       return session
     },
-    // A freshly loaded page finds the cast it started before, and what the TV is playing.
+    // Chrome joins this page to a running cast, and to what the TV is playing: a freshly loaded
+    // page finding the cast it started before, or another tab's cast reaching this one.
     rejoin(deviceName: string, playing?: FakePlaying): FakeCastSession {
       session = makeSession(deviceName)
       if (playing) {
@@ -270,7 +284,9 @@ export function fakeCastSender() {
       tvPlays(mediaOf(key), 0)
     },
     // The TV drops what it had loaded, as when a title ends.
-    tvUnloads,
+    tvUnloads: () => tvUnloads(),
+    // The TV gives up on what it had loaded, as when it cannot decode the title after all.
+    tvFails: () => tvUnloads('ERROR'),
     // The viewer closes Chrome's dialog without picking a TV.
     closeDialog() {
       failStart(chromeCast.ErrorCode.CANCEL)
@@ -287,7 +303,7 @@ export function fakeCastSender() {
       emit(framework.SessionState.SESSION_ENDED)
       session = null
       // Google's remote player forgets the media only after the session events.
-      tvUnloads()
+      tvUnloads('CANCELLED')
       dialog?.resolve()
       dialog = null
     },

@@ -530,7 +530,7 @@ export function Player({
       <CastPanel
         deviceName={cast.deviceName}
         heading={heading}
-        nowPlaying={nowPlaying}
+        showHeading={nowPlaying !== undefined}
       />
     )
   }

@@ -1,7 +1,6 @@
 import { CastIcon } from 'lucide-react'
 
 import { CastButton } from './cast-button'
-import type { NowPlaying } from './player-controls'
 import { PlayerBackButton } from './player-message'
 
 // Takes the video's place while the title plays on a TV. The Cast button opens Chrome's dialog,
@@ -9,11 +8,13 @@ import { PlayerBackButton } from './player-message'
 export function CastPanel({
   deviceName,
   heading,
-  nowPlaying,
+  showHeading,
 }: {
   deviceName: string
+  // What is playing, read out as the page's heading.
   heading: string
-  nowPlaying: NowPlaying | undefined
+  // False when the heading names no title.
+  showHeading: boolean
 }) {
   return (
     <main className="relative flex h-svh w-full flex-col items-center justify-center gap-3 bg-black px-6 text-center">
@@ -24,10 +25,8 @@ export function CastPanel({
       <p role="status" className="text-xl font-semibold text-balance">
         Playing on {deviceName}
       </p>
-      {nowPlaying ? (
-        <p className="text-base text-pretty text-white/70">
-          {[nowPlaying.title, nowPlaying.detail].filter(Boolean).join(' ')}
-        </p>
+      {showHeading ? (
+        <p className="text-base text-pretty text-white/70">{heading}</p>
       ) : null}
     </main>
   )

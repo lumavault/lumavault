@@ -74,6 +74,7 @@ describe('watchCast', () => {
     expect(state()).toEqual({
       available: true,
       connected: true,
+      joined: false,
       deviceName: 'Living Room TV',
       abilities: null,
     })
@@ -162,6 +163,7 @@ describe('watchCast', () => {
 
     expect(state()).toMatchObject({
       connected: true,
+      joined: true,
       deviceName: 'Bedroom TV',
     })
     expect(tv.sent).toEqual([{ type: 'getAbilities' }])
