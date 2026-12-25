@@ -14,7 +14,7 @@ public enum PlayerControlsConstants {
     public static let skipIntervalMs: Int64 = 10_000
     // Where the system draws captions while the controls cover the bottom of the picture, as
     // a share of the picture's height from its top.
-    public static let liftedCaptionLinePercent = 68
+    public static let liftedCaptionLinePercent = 58
     // Two taps on the picture this close together are a double tap.
     public static let doubleTapWindow: Duration = .milliseconds(300)
     // How far down, in points, a drag on the picture must go to close the player.
