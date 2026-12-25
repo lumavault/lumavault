@@ -179,6 +179,96 @@ struct SubtitleTests {
         #expect(rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: false) == .chosen(Self.english))
     }
 
+    @Test func menuListsOffAutoAndOneRowPerLanguage() {
+        let menu = SubtitleMenuRows(
+            tracks: [Self.englishForced, Self.english, Self.spanish, Self.englishUS, Self.untagged],
+            selection: .automatic
+        )
+
+        // Forced tracks get no row, and a second track in a language shares the first one's.
+        #expect(menu.rows == [.off, .automatic, .track(Self.english), .track(Self.spanish), .track(Self.untagged)])
+        #expect(menu.checked == .automatic)
+        #expect(menu.rows.map(\.selection) == [
+            .chosen(nil), .automatic, .chosen(Self.english), .chosen(Self.spanish), .chosen(Self.untagged),
+        ])
+
+        // Tracks with no language each keep their own row.
+        let other = SubtitleOption(name: "Signs", language: "", isForced: false)
+        #expect(SubtitleMenuRows(tracks: [Self.untagged, other]).rows == [
+            .off, .automatic, .track(Self.untagged), .track(other),
+        ])
+    }
+
+    @Test func menuChecksTheRowThatIsPlaying() {
+        let tracks = [Self.englishForced, Self.english, Self.spanish, Self.englishUS]
+
+        #expect(SubtitleMenuRows(tracks: tracks, selection: .chosen(nil)).checked == .off)
+        #expect(SubtitleMenuRows(tracks: tracks, selection: .chosen(Self.spanish)).checked == .track(Self.spanish))
+        // A track that shares a language's row checks that row.
+        #expect(SubtitleMenuRows(tracks: tracks, selection: .chosen(Self.englishUS)).checked == .track(Self.english))
+        // A forced track has no row to check.
+        #expect(SubtitleMenuRows(tracks: tracks, selection: .chosen(Self.englishForced)).checked == nil)
+    }
+
+    @Test func menuIsEmptyWithNothingToChoose() {
+        #expect(SubtitleMenuRows().rows.isEmpty)
+        #expect(SubtitleMenuRows(tracks: [Self.englishForced], selection: .automatic).rows.isEmpty)
+    }
+
+    @Test func aPickInTheAppsMenuIsRememberedLikeOneInTheSystems() throws {
+        let (preference, defaults, suite) = try makePreference()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var rules = SubtitleRules(preference: preference)
+        _ = rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: false)
+
+        rules.viewerChose(.chosen(Self.spanish))
+        #expect(rules.selection == .chosen(Self.spanish))
+        #expect(preference.preferredTrack(in: Self.tracks, foreignAudio: true) == Self.spanish)
+        // The player reporting the same pick changes nothing, and audio switches leave it alone.
+        rules.playerChanged(to: .chosen(Self.spanish))
+        #expect(rules.audioChanged(to: "en") == nil)
+
+        // Auto is not a choice to remember. The stale selection the player reports before the
+        // system takes over is not saved either.
+        rules.viewerChose(.automatic)
+        rules.playerChanged(to: .chosen(Self.english))
+        rules.playerChanged(to: .automatic)
+        #expect(rules.selection == .automatic)
+        #expect(preference.language == nil)
+
+        // Off is remembered, and carries to a refresh of the same title.
+        rules.viewerChose(.chosen(nil))
+        #expect(rules.start(tracks: Self.tracks, audioLanguage: "en", sameTitle: true) == .chosen(nil))
+    }
+
+    @Test func aReportThatMatchesThePickIsThePickWhereOnlyTheAppPicks() throws {
+        let (preference, defaults, suite) = try makePreference()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var rules = SubtitleRules(preference: preference)
+        _ = rules.start(tracks: Self.tracks, audioLanguage: "en", sameTitle: false)
+
+        // The player says the system is choosing while the picked track is the system's own choice.
+        rules.viewerChose(.chosen(Self.english))
+        rules.playerReported(playing: .chosen(Self.english), systemChoosing: true, onlyAppPicks: true)
+        #expect(rules.selection == .chosen(Self.english))
+        // Off is kept the same way.
+        rules.viewerChose(.chosen(nil))
+        rules.playerReported(playing: .chosen(nil), systemChoosing: true, onlyAppPicks: true)
+        #expect(rules.selection == .chosen(nil))
+
+        // Another track under the system's choice is the system choosing.
+        rules.playerReported(playing: .chosen(Self.spanish), systemChoosing: true, onlyAppPicks: true)
+        #expect(rules.selection == .automatic)
+
+        // A report without the system choosing is the track playing.
+        rules.playerReported(playing: .chosen(Self.spanish), systemChoosing: false, onlyAppPicks: true)
+        #expect(rules.selection == .chosen(Self.spanish))
+
+        // Where the system's own menu picks too, the report is taken as given.
+        rules.playerReported(playing: .chosen(Self.spanish), systemChoosing: true, onlyAppPicks: false)
+        #expect(rules.selection == .automatic)
+    }
+
     private func makePreference() throws -> (SubtitlePreference, UserDefaults, String) {
         let suite = "subtitle-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
