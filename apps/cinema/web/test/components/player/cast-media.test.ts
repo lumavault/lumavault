@@ -329,6 +329,16 @@ describe('tvTarget', () => {
     expect(sender.tvMuted()).toBe(false)
   })
 
+  it('turns a silent TV up one step when asked to unmute it', () => {
+    const { sender, target } = playing(500)
+    sender.tvVolume(0)
+
+    target.toggleMute()
+
+    expect(sender.tvMuted()).toBe(false)
+    expect(sender.volumes).toEqual([0.1])
+  })
+
   it('unmutes a muted TV when the volume is raised', () => {
     const { sender, target } = playing(500)
     sender.tvVolume(0.5, { muted: true })

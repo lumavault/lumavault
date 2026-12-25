@@ -277,6 +277,19 @@ describe('watch progress while casting', () => {
     expect(reports[0]!.positionMs).toBe(1_300_000n)
   })
 
+  it('saves nothing while the TV names the start of the title', async () => {
+    const { reports } = await cast(754)
+
+    // A TV that has not yet moved to where the viewer was.
+    act(() => sender.tvAt(0))
+    act(() => sender.stop())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    expect(reports.map((report) => report.positionMs)).toEqual([754_000n])
+  })
+
   it('saves the title as watched to the end when it ends on the TV', async () => {
     const { reports } = await cast(754)
     act(() => sender.tvAt(7190))

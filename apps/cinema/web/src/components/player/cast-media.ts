@@ -196,10 +196,18 @@ export function tvTarget(getRemote: () => CastRemote | null): PlaybackTarget {
       const level = player.isMuted ? 0 : player.volumeLevel
       setVolume(level + direction * VOLUME_STEP)
     },
-    toggleMute: () =>
+    toggleMute: () => {
+      const player = getRemote()?.player
+      // A TV turned all the way down is silent without being muted, and the button then offers
+      // to unmute it. One step up is the quietest way to do that.
+      if (player && !player.isMuted && player.volumeLevel === 0) {
+        setVolume(VOLUME_STEP)
+        return
+      }
       act(({ player, controller }) => {
         if (player.canControlVolume) controller.muteOrUnmute()
-      }),
+      })
+    },
   }
 }
 

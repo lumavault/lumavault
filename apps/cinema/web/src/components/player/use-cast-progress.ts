@@ -24,9 +24,11 @@ export function useCastProgress(
     }
   }, [])
 
-  // Nothing is saved until the TV knows the title's length, as for the browser's own video.
+  // Nothing is saved until the TV knows the title's length, as for the browser's own video. A
+  // position of zero is never saved either: a TV that names the start of the title before it
+  // has moved to where the viewer was must not wipe that saved position.
   React.useEffect(() => {
-    if (tv.duration > 0) {
+    if (tv.duration > 0 && tv.currentTime > 0) {
       // A new object only when the TV has moved, which is how a repeat is told apart.
       positionRef.current = {
         positionMs: BigInt(Math.round(tv.currentTime * 1000)),
