@@ -147,6 +147,9 @@ public final class CinemaPlayerSessionModel {
     public private(set) var lastKnownDurationMs: UInt64 = 0
     // Set when the player moved to a better copy of the title, cleared after the notice shows.
     public private(set) var qualityUpgradedAt: Date?
+    // Whether the viewer wants the title playing. A stream that replaces the current one starts
+    // in this state, so a play or pause made while it loads is kept.
+    public private(set) var wantsPlayback = true
 
     public let qualityCap: QualityCapSetting
 
@@ -161,6 +164,7 @@ public final class CinemaPlayerSessionModel {
     private var lastPeriodicReportAt: Date?
     private var dismissedNextPrompt = false
     private var lastReportedKey: (PlaybackTarget, UInt64, UInt64)?
+    private var reportInFlight: Task<Void, Never>?
     private var lastFileCheckAt: Date?
     private var isCheckingFile = false
     // Whether the latest time tick saw the player playing, so a pause stops a pending swap.
@@ -298,6 +302,11 @@ public final class CinemaPlayerSessionModel {
 
     public func dismissQualityNotice() {
         qualityUpgradedAt = nil
+    }
+
+    // The viewer played or paused, at any time, including while a stream loads.
+    public func viewerSetPlayback(_ playing: Bool) {
+        wantsPlayback = playing
     }
 
     // Asks once a minute of playing time whether a better copy replaced the stored file, and
@@ -479,10 +488,33 @@ public final class CinemaPlayerSessionModel {
            last.0 == reportTarget,
            last.1 == position,
            last.2 == duration {
+            // The same report may still be on its way. Closing waits for it, so the screens
+            // behind the player reload only once it has landed.
+            await reportInFlight?.value
             return
         }
         lastReportedKey = (reportTarget, position, duration)
 
+        let report = Task {
+            await sendReport(
+                target: reportTarget,
+                positionMs: position,
+                durationMs: duration,
+                watchedAt: watchedAt,
+                isLocal: isLocal
+            )
+        }
+        reportInFlight = report
+        await report.value
+    }
+
+    private func sendReport(
+        target reportTarget: PlaybackTarget,
+        positionMs position: UInt64,
+        durationMs duration: UInt64,
+        watchedAt: Date,
+        isLocal: Bool
+    ) async {
         // Live reports carry no watched-at time, so a device clock running slow never drops them.
         do {
             _ = try await client.reportProgress(
@@ -532,6 +564,11 @@ public final class CinemaPlayerSessionModel {
     ) async -> Bool {
         let activeTarget = target
         let startGeneration = streamGeneration
+        // A title that starts, starts over or recovers plays by itself. A stream that carries
+        // on from the current one keeps the viewer's play or pause.
+        if case .current = start {} else {
+            wantsPlayback = true
+        }
         // A swap to a better copy is about the server's files, so it never moves to a download.
         if !keepingCurrentOnFailure, let item = localSource?.item(for: activeTarget) {
             return await playLocal(item, start: start, target: activeTarget, generation: startGeneration)

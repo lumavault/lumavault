@@ -601,6 +601,8 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
     private var fileIDs: [Result<String, Error>] = []
     // Runs while getPlayback is waiting, after it took its reply, to act out a race.
     var beforePlaybackReturns: (@MainActor () async -> Void)?
+    // Runs while reportProgress is waiting, after the report was recorded, to act out a slow save.
+    var beforeReportReturns: (@MainActor () async -> Void)?
     private var fileChecks = 0
     private var requestedQualities: [Lumavault_Cinema_V1_QualityTier] = []
 
@@ -712,6 +714,9 @@ private final class FakePlayerCinemaClient: CinemaLibraryClient, @unchecked Send
                 watchedAt: watchedAt
             ))
             return reportErrors.isEmpty ? nil : reportErrors.removeFirst()
+        }
+        if let hook = beforeReportReturns {
+            await hook()
         }
         if let error {
             throw error
@@ -874,6 +879,182 @@ struct QualityChoicePlaybackTests {
 
         #expect(model.state == playing)
         #expect(client.playbackCallCount() == 0)
+    }
+}
+
+// A reload replaces the stream of the title that is playing: a quality pick, a better copy or
+// an expired link. The viewer's play or pause carries through it.
+@Suite
+@MainActor
+struct ReloadPlaybackTests {
+    private let client = FakePlayerCinemaClient()
+    private let clock = MutableClock(Date(timeIntervalSince1970: 80_000))
+    private let quality = QualityCapSetting(defaults: UserDefaults(suiteName: "Reload.\(UUID().uuidString)")!)
+
+    private func enqueue(_ name: String, expiresIn seconds: TimeInterval = 3600) {
+        var source = Lumavault_Cinema_V1_PlaybackSource()
+        source.url = "https://storage.example.com/\(name)"
+        source.expiresAt = Google_Protobuf_Timestamp(date: clock.now.addingTimeInterval(seconds))
+        var response = Lumavault_Cinema_V1_GetPlaybackResponse()
+        response.sources = [source]
+        response.durationMs = 600_000
+        response.mediaFileID = "file-1"
+        response.nextEpisode.id = "e-2"
+        client.enqueuePlayback(response)
+    }
+
+    // A model playing the stream named first at 90 seconds.
+    private func playingModel(expiresIn seconds: TimeInterval = 3600) async -> CinemaPlayerSessionModel {
+        enqueue("first", expiresIn: seconds)
+        let clock = clock
+        let model = CinemaPlayerSessionModel(
+            target: .episode(id: "e-1"),
+            client: client,
+            qualityCap: quality,
+            clock: { clock.now }
+        )
+        await model.load()
+        model.markReadyAfterSeek(positionMs: 0, durationMs: 600_000)
+        await model.handleTimeTick(positionMs: 90_000, durationMs: 600_000, isPlaying: true)
+        return model
+    }
+
+    @Test func aNewTitlePlaysByItself() async {
+        let model = await playingModel()
+        #expect(model.wantsPlayback)
+    }
+
+    @Test func aPausedTitleStaysPausedThroughAQualityPick() async {
+        let model = await playingModel()
+        model.viewerSetPlayback(false)
+        enqueue("second")
+        quality.cap = .p720
+        await model.reloadForQualityCap()
+
+        #expect(model.currentStream?.url.lastPathComponent == "second")
+        #expect(!model.wantsPlayback)
+    }
+
+    @Test func aPauseWhileTheQualityPickLoadsIsKept() async {
+        let model = await playingModel()
+        enqueue("second")
+        quality.cap = .p720
+        client.beforePlaybackReturns = { model.viewerSetPlayback(false) }
+        await model.reloadForQualityCap()
+
+        #expect(model.currentStream?.url.lastPathComponent == "second")
+        #expect(!model.wantsPlayback)
+    }
+
+    @Test func aPlayWhileTheQualityPickLoadsIsKept() async {
+        let model = await playingModel()
+        model.viewerSetPlayback(false)
+        enqueue("second")
+        quality.cap = .p720
+        client.beforePlaybackReturns = { model.viewerSetPlayback(true) }
+        await model.reloadForQualityCap()
+
+        #expect(model.wantsPlayback)
+    }
+
+    @Test func aPausedTitleStaysPausedWhenAQualityPickWillNotPlay() async {
+        let model = await playingModel()
+        model.viewerSetPlayback(false)
+        enqueue("second")
+        quality.cap = .uhd
+        await model.reloadForQualityCap()
+        await model.handlePlaybackFailure(isUnsupportedDecode: true)
+
+        #expect(model.currentStream?.url.lastPathComponent == "first")
+        #expect(!model.wantsPlayback)
+    }
+
+    @Test func anExpiredLinkPlaysOnAfterItsRefresh() async {
+        let model = await playingModel(expiresIn: 60)
+        model.viewerSetPlayback(false)
+        enqueue("fresh")
+        clock.advance(by: 120)
+        await model.handlePlaybackFailure(isUnsupportedDecode: false)
+
+        #expect(model.currentStream?.url.lastPathComponent == "fresh")
+        #expect(model.wantsPlayback)
+    }
+
+    @Test func aPauseWhileAnExpiredLinkRefreshesIsKept() async {
+        let model = await playingModel(expiresIn: 60)
+        enqueue("fresh")
+        clock.advance(by: 120)
+        client.beforePlaybackReturns = { model.viewerSetPlayback(false) }
+        await model.handlePlaybackFailure(isUnsupportedDecode: false)
+
+        #expect(model.currentStream?.url.lastPathComponent == "fresh")
+        #expect(!model.wantsPlayback)
+    }
+
+    @Test func theNextEpisodePlaysByItselfAfterAPause() async {
+        let model = await playingModel()
+        model.viewerSetPlayback(false)
+        enqueue("next")
+        await model.playNextEpisode()
+
+        #expect(model.target == .episode(id: "e-2"))
+        #expect(model.wantsPlayback)
+    }
+
+    @Test func tryAgainPlaysByItself() async {
+        let model = await playingModel()
+        model.viewerSetPlayback(false)
+        enqueue("again")
+        await model.retry()
+
+        #expect(model.wantsPlayback)
+    }
+
+    // Closing saves progress and then reloads the screens behind the player, so the save it
+    // waits for must be the one already on its way, not a skipped duplicate.
+    @Test func closingWaitsForTheSameReportStillOnItsWay() async {
+        let model = await playingModel()
+        let saved = Gate()
+        client.beforeReportReturns = { await saved.wait() }
+        let pause = Task { await model.handlePause() }
+        while client.progressReports().isEmpty {
+            await Task.yield()
+        }
+
+        var closed = false
+        let close = Task {
+            await model.handleDismiss()
+            closed = true
+        }
+        for _ in 0..<50 {
+            await Task.yield()
+        }
+        #expect(!closed)
+        #expect(client.progressReports().count == 1)
+
+        saved.open()
+        await pause.value
+        await close.value
+        #expect(closed)
+        #expect(client.progressReports().count == 1)
+    }
+}
+
+// Holds callers of wait until open is called.
+@MainActor
+private final class Gate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters = []
     }
 }
 
