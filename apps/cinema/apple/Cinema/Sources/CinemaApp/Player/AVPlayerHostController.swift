@@ -20,6 +20,7 @@ final class AVPlayerHostController {
     private weak var coordinator: CinemaPlayerCoordinator?
     private let audio = AudioTrackSelector()
     private let subtitles = SubtitleTrackSelector()
+    private let pictureInPicture: PictureInPictureBridge
     private var loadedGeneration: Int?
     private var loadedTitleKey: String?
     private var handledReadyGeneration: Int?
@@ -96,8 +97,10 @@ final class AVPlayerHostController {
         player.usesExternalPlaybackWhileExternalScreenIsActive = true
 
         playerView.playerLayer.player = player
+        pictureInPicture = PictureInPictureBridge(playerLayer: playerView.playerLayer)
 
         installObservers()
+        followPictureInPicture()
         audio.onViewerSwitch = { [weak self] language in
             self?.subtitles.audioLanguageChanged(language)
         }
@@ -139,6 +142,12 @@ final class AVPlayerHostController {
                 durationMs: model.lastKnownDurationMs
             )
             syncPlaybackState()
+        }
+        // The small window cannot show a failure, so it closes and the failure screen waits in
+        // the full player for the viewer to come back.
+        if case .failed = model.state, pictureInPicture.isActive {
+            coordinator?.presentFullPlayer()
+            pictureInPicture.stop()
         }
         if let stream {
             apply(stream)
@@ -284,8 +293,51 @@ final class AVPlayerHostController {
         controls.videoFitChanged(fit)
     }
 
-    // Does nothing until Picture in Picture is built on this view.
-    func startPictureInPicture() {}
+    // Does nothing when Picture in Picture is not possible. The full player closes once the
+    // small window is up, and stays if it never comes up.
+    func startPictureInPicture() {
+        pictureInPicture.start()
+    }
+
+    // Closes the small window and keeps playing in the full player, which the caller presents.
+    func returnFromPictureInPicture() {
+        pictureInPicture.stop()
+    }
+
+    private func followPictureInPicture() {
+        pictureInPicture.onStateChange = { [weak self] in
+            guard let self else { return }
+            self.controls.pictureInPictureChanged(
+                isPossible: self.pictureInPicture.isPossible,
+                isActive: self.pictureInPicture.isActive
+            )
+        }
+        pictureInPicture.onStart = { [weak self] in
+            guard let self, !self.hasTornDown else { return }
+            self.coordinator?.didStartPictureInPicture()
+        }
+        pictureInPicture.onRestore = { [weak self] completion in
+            guard let self, !self.hasTornDown, let coordinator = self.coordinator else {
+                completion(false)
+                return
+            }
+            coordinator.requestRestoreFromPictureInPicture(completion: completion)
+        }
+        pictureInPicture.onStop = { [weak self] in
+            self?.pictureInPictureStopped()
+        }
+    }
+
+    // A small window that went away with the full player back on screen was a return to it.
+    // Any other way, the viewer closed the small window, which ends the title.
+    private func pictureInPictureStopped() {
+        guard !hasTornDown, let coordinator else { return }
+        if coordinator.isFullScreenPresented {
+            coordinator.didRestoreFromPictureInPicture()
+        } else {
+            close()
+        }
+    }
 
     private func performSeek(toMs targetMs: UInt64) {
         hasPlayedToEnd = false
@@ -359,6 +411,7 @@ final class AVPlayerHostController {
         artworkTask = nil
         subtitles.reset()
         audio.reset()
+        pictureInPicture.stop()
 
         // Stop playback and release media resources immediately before waiting on progress RPC.
         player.pause()
