@@ -83,5 +83,9 @@ export const CAPTION_STYLE: TextTrackStyle = {
 // How often the receiver saves the position of a playing title, the same rhythm as a browser.
 export const PROGRESS_POST_INTERVAL_MS = 10_000
 
+// What the server answers on a progress link that cannot work again: expired, changed, or for a
+// title or viewer that is gone. Any other failure may pass.
+export const PROGRESS_LINK_DEAD_STATUSES = [401, 403, 404]
+
 // A progress link is a web address. Anything else a sender hands over is not posted to.
 export const PROGRESS_LINK_PATTERN = /^https?:\/\//

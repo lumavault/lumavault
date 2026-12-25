@@ -4,6 +4,7 @@ import type { StartingTracks } from '#/receiver/messages'
 import { toast } from 'sonner'
 
 import type { CastSession } from './cast-sender'
+import { CAST_ASLEEP_AFTER_MS } from './constants'
 import {
   castFromServer,
   currentCastSession,
@@ -64,10 +65,12 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
   // The session this player has had its turn on, by starting, joining or failing. Each connection
   // gets one turn, so two pages with different titles never take the TV from each other in turn.
   const answeredRef = React.useRef<CastSession | null>(null)
-  // Where the TV last was in this title.
-  const lastRef = React.useRef<{ seconds: number; paused: boolean } | null>(
-    null,
-  )
+  // Where the TV last was in this title, and when this page heard it.
+  const lastRef = React.useRef<{
+    seconds: number
+    paused: boolean
+    heardAt: number
+  } | null>(null)
 
   const { castKey } = options
   const { deviceName, abilities, joined } = cast
@@ -120,7 +123,12 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
     if (!session || castKey === undefined) {
       answeredRef.current = null
       if (phaseRef.current === 'casting') {
-        leave(lastRef.current?.paused ?? false)
+        const last = lastRef.current
+        // A page that slept through the end of the cast knows only where the TV was before.
+        // Playing on from there would save that old position over what the TV saved since.
+        const asleep =
+          last !== null && Date.now() - last.heardAt > CAST_ASLEEP_AFTER_MS
+        leave((last?.paused ?? false) || asleep)
       } else if (phaseRef.current === 'starting') {
         enter('local')
       }
@@ -128,7 +136,11 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
     }
     const ours = media.key === castKey
     if (ours) {
-      lastRef.current = { seconds: media.currentTime, paused: media.paused }
+      lastRef.current = {
+        seconds: media.currentTime,
+        paused: media.paused,
+        heardAt: Date.now(),
+      }
     }
     if (phaseRef.current === 'casting') {
       if (!lastRef.current || ours) return

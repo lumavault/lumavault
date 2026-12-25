@@ -305,6 +305,8 @@ describe('telling the sender whether saving works', () => {
 
   it.each([
     ['is refused by the server', 500],
+    ['is turned away by a busy proxy', 429],
+    ['times out on the way', 408],
     ['gets no answer', 0],
   ])(
     'tells the sender when a post %s, and again once posts work',

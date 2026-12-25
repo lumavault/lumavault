@@ -4,7 +4,11 @@ import type {
   CastReceiverContext,
   PlayerManager,
 } from './cast'
-import { DEBUG_LOG_TAG, PROGRESS_POST_INTERVAL_MS } from './constants'
+import {
+  DEBUG_LOG_TAG,
+  PROGRESS_LINK_DEAD_STATUSES,
+  PROGRESS_POST_INTERVAL_MS,
+} from './constants'
 import { CAST_MESSAGE_NAMESPACE, type ReceiverMessage } from './messages'
 
 // Posts one position to a progress link. Resolves the HTTP status, or zero when no answer came.
@@ -106,9 +110,10 @@ export function startProgressReports(
         tell(to, saving)
         logger?.info(DEBUG_LOG_TAG, 'progress post', String(status))
       }
-      // The server refuses the link itself, as when it has expired, so posting again cannot
-      // work. Any other failure may pass, and the next post tries again.
-      if (status >= 400 && status < 500) link = null
+      // Posting to a dead link again cannot work. Any other failure may pass, such as a busy
+      // proxy, and with no browser left nothing would bring a new link, so the next post tries
+      // again.
+      if (PROGRESS_LINK_DEAD_STATUSES.includes(status)) link = null
     })
   }
 

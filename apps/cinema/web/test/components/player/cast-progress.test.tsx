@@ -14,7 +14,7 @@ import {
 } from '#test/support/cast-player'
 import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
 import { fakeCastSender } from '#test/support/fake-cast-sender'
-import { playbackResponse } from '#test/support/render-player'
+import { findNativeVideo, playbackResponse } from '#test/support/render-player'
 import { loadVideo, playTo, stubMediaPlayback } from '#test/support/video'
 import {
   afterAll,
@@ -297,6 +297,38 @@ describe('who saves watch progress during a cast', () => {
     act(() => tv.receive(RECEIVER_SAVES))
     act(() => sender.tvAt(1300))
 
+    act(() => sender.stop())
+
+    await waitFor(() => expect(reports).toHaveLength(1))
+    expect(reports[0]!.positionMs).toBe(1_300_000n)
+  })
+
+  it('saves no old position when the page slept through the end of the cast', async () => {
+    const { reports, tv } = await cast(754)
+    act(() => tv.receive(RECEIVER_SAVES))
+    act(() => sender.tvAt(1300))
+    // The same spy the player's start-up already called.
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
+    play.mockClear()
+
+    // The lid closes, the TV plays on and saves, and the cast is over when the lid opens.
+    const wake = Date.now() + 3 * 60 * 60 * 1000
+    vi.spyOn(Date, 'now').mockReturnValue(wake)
+    act(() => sender.stop())
+    await waitFor(() => expect(screen.queryByText(/Playing on/)).toBeNull())
+    loadVideo(await findNativeVideo())
+    await settled()
+
+    expect(reports).toEqual([])
+    // The browser does not play on from where the TV was hours ago.
+    expect(play).not.toHaveBeenCalled()
+  })
+
+  it('saves the last position after a short gap when the browser was the one saving', async () => {
+    const { reports } = await cast(754)
+    act(() => sender.tvAt(1300))
+
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 1000)
     act(() => sender.stop())
 
     await waitFor(() => expect(reports).toHaveLength(1))
