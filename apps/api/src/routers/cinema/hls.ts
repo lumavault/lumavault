@@ -101,8 +101,12 @@ interface AudioGroup {
 }
 
 // Without fallbacks every track sits in one group. With any fallback, "stereo" holds each
-// fallback (or the track itself) and "surround" each track as stored; stereo comes first.
-function audioGroups(tracks: readonly StoredAudioTrack[]): AudioGroup[] {
+// fallback (or the track itself) and "surround" each track as stored; stereo comes first. The
+// surround group is left out for a player that does not decode it.
+function audioGroups(
+  tracks: readonly StoredAudioTrack[],
+  surround: boolean,
+): AudioGroup[] {
   if (tracks.length === 0) {
     return []
   }
@@ -123,7 +127,9 @@ function audioGroups(tracks: readonly StoredAudioTrack[]): AudioGroup[] {
   )
   return [
     { id: HLS_STEREO_AUDIO_GROUP, renditions: stereo },
-    { id: HLS_SURROUND_AUDIO_GROUP, renditions: stored },
+    ...(surround
+      ? [{ id: HLS_SURROUND_AUDIO_GROUP, renditions: stored }]
+      : []),
   ]
 }
 
@@ -522,7 +528,11 @@ export function mountCinemaHlsRoutes(
     const tracks = allTracks.filter(
       (track): track is StoredAudioTrack => track.objectId !== null,
     )
-    const groups = audioGroups(tracks)
+    // A link for one chosen video lists both groups, since the device that plays it is not known.
+    const groups = audioGroups(
+      tracks,
+      'videoObjectId' in player || player.profile.surround,
+    )
     // A track without a fallback is in both groups, so its object is listed once.
     const audioObjectIds = [
       ...new Set(

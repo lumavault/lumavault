@@ -6,6 +6,7 @@ export const APPLE_TV: PlayerProfile = {
   videoCodecs: ['h264', 'hevc'],
   hdr: true,
   dolbyVision: true,
+  surround: true,
 }
 
 /** Chrome with HEVC decoding on a standard-range screen. */
@@ -13,6 +14,7 @@ export const CHROME_SDR: PlayerProfile = {
   videoCodecs: ['h264', 'hevc', 'av1', 'vp9'],
   hdr: false,
   dolbyVision: false,
+  surround: false,
 }
 
 type VideoShape = Pick<ObjectLayout, 'codec' | 'width' | 'height'> &
