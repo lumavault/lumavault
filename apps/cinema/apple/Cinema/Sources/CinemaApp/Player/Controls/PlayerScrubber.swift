@@ -26,6 +26,8 @@ struct PlayerScrubber: View {
             bar
             timeLabel("-" + CinemaFormatting.timestamp(milliseconds: controls.timeLeftMs), alignment: .trailing)
         }
+        // Larger text than this would run the time labels over the ends of the bar.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Position")
         .accessibilityValue(spokenPosition)
