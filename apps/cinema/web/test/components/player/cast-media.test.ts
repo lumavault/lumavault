@@ -3,13 +3,17 @@ import {
   loadOnTv,
   NO_CAST_MEDIA,
   tvCapabilities,
+  tvTarget,
   watchCastMedia,
   type CastMedia,
 } from '#/components/player/cast-media'
 import type { CastSession } from '#/components/player/cast-sender'
 import { CAST_FALLBACK_ABILITIES } from '#/components/player/constants'
 import type { ReceiverAbilities } from '#/receiver/messages'
-import { fakeCastSender } from '#test/support/fake-cast-sender'
+import {
+  FAKE_TV_DURATION_SECONDS,
+  fakeCastSender,
+} from '#test/support/fake-cast-sender'
 import { describe, expect, it } from 'vitest'
 
 const AUTO = QualityTier.QUALITY_TIER_UNSPECIFIED
@@ -170,11 +174,30 @@ describe('watchCastMedia', () => {
     sender.tvAt(501)
     sender.tvAt(501, true)
 
+    const playing = {
+      ...NO_CAST_MEDIA,
+      key: 'movieId:m1',
+      duration: FAKE_TV_DURATION_SECONDS,
+    }
     expect(changes).toEqual([
-      { key: 'movieId:m1', currentTime: 500, paused: false, failed: false },
-      { key: 'movieId:m1', currentTime: 501, paused: false, failed: false },
-      { key: 'movieId:m1', currentTime: 501, paused: true, failed: false },
+      { ...playing, currentTime: 500 },
+      { ...playing, currentTime: 501 },
+      { ...playing, currentTime: 501, paused: true },
     ])
+  })
+
+  it("follows the TV's own volume, loaded or not", () => {
+    const { sender, changes } = watch()
+    sender.pickTv('Living Room TV')
+
+    sender.tvVolume(0.3, { muted: true, fixed: true })
+
+    expect(changes.at(-1)).toEqual({
+      ...NO_CAST_MEDIA,
+      volume: 0.3,
+      muted: true,
+      canControlVolume: false,
+    })
   })
 
   it('reports each change once, however many fields the TV updates', () => {
@@ -187,13 +210,13 @@ describe('watchCastMedia', () => {
     expect(changes).toHaveLength(1)
   })
 
-  it('has nothing loaded once the TV drops the title', () => {
+  it('says the title ended once the TV has played it through and dropped it', () => {
     const { sender, changes } = watch()
     sender.rejoin('Living Room TV', { key: 'movieId:m1', seconds: 500 })
 
     sender.tvUnloads()
 
-    expect(changes.at(-1)).toEqual(NO_CAST_MEDIA)
+    expect(changes.at(-1)).toEqual({ ...NO_CAST_MEDIA, ended: true })
   })
 
   it('says so when the TV gives up on the title with an error', () => {
@@ -226,5 +249,132 @@ describe('watchCastMedia', () => {
 
     expect(remote.player.isMediaLoaded).toBe(true)
     expect(changes.at(-1)!.key).toBe('https://elsewhere.test/a.m3u8')
+  })
+})
+
+describe('tvTarget', () => {
+  // A TV playing a title at a position, with the controls and shortcuts pointed at it.
+  function playing(seconds: number, paused = false) {
+    const watched = watch()
+    watched.sender.rejoin('Living Room TV', {
+      key: 'movieId:m1',
+      seconds,
+      paused,
+    })
+    return { ...watched, target: tvTarget(() => watched.remote) }
+  }
+
+  it('pauses and plays the TV', () => {
+    const { sender, target, changes } = playing(500)
+
+    target.togglePlay()
+    expect(sender.tvPaused()).toBe(true)
+    expect(changes.at(-1)!.paused).toBe(true)
+
+    target.togglePlay()
+    expect(sender.tvPaused()).toBe(false)
+  })
+
+  it('seeks the TV and shows the new position before the TV confirms it', () => {
+    const { sender, target, changes } = playing(500)
+
+    target.seekTo(1200)
+
+    expect(sender.seeks).toEqual([1200])
+    expect(changes.at(-1)!.currentTime).toBe(1200)
+  })
+
+  it('skips 10 seconds either way from where the TV is', () => {
+    const { sender, target } = playing(500)
+
+    target.seekBy(1)
+    target.seekBy(-1)
+    target.seekBy(-1)
+
+    expect(sender.seeks).toEqual([510, 500, 490])
+  })
+
+  it("keeps a seek inside the title's length", () => {
+    const { sender, target } = playing(5)
+
+    target.seekBy(-1)
+    target.seekTo(FAKE_TV_DURATION_SECONDS + 60)
+
+    expect(sender.seeks).toEqual([0, FAKE_TV_DURATION_SECONDS])
+  })
+
+  it("sets the TV's volume and steps it by a tenth", () => {
+    const { sender, target, changes } = playing(500)
+
+    target.setVolume(0.4)
+    expect(changes.at(-1)!.volume).toBe(0.4)
+    target.changeVolume(1)
+    target.changeVolume(-1)
+    target.setVolume(3)
+
+    expect(sender.volumes[0]).toBe(0.4)
+    expect(sender.volumes[1]).toBeCloseTo(0.5)
+    expect(sender.volumes[2]).toBeCloseTo(0.4)
+    expect(sender.volumes[3]).toBe(1)
+  })
+
+  it('mutes and unmutes the TV', () => {
+    const { sender, target, changes } = playing(500)
+
+    target.toggleMute()
+    expect(sender.tvMuted()).toBe(true)
+    expect(changes.at(-1)!.muted).toBe(true)
+
+    target.toggleMute()
+    expect(sender.tvMuted()).toBe(false)
+  })
+
+  it('unmutes a muted TV when the volume is raised', () => {
+    const { sender, target } = playing(500)
+    sender.tvVolume(0.5, { muted: true })
+
+    target.changeVolume(1)
+
+    expect(sender.tvMuted()).toBe(false)
+    // A muted TV counts as silent, so one step up is one step from nothing.
+    expect(sender.volumes.at(-1)).toBeCloseTo(0.1)
+  })
+
+  it("leaves alone a volume only the TV's own remote changes", () => {
+    const { sender, target } = playing(500)
+    sender.tvVolume(0.5, { fixed: true })
+
+    target.setVolume(0.9)
+    target.changeVolume(1)
+    target.toggleMute()
+
+    expect(sender.volumes).toEqual([])
+    expect(sender.tvMuted()).toBe(false)
+  })
+
+  it('does nothing to play, pause or seek once the TV has dropped the title', () => {
+    const { sender, target, remote } = playing(500)
+    sender.tvUnloads()
+
+    target.togglePlay()
+    target.seekTo(100)
+    target.seekBy(1)
+
+    expect(sender.seeks).toEqual([])
+    expect(sender.tvPaused()).toBe(false)
+    expect(remote.player.currentTime).toBe(0)
+  })
+
+  it("does nothing before Google's library has loaded", () => {
+    const target = tvTarget(() => null)
+
+    expect(() => {
+      target.togglePlay()
+      target.seekTo(10)
+      target.seekBy(1)
+      target.setVolume(0.5)
+      target.changeVolume(1)
+      target.toggleMute()
+    }).not.toThrow()
   })
 })

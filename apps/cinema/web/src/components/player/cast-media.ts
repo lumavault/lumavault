@@ -11,7 +11,8 @@ import type {
   RemotePlayer,
   RemotePlayerController,
 } from './cast-sender'
-import { CAST_AUDIO_CODECS } from './constants'
+import { CAST_AUDIO_CODECS, SEEK_STEP_SECONDS, VOLUME_STEP } from './constants'
+import type { PlaybackTarget } from './media-actions'
 import { tierOfSize } from './quality-prefs'
 
 // What the TV has loaded and where it is, as Google's library last heard.
@@ -20,16 +21,30 @@ export interface CastMedia {
   key: string
   // Seconds into the title.
   currentTime: number
+  // The title's length in seconds, zero until the TV knows it.
+  duration: number
   paused: boolean
   // Nothing is loaded because the TV gave up on the last title with an error.
   failed: boolean
+  // Nothing is loaded because the last title played to its end.
+  ended: boolean
+  // The TV's own volume, from 0 to 1, which stays whatever it has loaded.
+  volume: number
+  muted: boolean
+  // False for a TV whose volume only its own remote changes.
+  canControlVolume: boolean
 }
 
 export const NO_CAST_MEDIA: CastMedia = {
   key: '',
   currentTime: 0,
+  duration: 0,
   paused: false,
   failed: false,
+  ended: false,
+  volume: 1,
+  muted: false,
+  canControlVolume: true,
 }
 
 // A title to start on the TV.
@@ -47,6 +62,9 @@ export interface CastTitle {
 export interface CastRemote {
   player: RemotePlayer
   controller: RemotePlayerController
+  // Reads the player again. A value this page writes to the player, such as the time to seek
+  // to, raises no event of Google's.
+  refresh: () => void
 }
 
 // The lower of two quality caps. Unspecified is no cap, and a lower quality has a higher number.
@@ -101,32 +119,88 @@ export function watchCastMedia(
   // The media the TV last had loaded. Google's library keeps writing to the object after the TV
   // drops it, which is where the reason for dropping it shows.
   let last: CastMediaSession | null = null
-  controller.addEventListener(RemotePlayerEventType.ANY_CHANGE, () => {
+  const refresh = () => {
+    const tv = {
+      volume: player.volumeLevel,
+      muted: player.isMuted,
+      canControlVolume: player.canControlVolume,
+    }
     let next: CastMedia
     if (player.isMediaLoaded && player.mediaInfo) {
       last = context.getCurrentSession()?.getMediaSession() ?? last
       next = {
+        ...tv,
         key: keyOf(player.mediaInfo),
         currentTime: player.currentTime,
+        duration: player.duration,
         paused: player.isPaused,
         failed: false,
+        ended: false,
       }
     } else {
-      next = { ...NO_CAST_MEDIA, failed: last?.idleReason === IdleReason.ERROR }
+      next = {
+        ...NO_CAST_MEDIA,
+        ...tv,
+        failed: last?.idleReason === IdleReason.ERROR,
+        ended: last?.idleReason === IdleReason.FINISHED,
+      }
     }
     // One update from the TV changes several fields, each with its own event.
-    if (
-      next.key === media.key &&
-      next.currentTime === media.currentTime &&
-      next.paused === media.paused &&
-      next.failed === media.failed
-    ) {
+    const fields = Object.keys(next) as Array<keyof CastMedia>
+    if (fields.every((field) => next[field] === media[field])) {
       return
     }
     media = next
     onChange(media)
-  })
-  return { player, controller }
+  }
+  controller.addEventListener(RemotePlayerEventType.ANY_CHANGE, refresh)
+  return { player, controller, refresh }
+}
+
+// The controls and shortcuts acting on the TV. Each call does nothing while no TV is connected,
+// and play, pause and seek do nothing while the TV has no title loaded.
+export function tvTarget(getRemote: () => CastRemote | null): PlaybackTarget {
+  // Runs an action on the remote player, then reads the player again so the page shows the
+  // new value before the TV confirms it.
+  const act = (action: (remote: CastRemote) => void) => {
+    const remote = getRemote()
+    if (!remote) return
+    action(remote)
+    remote.refresh()
+  }
+  const seekTo = (seconds: number) =>
+    act(({ player, controller }) => {
+      if (!player.isMediaLoaded || player.duration <= 0) return
+      player.currentTime = Math.min(Math.max(0, seconds), player.duration)
+      controller.seek()
+    })
+  const setVolume = (volume: number) =>
+    act(({ player, controller }) => {
+      if (!player.canControlVolume) return
+      player.volumeLevel = Math.min(Math.max(0, volume), 1)
+      controller.setVolumeLevel()
+      // Raising the volume of a muted TV is asking to hear it.
+      if (player.isMuted && player.volumeLevel > 0) controller.muteOrUnmute()
+    })
+  return {
+    togglePlay: () => act(({ controller }) => controller.playOrPause()),
+    seekTo,
+    seekBy: (direction) => {
+      const player = getRemote()?.player
+      if (player) seekTo(player.currentTime + direction * SEEK_STEP_SECONDS)
+    },
+    setVolume,
+    changeVolume: (direction) => {
+      const player = getRemote()?.player
+      if (!player) return
+      const level = player.isMuted ? 0 : player.volumeLevel
+      setVolume(level + direction * VOLUME_STEP)
+    },
+    toggleMute: () =>
+      act(({ player, controller }) => {
+        if (player.canControlVolume) controller.muteOrUnmute()
+      }),
+  }
 }
 
 // Starts a title on the TV at a position in seconds. The key travels with the media, where every
