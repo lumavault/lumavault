@@ -58,6 +58,16 @@ describe('loadCastSender', () => {
     expect(await loading).toBeNull()
   })
 
+  it("has no library when Google's script says yes without defining it", async () => {
+    vi.unstubAllGlobals()
+    const loadCastSender = await freshLoader()
+
+    const loading = loadCastSender()
+    sender.ready()
+
+    expect(await loading).toBeNull()
+  })
+
   it('has no library when the script does not load', async () => {
     const loadCastSender = await freshLoader()
 

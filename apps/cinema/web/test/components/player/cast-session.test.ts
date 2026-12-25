@@ -65,14 +65,10 @@ describe('watchCast', () => {
     connection.openDialog()
     const tv = sender.pickTv('Living Room TV')
 
-    expect(states.map((each) => each.status)).toEqual([
-      'idle',
-      'connecting',
-      'connected',
-    ])
+    expect(states.map((each) => each.connected)).toEqual([false, true])
     expect(state()).toEqual({
       available: true,
-      status: 'connected',
+      connected: true,
       deviceName: 'Living Room TV',
       abilities: null,
     })
@@ -106,7 +102,7 @@ describe('watchCast', () => {
     const tv = sender.rejoin('Bedroom TV')
 
     expect(state()).toMatchObject({
-      status: 'connected',
+      connected: true,
       deviceName: 'Bedroom TV',
     })
     expect(tv.sent).toEqual([{ type: 'getAbilities' }])
@@ -141,7 +137,19 @@ describe('watchCast', () => {
     sender.closeDialog()
     await Promise.resolve()
 
-    expect(state().status).toBe('idle')
+    expect(state().connected).toBe(false)
+    expect(onConnectFailed).not.toHaveBeenCalled()
+  })
+
+  it('stays connected when the viewer closes the dialog without stopping', async () => {
+    const { sender, connection, state, onConnectFailed } = watch()
+    sender.pickTv('Living Room TV')
+
+    connection.openDialog()
+    sender.closeDialog()
+    await Promise.resolve()
+
+    expect(state().connected).toBe(true)
     expect(onConnectFailed).not.toHaveBeenCalled()
   })
 
@@ -151,7 +159,7 @@ describe('watchCast', () => {
     connection.openDialog()
     sender.failToStart()
 
-    expect(state().status).toBe('idle')
+    expect(state().connected).toBe(false)
     expect(onConnectFailed).toHaveBeenCalledTimes(1)
   })
 

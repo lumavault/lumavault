@@ -23,10 +23,11 @@ export function loadCastSender(): Promise<CastSender | null> {
       resolve(null)
       return
     }
-    // Google's script calls this once it knows whether the browser can cast.
+    // Google's script calls this once it knows whether the browser can cast. It can say yes
+    // although its second script, the one that defines cast, did not load.
     window.__onGCastApiAvailable = (available) => {
       resolve(
-        available
+        available && window.cast?.framework
           ? { framework: cast.framework, chromeCast: chrome.cast }
           : null,
       )

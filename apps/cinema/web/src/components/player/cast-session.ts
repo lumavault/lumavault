@@ -10,7 +10,7 @@ import { CAST_DEBUG_PARAM } from './constants'
 export interface CastState {
   // Chrome can cast here and Google's library is ready, so the Cast button shows.
   available: boolean
-  status: 'idle' | 'connecting' | 'connected'
+  connected: boolean
   // The connected TV's name, empty when none is connected.
   deviceName: string
   // What the connected TV plays. Null until the TV answers.
@@ -19,7 +19,7 @@ export interface CastState {
 
 export const CAST_OFF: CastState = {
   available: false,
-  status: 'idle',
+  connected: false,
   deviceName: '',
   abilities: null,
 }
@@ -105,7 +105,7 @@ export function watchCast(
       },
     )
     update({
-      status: 'connected',
+      connected: true,
       deviceName: deviceNameOf(session),
       abilities: null,
     })
@@ -116,7 +116,7 @@ export function watchCast(
   }
   const disconnect = () => {
     connected = null
-    update({ status: 'idle', deviceName: '', abilities: null })
+    update({ connected: false, deviceName: '', abilities: null })
   }
 
   context.setOptions({
@@ -127,9 +127,6 @@ export function watchCast(
     CastContextEventType.SESSION_STATE_CHANGED,
     (event: SessionStateEvent) => {
       switch (event.sessionState) {
-        case SessionState.SESSION_STARTING:
-          update({ status: 'connecting' })
-          break
         case SessionState.SESSION_STARTED:
         case SessionState.SESSION_RESUMED:
           connect(event.session)

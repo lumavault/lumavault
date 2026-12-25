@@ -96,7 +96,10 @@ export function fakeCastSender() {
     ErrorCode: { CANCEL: 'cancel', SESSION_ERROR: 'session_error' },
   }
   const failStart = (code: string) => {
-    emit(framework.SessionState.SESSION_START_FAILED, code)
+    // As in Google's library, a request made while a TV is connected reports no failed start.
+    if (!session) {
+      emit(framework.SessionState.SESSION_START_FAILED, code)
+    }
     dialog?.reject(code)
     dialog = null
   }

@@ -9,6 +9,7 @@ import { cn } from '@lumavault/ui/lib/utils'
 import { useMediaQuery } from '#/lib/media-query'
 
 import { CaptionOverlay } from './caption-overlay'
+import { CastButton } from './cast-button'
 import {
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
@@ -25,7 +26,6 @@ import { NextEpisodeCard, useNextEpisodePrompt } from './next-episode-card'
 import {
   AirPlayButton,
   AudioMenu,
-  CastButton,
   PlayerControls,
   useControlsVisibility,
   type NowPlaying,

@@ -13,7 +13,6 @@ import { cn } from '@lumavault/ui/lib/utils'
 import {
   AirplayIcon,
   AudioLinesIcon,
-  CastIcon,
   GaugeIcon,
   MaximizeIcon,
   MinimizeIcon,
@@ -27,6 +26,7 @@ import {
   VolumeXIcon,
 } from 'lucide-react'
 
+import { CastButton } from './cast-button'
 import { CONTROLS_HIDE_DELAY_MS, PLAYBACK_RATES } from './constants'
 import { ControlButton } from './control-button'
 import {
@@ -43,7 +43,6 @@ import { QualityMenu, type QualityChoice } from './quality-menu'
 import { SeekBar } from './seek-bar'
 import { SubtitleMenu } from './subtitle-menu'
 import type { AudioTracksState, SelectableAudioTrack } from './use-audio-tracks'
-import { openCastDialog, useCast } from './use-cast'
 import type { MediaState } from './use-media-state'
 
 export interface NowPlaying {
@@ -245,26 +244,6 @@ export function AirPlayButton({
       className={cn(active && 'text-primary hover:text-primary', className)}
     >
       <AirplayIcon />
-    </ControlButton>
-  )
-}
-
-// Shows where Chrome can cast and the deployment has a Cast application ID. Chrome's own dialog
-// lists the TVs, and offers to stop once one is connected.
-export function CastButton({ className }: { className?: string }) {
-  const cast = useCast()
-  if (!cast.available) {
-    return null
-  }
-  const connected = cast.status === 'connected'
-  return (
-    <ControlButton
-      aria-label="Cast"
-      aria-pressed={connected}
-      onClick={openCastDialog}
-      className={cn(connected && 'text-primary hover:text-primary', className)}
-    >
-      <CastIcon />
     </ControlButton>
   )
 }
