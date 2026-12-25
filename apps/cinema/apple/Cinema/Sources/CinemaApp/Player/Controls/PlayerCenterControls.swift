@@ -8,6 +8,7 @@ struct PlayerCenterControls: View {
     let host: AVPlayerHostController
     // True in a wide window, which has room for larger buttons set further apart.
     let isWide: Bool
+    let onTogglePlayback: () -> Void
 
     private var controls: PlayerControlsModel {
         host.controls
@@ -42,14 +43,7 @@ struct PlayerCenterControls: View {
                 .frame(width: playButtonSize, height: playButtonSize)
                 .accessibilityLabel("Loading")
         } else {
-            Button {
-                controls.noteActivity()
-                if controls.isPlaying {
-                    host.pause()
-                } else {
-                    host.play()
-                }
-            } label: {
+            Button(action: onTogglePlayback) {
                 Image(systemName: controls.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: isWide ? 40 : 32, weight: .semibold))
                     .foregroundStyle(.white)
