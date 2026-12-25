@@ -5,7 +5,12 @@ import {
 } from '#/receiver/messages'
 
 import type { CastSender, CastSession, SessionStateEvent } from './cast-sender'
-import { CAST_DEBUG_PARAM } from './constants'
+import {
+  CAST_ABILITIES_ASK_INTERVAL_MS,
+  CAST_ABILITIES_ASKS,
+  CAST_DEBUG_PARAM,
+  CAST_FALLBACK_ABILITIES,
+} from './constants'
 
 export interface CastState {
   // Chrome can cast here and Google's library is ready, so the Cast button shows.
@@ -13,7 +18,8 @@ export interface CastState {
   connected: boolean
   // The connected TV's name, empty when none is connected.
   deviceName: string
-  // What the connected TV plays. Null until the TV answers.
+  // What the connected TV plays. Null until the TV answers, or is given up on and taken to
+  // play what every Chromecast plays.
   abilities: ReceiverAbilities | null
 }
 
@@ -82,17 +88,24 @@ export function watchCast(
   const context = CastContext.getInstance()
   let state: CastState = { ...CAST_OFF, available: true }
   let connected: CastSession | null = null
+  let asking: number | undefined
 
   const update = (patch: Partial<CastState>) => {
     state = { ...state, ...patch }
     onChange(state)
   }
   const send = (session: CastSession, message: SenderMessage) => {
-    // A message that does not arrive leaves the abilities unknown; nothing else depends on it.
+    // A question that does not arrive is asked again, and nothing depends on the debug overlay.
     session.sendMessage(CAST_MESSAGE_NAMESPACE, message).catch(() => {})
   }
 
+  const stopAsking = () => {
+    window.clearInterval(asking)
+    asking = undefined
+  }
+
   const connect = (session: CastSession) => {
+    stopAsking()
     connected = session
     session.addMessageListener(
       CAST_MESSAGE_NAMESPACE,
@@ -100,6 +113,7 @@ export function watchCast(
         const abilities = parseAbilities(message)
         // An answer can still arrive from a TV the viewer has already left.
         if (abilities && connected === session) {
+          stopAsking()
           update({ abilities })
         }
       },
@@ -110,11 +124,24 @@ export function watchCast(
       abilities: null,
     })
     send(session, { type: 'getAbilities' })
+    // A receiver that has only just started may not be listening yet, so the question is asked
+    // again. A TV that never answers must not keep the viewer waiting.
+    let asks = 1
+    asking = window.setInterval(() => {
+      if (asks < CAST_ABILITIES_ASKS) {
+        asks += 1
+        send(session, { type: 'getAbilities' })
+        return
+      }
+      stopAsking()
+      update({ abilities: CAST_FALLBACK_ABILITIES })
+    }, CAST_ABILITIES_ASK_INTERVAL_MS)
     if (new URLSearchParams(window.location.search).has(CAST_DEBUG_PARAM)) {
       send(session, { type: 'setDebug', enabled: true })
     }
   }
   const disconnect = () => {
+    stopAsking()
     connected = null
     update({ connected: false, deviceName: '', abilities: null })
   }

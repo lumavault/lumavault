@@ -12,6 +12,9 @@ export interface CastSender {
 
 export type CastSession = cast.framework.CastSession
 export type SessionStateEvent = cast.framework.SessionStateEventData
+export type RemotePlayer = cast.framework.RemotePlayer
+export type RemotePlayerController = cast.framework.RemotePlayerController
+export type CastMediaInfo = chrome.cast.media.MediaInfo
 
 let loading: Promise<CastSender | null> | undefined
 

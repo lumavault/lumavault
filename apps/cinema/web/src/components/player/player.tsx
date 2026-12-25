@@ -8,8 +8,11 @@ import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { cn } from '@lumavault/ui/lib/utils'
 import { useMediaQuery } from '#/lib/media-query'
 
+import type { PlaybackCapabilitiesInit } from './capabilities'
 import { CaptionOverlay } from './caption-overlay'
 import { CastButton } from './cast-button'
+import type { CastTitle } from './cast-media'
+import { CastPanel } from './cast-panel'
 import {
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
@@ -38,6 +41,7 @@ import {
   isForeignAudio,
   useAudioTracks,
 } from './use-audio-tracks'
+import { useCastPlayback } from './use-cast-playback'
 import { useFileWatch } from './use-file-watch'
 import { useHls, type HlsFailure } from './use-hls'
 import { useHlsSubtitles } from './use-hls-subtitles'
@@ -101,6 +105,13 @@ interface PlayerProps {
   // Resolves the stored file the title plays now, empty when none. While playing, the player
   // asks every minute and moves to a new file at the same position.
   onCheckFile?: () => Promise<string>
+  // Names the title to a TV, so a page loaded later can tell the TV already plays it. Only a
+  // title that can be cast has one.
+  castKey?: string
+  // Asks the server for the title in a form the TV plays, resolving null when it has none.
+  onCastPlayback?: (
+    capabilities: PlaybackCapabilitiesInit,
+  ) => Promise<CastTitle | null>
 }
 
 type PlayerFailure = 'unsupported' | 'failed'
@@ -140,6 +151,8 @@ export function Player({
   timings,
   fileId = '',
   onCheckFile,
+  castKey,
+  onCastPlayback,
 }: PlayerProps) {
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null)
@@ -246,10 +259,6 @@ export function Player({
       ? subtitles.toggle
       : undefined,
   )
-  const next = nextEpisode && onPlayNext ? nextEpisode : undefined
-  const nextPrompt = useNextEpisodePrompt(state, next !== undefined, () =>
-    onPlayNext?.(),
-  )
 
   // Keeps position and viewer settings so the next load picks up where this one stopped.
   const rememberPlayback = () => {
@@ -267,6 +276,54 @@ export function Player({
       startAtSecondsRef.current = positionRef.current.positionMs / 1000
     }
   }
+
+  const cast = useCastPlayback({
+    castKey,
+    onCastPlayback,
+    qualityCap,
+    getPosition: () => {
+      if (videoRef.current) {
+        capture(videoRef.current)
+      }
+      return positionRef.current
+        ? positionRef.current.positionMs / 1000
+        : startAtSecondsRef.current
+    },
+    onStart: () => {
+      rememberPlayback()
+      // The TV has the position from here on, so nothing stale is saved from this page.
+      positionRef.current = null
+    },
+    onStop: (seconds, paused) => {
+      if (seconds !== null) {
+        startAtSecondsRef.current = seconds
+      }
+      wantsPlayRef.current = !paused
+    },
+  })
+  // The browser holds still while the title moves to a TV, and plays on if the TV does not take it.
+  React.useEffect(() => {
+    if (!cast.starting) {
+      return
+    }
+    const wasPlaying = wantsPlayRef.current
+    wantsPlayRef.current = false
+    videoRef.current?.pause()
+    return () => {
+      if (wasPlaying) {
+        wantsPlayRef.current = true
+        videoRef.current?.play().catch(() => {})
+      }
+    }
+  }, [cast.starting])
+  const next = nextEpisode && onPlayNext ? nextEpisode : undefined
+  // The video's last state stays behind while a TV plays, and must not count down to the next
+  // episode.
+  const nextPrompt = useNextEpisodePrompt(
+    state,
+    next !== undefined && !cast.casting,
+    () => onPlayNext?.(),
+  )
 
   // Loads fresh links. Moving from one stored file to another is a better copy swapped in.
   const applyFresh = (fresh: RefreshedPlayback, cap: QualityTier) => {
@@ -463,6 +520,20 @@ export function Player({
     onSelectTrack: subtitles.selectTrack,
   })
 
+  const heading = nowPlaying
+    ? [nowPlaying.title, nowPlaying.detail].filter(Boolean).join(' ')
+    : 'Player'
+
+  // The video element is gone while a TV plays, so the browser fetches nothing more of the stream.
+  if (cast.casting) {
+    return (
+      <CastPanel
+        deviceName={cast.deviceName}
+        heading={heading}
+        nowPlaying={nowPlaying}
+      />
+    )
+  }
   if (failure === 'unsupported') {
     return (
       <PlayerMessage
@@ -487,10 +558,6 @@ export function Player({
     disabled: recovering,
     onSelect: (cap) => void changeQuality(cap),
   }
-
-  const heading = nowPlaying
-    ? [nowPlaying.title, nowPlaying.detail].filter(Boolean).join(' ')
-    : 'Player'
 
   return (
     <main
@@ -535,7 +602,7 @@ export function Player({
           controlsVisible={controls.visible}
         />
       ) : null}
-      {recovering || waitingForData ? (
+      {recovering || waitingForData || cast.starting ? (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4">
           <Spinner className="size-10 text-white" />
           {stillPreparing ? (

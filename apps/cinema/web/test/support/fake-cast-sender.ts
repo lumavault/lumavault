@@ -8,6 +8,29 @@ type SessionListener = (event: {
   errorCode?: string
 }) => void
 
+// A load request as the page builds it with the stand-in's classes.
+export interface FakeLoadRequest {
+  media: {
+    contentId: string
+    contentType: string
+    metadata?: {
+      metadataType: number
+      title?: string
+      subtitle?: string
+      images?: Array<{ url: string }>
+    }
+    customData?: unknown
+  }
+  currentTime?: number
+}
+
+// What the TV is playing when a page joins a running cast.
+export interface FakePlaying {
+  key: string
+  seconds: number
+  paused?: boolean
+}
+
 // A stand-in for one connection to a TV.
 export interface FakeCastSession {
   // Every message the page sent to the receiver, oldest first.
@@ -16,6 +39,10 @@ export interface FakeCastSession {
   receive: (message: unknown) => void
   // Delivers text from the receiver as it is, for messages that are not JSON.
   receiveText: (text: string) => void
+  // Every title the page asked the TV to load, oldest first.
+  loads: FakeLoadRequest[]
+  // Makes the TV refuse every load from now on, as it does for a title it cannot play.
+  refuseLoads: () => void
 }
 
 // A stand-in for the two globals Google's sender script defines in Chrome. It keeps what the
@@ -28,6 +55,49 @@ export function fakeCastSender() {
   let dialog: { resolve: () => void; reject: (code: string) => void } | null =
     null
 
+  // The one remote player Google's library keeps, and the listeners on its controller.
+  const remote: {
+    isMediaLoaded: boolean
+    mediaInfo: FakeLoadRequest['media'] | undefined
+    currentTime: number
+    isPaused: boolean
+  } = {
+    isMediaLoaded: false,
+    mediaInfo: undefined,
+    currentTime: 0,
+    isPaused: false,
+  }
+  const remoteListeners: Array<() => void> = []
+  const tvReports = (patch: Partial<typeof remote>) => {
+    Object.assign(remote, patch)
+    for (const listener of [...remoteListeners]) listener()
+  }
+  const tvPlays = (
+    mediaInfo: FakeLoadRequest['media'],
+    seconds: number,
+    paused = false,
+  ) => {
+    tvReports({
+      isMediaLoaded: true,
+      mediaInfo,
+      currentTime: seconds,
+      isPaused: paused,
+    })
+  }
+  const tvUnloads = () => {
+    tvReports({
+      isMediaLoaded: false,
+      mediaInfo: undefined,
+      currentTime: 0,
+      isPaused: false,
+    })
+  }
+  const mediaOf = (key: string): FakeLoadRequest['media'] => ({
+    contentId: `https://api.test/cinema/hls/${key}/master.m3u8`,
+    contentType: 'application/x-mpegurl',
+    customData: { key },
+  })
+
   const emit = (sessionState: string, errorCode?: string) => {
     for (const listener of [...listeners]) {
       listener({ session, sessionState, errorCode })
@@ -37,6 +107,8 @@ export function fakeCastSender() {
     const messageListeners: Array<(namespace: string, text: string) => void> =
       []
     const sent: unknown[] = []
+    const loads: FakeLoadRequest[] = []
+    let refusing = false
     const receiveText = (text: string) => {
       for (const listener of messageListeners) {
         listener(CAST_MESSAGE_NAMESPACE, text)
@@ -57,8 +129,22 @@ export function fakeCastSender() {
           }
         },
         getCastDevice: () => ({ friendlyName: deviceName }),
+        // As in Google's library, the promise settles once the TV has answered, and a refused
+        // load rejects with an error code.
+        loadMedia: (request: FakeLoadRequest) => {
+          loads.push(request)
+          if (refusing) {
+            return Promise.reject(chromeCast.ErrorCode.LOAD_MEDIA_FAILED)
+          }
+          tvPlays(request.media, request.currentTime ?? 0)
+          return Promise.resolve(undefined)
+        },
       },
       {
+        loads,
+        refuseLoads: () => {
+          refusing = true
+        },
         sent,
         receiveText,
         receive: (message: unknown) => receiveText(JSON.stringify(message)),
@@ -81,6 +167,17 @@ export function fakeCastSender() {
   const framework = {
     CastContext: { getInstance: () => context },
     CastContextEventType: { SESSION_STATE_CHANGED: 'sessionstatechanged' },
+    RemotePlayer: class {
+      constructor() {
+        return remote
+      }
+    },
+    RemotePlayerController: class {
+      addEventListener(_type: string, listener: () => void) {
+        remoteListeners.push(listener)
+      }
+    },
+    RemotePlayerEventType: { ANY_CHANGE: 'anyChanged' },
     SessionState: {
       NO_SESSION: 'NO_SESSION',
       SESSION_STARTING: 'SESSION_STARTING',
@@ -93,7 +190,28 @@ export function fakeCastSender() {
   }
   const chromeCast = {
     AutoJoinPolicy: { ORIGIN_SCOPED: 'origin_scoped' },
-    ErrorCode: { CANCEL: 'cancel', SESSION_ERROR: 'session_error' },
+    ErrorCode: {
+      CANCEL: 'cancel',
+      SESSION_ERROR: 'session_error',
+      LOAD_MEDIA_FAILED: 'load_media_failed',
+    },
+    Image: class {
+      constructor(public url: string) {}
+    },
+    media: {
+      MediaInfo: class {
+        constructor(
+          public contentId: string,
+          public contentType: string,
+        ) {}
+      },
+      GenericMediaMetadata: class {
+        metadataType = 0
+      },
+      LoadRequest: class {
+        constructor(public media: FakeLoadRequest['media']) {}
+      },
+    },
   }
   const failStart = (code: string) => {
     // As in Google's library, a request made while a TV is connected reports no failed start.
@@ -134,12 +252,25 @@ export function fakeCastSender() {
       dialog = null
       return session
     },
-    // A freshly loaded page finds the cast it started before.
-    rejoin(deviceName: string): FakeCastSession {
+    // A freshly loaded page finds the cast it started before, and what the TV is playing.
+    rejoin(deviceName: string, playing?: FakePlaying): FakeCastSession {
       session = makeSession(deviceName)
+      if (playing) {
+        tvPlays(mediaOf(playing.key), playing.seconds, playing.paused)
+      }
       emit(framework.SessionState.SESSION_RESUMED)
       return session
     },
+    // The TV reports where it is in what it has loaded.
+    tvAt(seconds: number, paused = false) {
+      tvReports({ currentTime: seconds, isPaused: paused })
+    },
+    // Another page connected to the TV loads a title of its own.
+    tvLoadsAnother(key: string) {
+      tvPlays(mediaOf(key), 0)
+    },
+    // The TV drops what it had loaded, as when a title ends.
+    tvUnloads,
     // The viewer closes Chrome's dialog without picking a TV.
     closeDialog() {
       failStart(chromeCast.ErrorCode.CANCEL)
@@ -155,6 +286,8 @@ export function fakeCastSender() {
       emit(framework.SessionState.SESSION_ENDING)
       emit(framework.SessionState.SESSION_ENDED)
       session = null
+      // Google's remote player forgets the media only after the session events.
+      tvUnloads()
       dialog?.resolve()
       dialog = null
     },
