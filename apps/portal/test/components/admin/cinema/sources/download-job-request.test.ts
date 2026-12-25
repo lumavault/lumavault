@@ -72,7 +72,16 @@ describe('download job request labels', () => {
           requestedAudioLanguage: 'hi',
         }),
       ),
-    ).toBe('English, asked for Hindi')
+    ).toBe('English (no Hindi release found)')
+    // A fallback to the title's original language, which is stored as no language.
+    expect(
+      audioLabel(
+        create(DownloadJobSchema, {
+          requestedAudioLanguage: 'hi',
+          originalLanguage: 'te',
+        }),
+      ),
+    ).toBe('Telugu (no Hindi release found)')
   })
 
   it('sums a job up in one line, leaving out what it has not got', () => {
@@ -88,7 +97,9 @@ describe('download job request labels', () => {
           requesterNames: ['Ada', 'Bo'],
         }),
       ),
-    ).toBe('Play now · Watchable floor · English, asked for Hindi · Ada, Bo')
+    ).toBe(
+      'Play now · Watchable floor · English (no Hindi release found) · Ada, Bo',
+    )
     // The original language is the default, so the line does not repeat it.
     expect(
       requestSummary(

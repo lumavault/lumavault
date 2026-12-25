@@ -49,19 +49,17 @@ function asksForLanguage(job: DownloadJob): boolean {
 }
 
 /**
- * The audio language the job downloads in, noting the one first asked for when the job has
- * fallen back from it.
+ * The audio language the job downloads in, noting the one first asked for when no release had
+ * it and the job fell back.
  */
 export function audioLabel(job: DownloadJob): string {
-  const downloads = job.audioLanguage
-    ? languageName(job.audioLanguage)
-    : job.originalLanguage
-      ? `${languageName(job.originalLanguage)} (original)`
-      : 'Original language'
-  return job.requestedAudioLanguage &&
-    job.requestedAudioLanguage !== job.audioLanguage
-    ? `${downloads}, asked for ${languageName(job.requestedAudioLanguage)}`
-    : downloads
+  const { audioLanguage, requestedAudioLanguage, originalLanguage } = job
+  const language = audioLanguage || originalLanguage
+  const name = language ? languageName(language) : 'Original language'
+  if (requestedAudioLanguage && requestedAudioLanguage !== audioLanguage) {
+    return `${name} (no ${languageName(requestedAudioLanguage)} release found)`
+  }
+  return !audioLanguage && originalLanguage ? `${name} (original)` : name
 }
 
 /** The quality target, the audio language when one was asked for, and who asked. */

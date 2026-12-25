@@ -341,7 +341,7 @@ describe('Cinema downloads card', () => {
     ).toBeInTheDocument()
     expect(
       within(slot).getByText(
-        'Play now · Watchable floor · English, asked for Hindi · Ada',
+        'Play now · Watchable floor · English (no Hindi release found) · Ada',
       ),
     ).toBeInTheDocument()
     await waitFor(() =>
@@ -375,7 +375,7 @@ describe('Cinema downloads card', () => {
     const request = within(slotDialog).getByLabelText('Request')
     expect(request).toHaveTextContent('TypePlay now')
     expect(request).toHaveTextContent('Quality targetWatchable floor')
-    expect(request).toHaveTextContent('AudioEnglish, asked for Hindi')
+    expect(request).toHaveTextContent('AudioEnglish (no Hindi release found)')
     expect(request).toHaveTextContent('Asked byAda')
     fireEvent.click(
       within(slotDialog).getAllByRole('button', { name: 'Close' })[0]!,
@@ -533,7 +533,7 @@ describe('Cinema downloads card', () => {
     expect(within(arrival).getByText('Play now')).toBeInTheDocument()
     expect(
       within(arrival).getByText(
-        'Watchable floor · English, asked for Hindi · Ada',
+        'Watchable floor · English (no Hindi release found) · Ada',
       ),
     ).toBeInTheDocument()
     expect(within(arrival).getByText('High')).toBeInTheDocument()
