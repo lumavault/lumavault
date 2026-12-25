@@ -21,6 +21,7 @@ final class AVPlayerHostController {
     private let audio = AudioTrackSelector()
     private let subtitles = SubtitleTrackSelector()
     private let pictureInPicture: PictureInPictureBridge
+    private let nowPlaying: NowPlayingBridge
     private var loadedGeneration: Int?
     private var loadedTitleKey: String?
     private var handledReadyGeneration: Int?
@@ -32,6 +33,8 @@ final class AVPlayerHostController {
     private var seekCount = 0
     // True once the title played to its end, until a seek or another stream.
     private var hasPlayedToEnd = false
+    // True while the player sits paused by an interruption such as a phone call.
+    private var isPausedByInterruption = false
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var hasTornDown = false
@@ -41,11 +44,9 @@ final class AVPlayerHostController {
     private nonisolated(unsafe) var failedToEndObserver: NSObjectProtocol?
     private nonisolated(unsafe) var rateObserver: NSObjectProtocol?
     private nonisolated(unsafe) var countdownTask: Task<Void, Never>?
-    private nonisolated(unsafe) var artworkTask: Task<Void, Never>?
 
     deinit {
         countdownTask?.cancel()
-        artworkTask?.cancel()
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
         }
@@ -98,9 +99,11 @@ final class AVPlayerHostController {
 
         playerView.playerLayer.player = player
         pictureInPicture = PictureInPictureBridge(playerLayer: playerView.playerLayer)
+        nowPlaying = NowPlayingBridge(player: player)
 
         installObservers()
         followPictureInPicture()
+        followNowPlaying()
         audio.onViewerSwitch = { [weak self] language in
             self?.subtitles.audioLanguageChanged(language)
         }
@@ -182,42 +185,22 @@ final class AVPlayerHostController {
         let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
         PlaybackFailureLog.recordLoad(url: stream.url, mimeType: stream.mimeType)
         let item = AVPlayerItem(asset: asset)
-        item.externalMetadata = makeExternalMetadata(
-            title: stream.title,
-            subtitle: stream.subtitle,
-            artwork: nil
-        )
         let sameTitle = loadedTitleKey == stream.titleKey
         loadedTitleKey = stream.titleKey
         subtitles.detach()
         observeItem(item, stream: stream, sameTitle: sameTitle)
         player.replaceCurrentItem(with: item)
+        nowPlaying.show(
+            title: stream.title,
+            subtitle: stream.subtitle,
+            artworkURL: stream.artworkURL,
+            on: item
+        )
 
         // Start buffering and playback immediately when starting from 0 so the player never
         // sits paused waiting for a second Play tap. Progress reporting remains gated on readyToPlay.
         if !isHoldingForSeek {
             startIfWanted()
-        }
-
-        artworkTask?.cancel()
-        if !stream.artworkURL.isEmpty {
-            let generation = stream.generation
-            artworkTask = Task { [weak self, weak item] in
-                guard let data = await Self.loadArtwork(stream.artworkURL), !Task.isCancelled else { return }
-                let normalized = await Task.detached(priority: .utility) {
-                    Self.normalizeArtwork(data)
-                }.value
-                guard !Task.isCancelled,
-                      let normalized,
-                      let self,
-                      self.loadedGeneration == generation,
-                      let item else { return }
-                item.externalMetadata = self.makeExternalMetadata(
-                    title: stream.title,
-                    subtitle: stream.subtitle,
-                    artwork: normalized
-                )
-            }
         }
     }
 
@@ -339,6 +322,41 @@ final class AVPlayerHostController {
         }
     }
 
+    // Commands from the lock screen, Control Centre and headphone buttons run the same host
+    // commands as the controls on screen.
+    private func followNowPlaying() {
+        nowPlaying.onPlay = { [weak self] in self?.play() }
+        nowPlaying.onPause = { [weak self] in self?.pause() }
+        nowPlaying.onTogglePlayPause = { [weak self] in
+            guard let self else { return }
+            if self.controls.isPlaying {
+                self.pause()
+            } else {
+                self.play()
+            }
+        }
+        nowPlaying.onSkip = { [weak self] deltaMs in self?.skip(byMs: deltaMs) }
+        nowPlaying.onSeek = { [weak self] positionMs in self?.seek(toMs: positionMs) }
+        // Only a title the interruption itself paused plays on after it, and only when the
+        // viewer has not paused since. One the system paused earlier, such as for a locked
+        // phone, stays paused.
+        nowPlaying.onInterruptionEnded = { [weak self] shouldResume in
+            guard let self, !self.hasTornDown else { return }
+            let wasPausedByInterruption = self.isPausedByInterruption
+            self.isPausedByInterruption = false
+            guard shouldResume, wasPausedByInterruption else { return }
+            if !self.isHoldingForSeek {
+                self.startIfWanted()
+            }
+            self.syncPlaybackState()
+        }
+        // Stays paused until the viewer plays, as when they pause.
+        nowPlaying.onHeadphonesRemoved = { [weak self] in
+            guard let self, !self.hasTornDown else { return }
+            self.pause()
+        }
+    }
+
     private func performSeek(toMs targetMs: UInt64) {
         hasPlayedToEnd = false
         seekCount += 1
@@ -371,9 +389,10 @@ final class AVPlayerHostController {
     }
 
     // A rate the host did not set is a play or pause made outside it, taken as the viewer's.
-    private func playerRateChanged() {
+    private func playerRateChanged(reason: AVPlayer.RateDidChangeReason?) {
         let rate = player.rate
-        guard !hasTornDown, rate != hostRate else { return }
+        isPausedByInterruption = reason == .audioSessionInterrupted && rate == 0
+        guard reason == .setRateCalled, !hasTornDown, rate != hostRate else { return }
         hostRate = rate
         model.viewerSetPlayback(rate != 0)
         if rate != 0, isHoldingForSeek {
@@ -407,8 +426,7 @@ final class AVPlayerHostController {
         handledReadyGeneration = nil
         countdownTask?.cancel()
         countdownTask = nil
-        artworkTask?.cancel()
-        artworkTask = nil
+        nowPlaying.clear()
         subtitles.reset()
         audio.reset()
         pictureInPicture.stop()
@@ -454,8 +472,8 @@ final class AVPlayerHostController {
                 }
             }
         }
-        rateObserver = Self.addRateObserver(for: player) { [weak self] in
-            self?.playerRateChanged()
+        rateObserver = Self.addRateObserver(for: player) { [weak self] reason in
+            self?.playerRateChanged(reason: reason)
         }
 
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
@@ -546,59 +564,6 @@ final class AVPlayerHostController {
         }
     }
 
-    private func makeExternalMetadata(
-        title: String,
-        subtitle: String?,
-        artwork: (data: Data, dataType: String)?
-    ) -> [AVMetadataItem] {
-        var items: [AVMetadataItem] = []
-
-        let titleItem = AVMutableMetadataItem()
-        titleItem.identifier = .commonIdentifierTitle
-        titleItem.value = title as NSString
-        titleItem.extendedLanguageTag = "und"
-        items.append(titleItem)
-
-        if let subtitle, !subtitle.isEmpty {
-            let subtitleItem = AVMutableMetadataItem()
-            subtitleItem.identifier = .commonIdentifierDescription
-            subtitleItem.value = subtitle as NSString
-            subtitleItem.extendedLanguageTag = "und"
-            items.append(subtitleItem)
-        }
-
-        if let artwork {
-            let artItem = AVMutableMetadataItem()
-            artItem.identifier = .commonIdentifierArtwork
-            artItem.value = artwork.data as NSData
-            artItem.dataType = artwork.dataType
-            items.append(artItem)
-        }
-
-        return items
-    }
-
-    // A download's poster is a file on the device; streamed art is a signed link.
-    private static func loadArtwork(_ urlString: String) async -> Data? {
-        if let url = URL(string: urlString), url.isFileURL {
-            return await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
-        }
-        return await SignedArtLoader.shared.loadData(for: urlString)
-    }
-
-    private nonisolated static func normalizeArtwork(_ data: Data) -> (data: Data, dataType: String)? {
-        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
-            return (data, kCMMetadataBaseDataType_PNG as String)
-        }
-        if data.starts(with: [0xFF, 0xD8, 0xFF]) {
-            return (data, kCMMetadataBaseDataType_JPEG as String)
-        }
-        guard let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.85) else {
-            return nil
-        }
-        return (jpeg, kCMMetadataBaseDataType_JPEG as String)
-    }
-
     // KVO and notification closures are created in nonisolated helpers so Swift 6 never asserts
     // MainActor isolation when AVFoundation triggers callbacks on background media queues.
 
@@ -623,11 +588,11 @@ final class AVPlayerHostController {
         }
     }
 
-    // Reports the rate changes that came from a play, pause or rate call, by the host or from
-    // outside it. Pauses the system makes, such as for a phone call, are left out.
+    // Reports each rate change with its reason: a play, pause or rate call, by the host or from
+    // outside it, or a pause the system made, such as for a phone call.
     private nonisolated static func addRateObserver(
         for player: AVPlayer,
-        onRateCall: @escaping @MainActor @Sendable () -> Void
+        onChange: @escaping @MainActor @Sendable (AVPlayer.RateDidChangeReason?) -> Void
     ) -> NSObjectProtocol {
         NotificationCenter.default.addObserver(
             forName: AVPlayer.rateDidChangeNotification,
@@ -637,10 +602,7 @@ final class AVPlayerHostController {
             // The main queue delivers this, and the reason key can only be read on the main actor.
             nonisolated(unsafe) let notification = notification
             MainActor.assumeIsolated {
-                let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason
-                if reason == .setRateCalled {
-                    onRateCall()
-                }
+                onChange(notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason)
             }
         }
     }
