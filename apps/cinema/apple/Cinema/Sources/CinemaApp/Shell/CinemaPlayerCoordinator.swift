@@ -74,9 +74,10 @@ public final class CinemaPlayerCoordinator {
         router?.presentExistingPlayer()
     }
 
-    // The restore is done once the player screen is on screen, which it may already be.
+    // The restore is done once the player screen is on screen, which it may already be. A
+    // screen still on its way out for the small window does not count.
     public func requestRestoreFromPictureInPicture(completion: @escaping (Bool) -> Void) {
-        if isPlayerScreenShown {
+        if isPlayerScreenShown && isFullScreenPresented {
             completion(true)
             return
         }

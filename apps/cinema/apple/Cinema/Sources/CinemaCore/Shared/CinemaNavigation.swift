@@ -89,8 +89,10 @@ public final class CinemaRouter {
         isPlayerPresented = true
     }
 
+    // The Account sheet closes first, because the player cannot be presented over it.
     public func presentExistingPlayer() {
         guard activePlayback != nil else { return }
+        isAccountPresented = false
         isPlayerPresented = true
     }
 
