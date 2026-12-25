@@ -25,7 +25,7 @@ struct PlayerControlsOverlay: View {
     // The room the top bar and the bottom controls take, which the notices and the card keep
     // out of while the controls show.
     private static let topBarClearance: CGFloat = 64
-    private static let bottomControlsClearance: CGFloat = 76
+    private static let bottomControlsClearance: CGFloat = 76 + PlayerControlsConstants.menuButtonSize
     // How far the centre buttons move aside for the next episode card on a phone on its side.
     private static let centreShiftForCard: CGFloat = 120
     private static let assumedPictureAspect: CGFloat = 16.0 / 9.0
@@ -95,7 +95,7 @@ struct PlayerControlsOverlay: View {
                     )
                     Spacer(minLength: 0)
                     PlayerScrubber(host: host)
-                    PlayerMenuRow()
+                    PlayerMenuRow(host: host)
                 }
                 .padding(.horizontal, isWide ? 28 : 16)
                 .padding(.top, 12)
