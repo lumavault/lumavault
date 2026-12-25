@@ -92,9 +92,10 @@ public struct CinemaPlayerView: View {
         .statusBarHidden(true)
         #endif
         .onAppear {
-            coordinator.completePendingPictureInPictureRestoreIfNeeded()
+            coordinator.playerScreenAppeared()
         }
         .onDisappear {
+            coordinator.playerScreenDisappeared()
             // However the player screen went away, other than for Picture in Picture, flush
             // progress and tear down the player cleanly.
             if !coordinator.isPictureInPictureActive {

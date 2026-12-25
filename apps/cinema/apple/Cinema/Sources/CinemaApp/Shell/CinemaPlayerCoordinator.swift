@@ -16,6 +16,8 @@ public final class CinemaPlayerCoordinator {
     // Retained by the shell so AVPlayer and PiP stay alive during fullScreenCover dismissal.
     @ObservationIgnored public var retainedPlaybackObject: AnyObject?
     private var pendingPiPRestoreCompletion: ((Bool) -> Void)?
+    // True while the player screen is on screen.
+    private var isPlayerScreenShown = false
     private weak var router: CinemaRouter?
 
     public init(router: CinemaRouter? = nil) {
@@ -30,11 +32,20 @@ public final class CinemaPlayerCoordinator {
         if target == newTarget && isFullScreenPresented {
             return
         }
-        // Starting over drops a player kept for Picture-in-Picture, which would carry on from
-        // where it is.
         if target != newTarget || fromBeginning {
+            // Another title, or the same one from its start, replaces a player kept for Picture
+            // in Picture. Closing that player saves its progress and takes its small window away.
+            let replaced = retainedPlaybackObject
             retainedPlaybackObject = nil
             isPictureInPictureActive = false
+            #if os(iOS)
+            (replaced as? AVPlayerHostController)?.close()
+            #endif
+        } else if isPictureInPictureActive {
+            // The title in the small window returns to the full player.
+            #if os(iOS)
+            (retainedPlaybackObject as? AVPlayerHostController)?.returnFromPictureInPicture()
+            #endif
         }
         target = newTarget
         startsFromBeginning = fromBeginning
@@ -57,19 +68,34 @@ public final class CinemaPlayerCoordinator {
         router?.hidePlayerUIForPictureInPicture()
     }
 
-    public func requestRestoreFromPictureInPicture(completion: @escaping (Bool) -> Void) {
-        pendingPiPRestoreCompletion = completion
-        isPictureInPictureActive = false
+    // Brings the full player back for the title kept in the small window.
+    public func presentFullPlayer() {
         isFullScreenPresented = true
         router?.presentExistingPlayer()
     }
 
-    public func completePendingPictureInPictureRestoreIfNeeded() {
+    // The restore is done once the player screen is on screen, which it may already be. A
+    // screen still on its way out for the small window does not count.
+    public func requestRestoreFromPictureInPicture(completion: @escaping (Bool) -> Void) {
+        if isPlayerScreenShown && isFullScreenPresented {
+            completion(true)
+            return
+        }
+        pendingPiPRestoreCompletion = completion
+        presentFullPlayer()
+    }
+
+    public func playerScreenAppeared() {
+        isPlayerScreenShown = true
         guard let completion = pendingPiPRestoreCompletion else {
             return
         }
         pendingPiPRestoreCompletion = nil
         completion(true)
+    }
+
+    public func playerScreenDisappeared() {
+        isPlayerScreenShown = false
     }
 
     public func didRestoreFromPictureInPicture() {
