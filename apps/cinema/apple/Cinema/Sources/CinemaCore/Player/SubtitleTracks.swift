@@ -149,6 +149,17 @@ public struct SubtitleRules: Sendable {
             }
             return
         }
+        remember(current)
+    }
+
+    // The viewer picked a row in the app's own menu, which is remembered as a pick in the
+    // system's menu is. The player reports the same selection afterwards, which changes nothing.
+    public mutating func viewerChose(_ choice: SubtitleSelection) {
+        awaitingAutomatic = choice == .automatic
+        remember(choice)
+    }
+
+    private mutating func remember(_ current: SubtitleSelection) {
         guard current != selection else { return }
         selection = current
         guard case .chosen(let track) = current else { return }
@@ -173,5 +184,59 @@ public struct SubtitleRules: Sendable {
     private func matching(_ track: SubtitleOption) -> SubtitleOption? {
         tracks.first { $0.name == track.name }
             ?? tracks.first { $0.language == track.language && $0.isForced == track.isForced }
+    }
+}
+
+// One row of the Subtitles menu.
+public enum SubtitleMenuRow: Equatable, Sendable {
+    case off
+    case automatic
+    case track(SubtitleOption)
+
+    // What picking the row selects.
+    public var selection: SubtitleSelection {
+        switch self {
+        case .off: .chosen(nil)
+        case .automatic: .automatic
+        case .track(let track): .chosen(track)
+        }
+    }
+}
+
+// The rows of the Subtitles menu and the one that is checked: Off, Auto, then one row per
+// language, standing for the first full track in that language. Forced tracks get no row. A
+// stream with no full track has no rows, so there is no menu.
+public struct SubtitleMenuRows: Equatable, Sendable {
+    public let rows: [SubtitleMenuRow]
+    // Nil while a track with no row plays, such as a forced one.
+    public let checked: SubtitleMenuRow?
+
+    public init(tracks: [SubtitleOption] = [], selection: SubtitleSelection = .automatic) {
+        var listed: [SubtitleOption] = []
+        for track in tracks where !track.isForced {
+            if !listed.contains(where: { Self.sharesRow($0, track) }) {
+                listed.append(track)
+            }
+        }
+        guard !listed.isEmpty else {
+            rows = []
+            checked = nil
+            return
+        }
+        rows = [.off, .automatic] + listed.map { .track($0) }
+        switch selection {
+        case .automatic:
+            checked = .automatic
+        case .chosen(nil):
+            checked = .off
+        case .chosen(let track?):
+            checked = track.isForced ? nil : listed.first { Self.sharesRow($0, track) }.map { .track($0) }
+        }
+    }
+
+    // Tracks in one language share a row. A track with no known language has its own.
+    private static func sharesRow(_ first: SubtitleOption, _ second: SubtitleOption) -> Bool {
+        let language = CinemaLanguage.base(first.language)
+        return language.isEmpty ? first == second : language == CinemaLanguage.base(second.language)
     }
 }
