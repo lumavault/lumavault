@@ -15,9 +15,21 @@ struct PlayerSkipIndicator: View {
         GeometryReader { proxy in
             let sideWidth = proxy.size.width * PlayerControlsConstants.skipZoneShare
             ZStack {
-                // An ellipse centred on the side edge, so only its inner half shows.
+                // An ellipse centred on the side edge, so only its inner half shows. It fades
+                // out towards the middle of the picture, with no hard rim.
                 Ellipse()
-                    .fill(.white.opacity(0.14))
+                    .fill(
+                        EllipticalGradient(
+                            stops: [
+                                .init(color: .white.opacity(0.18), location: 0),
+                                .init(color: .white.opacity(0.16), location: 0.6),
+                                .init(color: .clear, location: 1),
+                            ],
+                            center: .center,
+                            startRadiusFraction: 0,
+                            endRadiusFraction: 0.5
+                        )
+                    )
                     .frame(width: sideWidth * 2.6, height: proxy.size.height * 1.5)
                     .position(x: isForward ? proxy.size.width : 0, y: proxy.size.height / 2)
 
