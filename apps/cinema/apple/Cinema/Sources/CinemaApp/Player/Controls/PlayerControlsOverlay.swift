@@ -240,7 +240,9 @@ struct PlayerControlsOverlay: View {
         Color.clear
             .contentShape(Rectangle())
             .ignoresSafeArea()
-            .onTapGesture { location in
+            // The global space starts at the edge of the screen, as the screen width does. The
+            // local one starts at the safe area.
+            .onTapGesture(coordinateSpace: .global) { location in
                 handleTap(in: PlayerTapZone(x: location.x, width: screen.size.width))
             }
             .gesture(
@@ -276,13 +278,15 @@ struct PlayerControlsOverlay: View {
 
     // A tap acts at once, without waiting to see whether a second follows.
     private func handleTap(in zone: PlayerTapZone) {
+        // A skip run takes the scrubber off the screen, which would leave a scrub with no end.
+        guard !controls.isScrubbing else { return }
         // A tap away from an open edge slider only shrinks it back.
         if controls.openSlider != nil {
             controls.closeSlider()
             controls.noteActivity()
             return
         }
-        switch taps.tap(in: zone) {
+        switch taps.tap(in: zone, canSkip: controls.canSeek) {
         case .toggleControls:
             controls.toggleVisibility()
         case .toggleVideoFit:

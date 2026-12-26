@@ -46,7 +46,7 @@ public struct PlayerSkipRun: Equatable, Sendable {
 // Turns taps on the picture into what they do. A first tap shows or hides the controls at
 // once. A second tap in the same zone soon after makes a double tap: on a side it starts a
 // skip run, in the middle it switches between fit and fill. While a run lasts, every tap on
-// a side skips again.
+// a side skips again. While skipping is not possible, a tap on a side is only ever a first tap.
 public struct PlayerPictureTaps: Equatable, Sendable {
     public private(set) var skipRun: PlayerSkipRun?
     // Changes on each tap. The owner waits out the quiet window once per value.
@@ -67,8 +67,13 @@ public struct PlayerPictureTaps: Equatable, Sendable {
         skipRun == nil ? PlayerControlsConstants.doubleTapWindow : PlayerControlsConstants.skipRunWindow
     }
 
-    public mutating func tap(in zone: PlayerTapZone) -> PlayerTapOutcome {
+    public mutating func tap(in zone: PlayerTapZone, canSkip: Bool) -> PlayerTapOutcome {
         tapID += 1
+        if !canSkip, zone != .middle {
+            skipRun = nil
+            pendingZone = zone
+            return .toggleControls
+        }
         if let run = skipRun {
             // A tap on the other side starts a new run there. A tap in the middle ends the run
             // and counts as a first tap.

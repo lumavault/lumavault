@@ -289,7 +289,8 @@ public final class PlayerControlsModel {
 
     // MARK: Scrubbing and skipping
 
-    private var canSeek: Bool {
+    // False while a stream loads or the length of the title is unknown.
+    public var canSeek: Bool {
         !isLoadingStream && durationMs > 0
     }
 
