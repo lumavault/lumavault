@@ -2,6 +2,7 @@ import type {
   CastLibrary,
   CustomMessage,
   LoadRequestData,
+  ReceiverTrack,
 } from '#/receiver/cast'
 import { vi } from 'vitest'
 
@@ -19,7 +20,15 @@ export interface FakeTv {
   } | null
   // False stands for a page where Google's debug script did not load.
   debugScript?: boolean
+  // The tracks it finds in every playlist. It may list fewer audio tracks than the playlist has.
+  audioTracks?: FakeReceiverTrack[]
+  textTracks?: FakeReceiverTrack[]
 }
+
+export type FakeReceiverTrack = Pick<
+  ReceiverTrack,
+  'trackId' | 'name' | 'language' | 'roles'
+>
 
 // A stand-in for the cast global Google's scripts define on a real TV. It keeps what the
 // receiver registered so a test can play the sender.
@@ -28,6 +37,38 @@ export function fakeCast(tv: FakeTv = {}) {
   const messageListeners = new Map<string, (event: CustomMessage) => void>()
   let started = false
   let loggerMade = false
+  let loadComplete: (() => void) | undefined
+  let loaded: unknown = null
+  // As Google's managers do, these throw for a track the TV does not list.
+  const known = (tracks: FakeReceiverTrack[] | undefined, id: number) => {
+    if (!tracks?.some((track) => track.trackId === id)) {
+      throw new Error(`no track ${id}`)
+    }
+  }
+  const audioTracks = {
+    getTracks: () => tv.audioTracks ?? [],
+    setActiveById: vi.fn((id: number) => known(tv.audioTracks, id)),
+  }
+  const textTracks = {
+    getTracks: () => tv.textTracks ?? [],
+    setActiveByIds: vi.fn((ids: number[]) =>
+      ids.forEach((id) => known(tv.textTracks, id)),
+    ),
+  }
+  const playerManager = {
+    setMessageInterceptor: (
+      _type: string,
+      interceptor: (request: LoadRequestData) => unknown,
+    ) => {
+      loadInterceptor = interceptor
+    },
+    addEventListener: (_type: string, listener: () => void) => {
+      loadComplete = listener
+    },
+    getMediaInformation: () => loaded,
+    getAudioTracksManager: () => audioTracks,
+    getTextTracksManager: () => textTracks,
+  }
 
   const logger = {
     loggerLevelByEvents: {} as Record<string, string>,
@@ -45,14 +86,7 @@ export function fakeCast(tv: FakeTv = {}) {
       },
     ),
     getDeviceCapabilities: vi.fn(() => tv.deviceCapabilities ?? null),
-    getPlayerManager: () => ({
-      setMessageInterceptor: (
-        _type: string,
-        interceptor: (request: LoadRequestData) => unknown,
-      ) => {
-        loadInterceptor = interceptor
-      },
-    }),
+    getPlayerManager: () => playerManager,
     addCustomMessageListener: (
       namespace: string,
       listener: (event: CustomMessage) => void,
@@ -84,6 +118,7 @@ export function fakeCast(tv: FakeTv = {}) {
       CastReceiverContext: { getInstance: () => context },
       CastReceiverOptions: class {},
       LoggerLevel: { INFO: 'INFO' },
+      events: { EventType: { PLAYER_LOAD_COMPLETE: 'PLAYER_LOAD_COMPLETE' } },
       messages: {
         MessageType: { LOAD: 'LOAD' },
         HlsSegmentFormat: { FMP4: 'fmp4' },
@@ -98,10 +133,19 @@ export function fakeCast(tv: FakeTv = {}) {
     library,
     context,
     logger,
+    playerManager,
+    audioTracks,
+    textTracks,
     // Delivers a load request the way the player would, and returns what the receiver made of it.
     load(request: unknown) {
       if (!loadInterceptor) throw new Error('no load interceptor registered')
       return loadInterceptor(request as LoadRequestData)
+    },
+    // The TV has read the playlist of what a sender loaded, and knows the tracks.
+    finishLoad(media: unknown) {
+      loaded = media
+      if (!loadComplete) throw new Error('no load listener registered')
+      loadComplete()
     },
     // Delivers a message from a sender on a channel.
     send(namespace: string, senderId: string, data: unknown) {

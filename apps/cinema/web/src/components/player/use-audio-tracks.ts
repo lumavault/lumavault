@@ -404,6 +404,29 @@ export function fileAudioLanguage(
   return track?.language || originalLanguage
 }
 
+// The language of the track the player would pick for a title, by the same rule as for a loaded
+// stream but from the stored file's tracks, so it is known before any stream has loaded.
+export function preferredAudioLanguage(
+  protoTracks: readonly AudioTrack[],
+  titleKey: string,
+  originalLanguage: string,
+): string {
+  const picked = pickPreferredTrackIndex(
+    protoTracks.map((track, index) => ({
+      index,
+      language: track.language,
+      label: track.label,
+      isDefault: track.isDefault,
+    })),
+    readTitleAudioLanguage(titleKey),
+    originalLanguage,
+  )
+  return (
+    (picked === null ? '' : protoTracks[picked]?.language) ||
+    fileAudioLanguage(protoTracks, originalLanguage)
+  )
+}
+
 // Audio in a known language other than the one foreign-audio subtitles are shown in.
 export function isForeignAudio(language: string): boolean {
   const base = baseLanguage(language)

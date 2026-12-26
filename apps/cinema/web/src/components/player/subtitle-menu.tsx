@@ -23,7 +23,7 @@ interface SubtitleMenuProps {
   tracks: readonly SubtitleTrack[]
   activeTrackId: string | null
   onSelectTrack: (trackId: string | null) => void
-  onOpenChange: (open: boolean) => void
+  onOpenChange?: (open: boolean) => void
 }
 
 export function SubtitleMenu({
@@ -58,7 +58,7 @@ export function SubtitleMenu({
     if (!next) {
       setExpanded(false)
     }
-    onOpenChange(next)
+    onOpenChange?.(next)
   }
 
   function select(trackId: string | null) {

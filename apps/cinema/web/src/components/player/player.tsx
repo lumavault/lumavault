@@ -13,6 +13,7 @@ import { CaptionOverlay } from './caption-overlay'
 import { CastButton } from './cast-button'
 import type { CastTitle } from './cast-media'
 import { CastPanel } from './cast-panel'
+import { preferredTracks } from './cast-tracks'
 import {
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
@@ -294,6 +295,8 @@ export function Player({
         ? positionRef.current.positionMs / 1000
         : startAtSecondsRef.current
     },
+    getStartingTracks: () =>
+      preferredTracks(protoAudioTracks, titleKey, originalLanguage),
     onStart: () => {
       rememberPlayback()
       // The TV has the position from here on, so nothing stale is saved from this page.
@@ -304,6 +307,12 @@ export function Player({
         startAtSecondsRef.current = seconds
       }
       wantsPlayRef.current = !paused
+      // The panel may have changed the remembered subtitles.
+      subtitles.reloadPreference()
+      // The quality was changed on the TV, and the browser's stream is still the old one.
+      if (qualityCap !== playingCapRef.current) {
+        void loadQuality(qualityCap)
+      }
     },
   })
   // The browser holds still while the title moves to a TV, and plays on if the TV does not take it.
@@ -380,12 +389,7 @@ export function Player({
 
   // Reloads at the same position from a playlist for the new cap. The current stream plays on
   // until the link arrives, and stays if none does. Only the latest pick counts.
-  const changeQuality = async (cap: QualityTier) => {
-    // The menu also reports a click on the choice already made, and one left open during a
-    // reload still takes clicks.
-    if (cap === qualityCap || recovering) {
-      return
-    }
+  const loadQuality = async (cap: QualityTier) => {
     qualityPickRef.current += 1
     const pick = qualityPickRef.current
     setQualityCap(cap)
@@ -404,6 +408,13 @@ export function Player({
       // The old stream may have failed for good while the link was on its way.
       setFailure(null)
       applyFresh(fresh, cap)
+    }
+  }
+  const changeQuality = async (cap: QualityTier) => {
+    // The menu also reports a click on the choice already made, and one left open during a
+    // reload still takes clicks.
+    if (cap !== qualityCap && !recovering) {
+      await loadQuality(cap)
     }
   }
 
@@ -539,6 +550,14 @@ export function Player({
         castKey={castKey ?? ''}
         onReportProgress={onReportProgress}
         onPlayNext={next ? onPlayNext : undefined}
+        titleKey={titleKey}
+        qualityTiers={qualityTiers}
+        qualityCap={qualityCap}
+        onCastPlayback={onCastPlayback}
+        onQualityChange={(cap) => {
+          setQualityCap(cap)
+          saveQualityCap(cap)
+        }}
       />
     )
   }

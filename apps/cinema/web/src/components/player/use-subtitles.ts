@@ -10,6 +10,7 @@ import {
   resolveRegularTrack,
   saveSubtitlePreference,
   withEnabled,
+  withPick,
   type SubtitlePreference,
   type SubtitleSelection,
 } from './subtitle-prefs'
@@ -21,6 +22,9 @@ export interface SubtitlesController {
   toggle: () => void
   // Takes the tracks of a newly loaded stream and returns the one to show.
   replaceTracks: (nextTracks: SubtitleTrack[]) => string | null
+  // Reads the remembered choice again and shows subtitles by it, for when something other than
+  // this player changed it: the cast panel, while the title played on a TV.
+  reloadPreference: () => void
 }
 
 interface UseSubtitlesOptions {
@@ -109,6 +113,22 @@ export function useSubtitles({
     [setSelection],
   )
 
+  const reloadPreference = React.useCallback(() => {
+    const stored = loadSubtitlePreference()
+    // An unchanged choice keeps the very track the viewer picked.
+    if (JSON.stringify(stored) === JSON.stringify(prefRef.current)) {
+      return
+    }
+    prefRef.current = stored
+    setSelection(
+      resolveInitialSelection(
+        tracksRef.current,
+        activePreference(stored, foreignAudioRef.current),
+        browserLanguage(),
+      ),
+    )
+  }, [setSelection])
+
   // Switching between English and other audio applies the subtitle choice kept for that kind.
   const appliedForeignAudioRef = React.useRef(foreignAudio)
   React.useEffect(() => {
@@ -133,14 +153,7 @@ export function useSubtitles({
       const currentPref = prefRef.current ?? loadSubtitlePreference()
       const current = selectionRef.current
       if (!trackId) {
-        persistPreference(
-          withEnabled(
-            currentPref,
-            false,
-            currentPref.language,
-            foreignAudioRef.current,
-          ),
-        )
+        persistPreference(withPick(currentPref, null, foreignAudioRef.current))
         setSelection({ ...current, activeTrackId: null, regularEnabled: false })
         return
       }
@@ -148,15 +161,8 @@ export function useSubtitles({
       if (!track) {
         return
       }
+      persistPreference(withPick(currentPref, track, foreignAudioRef.current))
       if (track.isForced) {
-        persistPreference(
-          withEnabled(
-            currentPref,
-            false,
-            track.language || currentPref.language,
-            foreignAudioRef.current,
-          ),
-        )
         setSelection({
           ...current,
           activeTrackId: track.id,
@@ -164,14 +170,6 @@ export function useSubtitles({
         })
         return
       }
-      persistPreference(
-        withEnabled(
-          currentPref,
-          true,
-          track.language || currentPref.language,
-          foreignAudioRef.current,
-        ),
-      )
       setSelection({
         activeTrackId: track.id,
         regularEnabled: true,
@@ -259,5 +257,6 @@ export function useSubtitles({
     selectTrack,
     toggle,
     replaceTracks,
+    reloadPreference,
   }
 }
