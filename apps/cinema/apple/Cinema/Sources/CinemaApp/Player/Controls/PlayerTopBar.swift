@@ -2,7 +2,7 @@
 import CinemaCore
 import SwiftUI
 
-// The top row of the player controls: Close, what is playing, AirPlay and Picture in Picture.
+// The top row of the player controls: Close, what is playing, AirPlay, Picture in Picture and Lock.
 struct PlayerTopBar: View {
     let host: AVPlayerHostController
     let title: String
@@ -45,6 +45,8 @@ struct PlayerTopBar: View {
                 }
                 .accessibilityLabel("Picture in Picture")
             }
+
+            PlayerLockButton(controls: host.controls)
         }
     }
 }
