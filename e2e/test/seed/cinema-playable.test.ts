@@ -35,4 +35,24 @@ describe('cinema-playable seed scenario', () => {
       expect((await gateway.get(object_id)).sizeBytes).toBeGreaterThan(0)
     }
   }, 240_000)
+
+  it('stores a two-language movie whose main audio is not its default track', async () => {
+    await scenarios['cinema-main-audio'](stack.ctx)
+
+    const db = new pg.Client({ connectionString: stack.ctx.databaseUrl })
+    await db.connect()
+    const { rows } = await db.query(
+      `select a.language, a.is_default, t.language as main
+       from cinema.title_audio t
+       join cinema.movies m on m.tmdb_id = t.tmdb_id
+       join cinema.media_files f on f.movie_id = m.id
+       join cinema.audio_tracks a on a.media_file_id = f.id
+       order by a.stream_index`,
+    )
+    await db.end()
+    expect(rows).toEqual([
+      { language: 'te', is_default: true, main: 'hi' },
+      { language: 'hi', is_default: false, main: 'hi' },
+    ])
+  }, 240_000)
 })

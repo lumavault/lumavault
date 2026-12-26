@@ -220,11 +220,13 @@ export function editTvTracks(
 export function preferredTracks(
   protoTracks: readonly AudioTrack[],
   titleKey: string,
+  mainAudioLanguage: string,
   originalLanguage: string,
 ): StartingTracks {
   const language = preferredAudioLanguage(
     protoTracks,
     titleKey,
+    mainAudioLanguage,
     originalLanguage,
   )
   const subtitles = activePreference(

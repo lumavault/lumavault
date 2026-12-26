@@ -1,5 +1,9 @@
 import { create } from '@bufbuild/protobuf'
-import { EpisodeSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import {
+  AudioTrackSchema,
+  EpisodeSchema,
+  type AudioTrack,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -247,7 +251,13 @@ function rememberedSubtitles() {
 // GetPlayback still signs WebVTT links, which only MP4 file playback reads.
 const unusedLink = makeSubtitleTrack({ id: 'link-en', label: 'Link English' })
 
-function renderLibraryTitle(options: { originalLanguage?: string } = {}) {
+function renderLibraryTitle(
+  options: {
+    mainAudioLanguage?: string
+    originalLanguage?: string
+    audioTracks?: AudioTrack[]
+  } = {},
+) {
   return renderPlayer(() =>
     playbackResponse({
       sources: [hlsSource()],
@@ -536,6 +546,19 @@ describe('Player subtitles from the playlist', () => {
     renderLibraryTitle({ originalLanguage: 'ko' })
     const next = await playlistLoads([entry('English', 'en')], 2)
     expect(next.instance.loadStart?.option).toBeNull()
+  })
+
+  it('leaves subtitles off when the main audio is English, though the file starts in another language', async () => {
+    renderLibraryTitle({
+      originalLanguage: 'ja',
+      mainAudioLanguage: 'en',
+      audioTracks: [
+        create(AudioTrackSchema, { language: 'ja', isDefault: true }),
+        create(AudioTrackSchema, { language: 'en' }),
+      ],
+    })
+    const { instance } = await playlistLoads([entry('English', 'en')])
+    expect(instance.loadStart?.option).toBeNull()
   })
 
   it('leaves subtitles off for English audio', async () => {

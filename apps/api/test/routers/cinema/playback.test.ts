@@ -16,6 +16,7 @@ import {
 import { READ_TICKET_TTL_SECONDS, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
+import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
 import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
@@ -549,6 +550,44 @@ describe('resume position and duration', () => {
     })
     expect(playback.originalLanguage).toBe('')
     expect(playback.sources).toHaveLength(1)
+  })
+
+  it('returns the main audio saved for a movie, and none saved for another', async () => {
+    const [saved, other] = [await insertMovie(), await insertMovie()]
+    await createTitleAudioIfNone(
+      ctx.db,
+      { kind: 'movie', tmdbId: saved.tmdbId },
+      'hi',
+    )
+    // A show with the same TMDB ID as the other movie is a different title.
+    await createTitleAudioIfNone(
+      ctx.db,
+      { kind: 'series', tmdbId: other.tmdbId },
+      'ja',
+    )
+    await attachClaimedFile({ movieId: saved.id })
+    await attachClaimedFile({ movieId: other.id })
+
+    const client = cinemaClient(alice.headers)
+    const playback = await client.getPlayback({ target: movieRef(saved.id) })
+    expect(playback.mainAudioLanguage).toBe('hi')
+    const plain = await client.getPlayback({ target: movieRef(other.id) })
+    expect(plain.mainAudioLanguage).toBe('')
+  })
+
+  it("returns the main audio saved for an episode's series", async () => {
+    const { series, episode } = await insertEpisode()
+    await createTitleAudioIfNone(
+      ctx.db,
+      { kind: 'series', tmdbId: series.tmdbId },
+      'en',
+    )
+    await attachClaimedFile({ episodeId: episode.id })
+
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: episodeRef(episode.id),
+    })
+    expect(playback.mainAudioLanguage).toBe('en')
   })
 
   it('describes the episode, its series, and the next playable episode', async () => {

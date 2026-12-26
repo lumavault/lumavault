@@ -35,6 +35,15 @@ interface MediaWithAudioTracks extends HTMLVideoElement {
   audioTracks?: NativeAudioTrackList
 }
 
+function enableNativeTrack(list: NativeAudioTrackList, index: number): void {
+  for (let i = 0; i < list.length; i += 1) {
+    const track = list[i]
+    if (track) {
+      track.enabled = i === index
+    }
+  }
+}
+
 function readTitleAudioLanguages(): Record<string, string> {
   try {
     const raw = window.localStorage.getItem(AUDIO_LANGUAGE_STORAGE_KEY)
@@ -81,11 +90,12 @@ export function writeTitleAudioLanguage(
   }
 }
 
-// The viewer's pick for this title, then the original language, then English, then the
-// track the file marks as default, then the first track.
+// The viewer's pick for this title, then its main audio, then the original language, then
+// English, then the track the file marks as default, then the first track.
 export function pickPreferredTrackIndex(
   tracks: SelectableAudioTrack[],
   titleChoice: string,
+  mainAudioLanguage: string,
   originalLanguage: string,
 ): number | null {
   if (tracks.length === 0) {
@@ -93,6 +103,7 @@ export function pickPreferredTrackIndex(
   }
   for (const language of [
     titleChoice,
+    baseLanguage(mainAudioLanguage),
     baseLanguage(originalLanguage),
     DEFAULT_AUDIO_FALLBACK_LANGUAGE,
   ]) {
@@ -218,8 +229,12 @@ export interface UseAudioTracksOptions {
   sourceKey?: string
   // Movie or series the viewer's pick is remembered for; empty remembers nothing.
   titleKey?: string
+  // ISO 639-1 code of the title's main audio, empty when nobody has chosen one.
+  mainAudioLanguage?: string
   // ISO 639-1 code of the title's original language, empty when unknown.
   originalLanguage?: string
+  // The stream plays on an Apple TV, which picks its own track until told which one plays.
+  airplaying?: boolean
 }
 
 export interface AudioTracksState {
@@ -235,15 +250,21 @@ export function useAudioTracks({
   protoTracks = [],
   sourceKey = '',
   titleKey = '',
+  mainAudioLanguage = '',
   originalLanguage = '',
+  airplaying = false,
 }: UseAudioTracksOptions): AudioTracksState {
   const [tracks, setTracks] = React.useState<SelectableAudioTrack[]>([])
   const [activeIndex, setActiveIndex] = React.useState(0)
   const appliedPreferenceRef = React.useRef(false)
   const protoRef = React.useRef(protoTracks)
   protoRef.current = protoTracks
-  const titleRef = React.useRef({ titleKey, originalLanguage })
-  titleRef.current = { titleKey, originalLanguage }
+  const titleRef = React.useRef({
+    titleKey,
+    mainAudioLanguage,
+    originalLanguage,
+  })
+  titleRef.current = { titleKey, mainAudioLanguage, originalLanguage }
   // Outlives a reload, which empties the list until the new stream's tracks arrive.
   const lastPlayedRef = React.useRef<SelectableAudioTrack | undefined>(
     undefined,
@@ -270,6 +291,7 @@ export function useAudioTracks({
           pickPreferredTrackIndex(
             mapped,
             readTitleAudioLanguage(titleRef.current.titleKey),
+            titleRef.current.mainAudioLanguage,
             titleRef.current.originalLanguage,
           )
         if (preferred !== null && preferred !== hls.audioTrack) {
@@ -328,15 +350,11 @@ export function useAudioTracks({
           pickPreferredTrackIndex(
             mapped,
             readTitleAudioLanguage(titleRef.current.titleKey),
+            titleRef.current.mainAudioLanguage,
             titleRef.current.originalLanguage,
           )
         if (preferred !== null) {
-          for (let i = 0; i < nativeList.length; i += 1) {
-            const track = nativeList[i]
-            if (track) {
-              track.enabled = i === preferred
-            }
-          }
+          enableNativeTrack(nativeList, preferred)
         }
       }
       let enabledIndex = 0
@@ -364,6 +382,32 @@ export function useAudioTracks({
     }
   }, [video, hls, sourceKey])
 
+  // On AirPlay Safari plays the playlist itself and hls.js lets go of the video, so the track
+  // that was playing goes to the Apple TV through the browser's own list, which fills once the
+  // Apple TV has read the playlist. hls.js and Safari both name a track after its playlist entry.
+  React.useEffect(() => {
+    const nativeList = (video as MediaWithAudioTracks | null)?.audioTracks
+    if (!hls || !nativeList || !airplaying) {
+      return
+    }
+    const apply = () => {
+      const playing = hls.audioTracks[activeIndex]
+      const index = Array.from(nativeList).findIndex(
+        (track) =>
+          track.label === playing?.name && track.language === playing.lang,
+      )
+      if (index >= 0) {
+        enableNativeTrack(nativeList, index)
+      }
+    }
+    apply()
+    if (typeof nativeList.addEventListener !== 'function') {
+      return
+    }
+    nativeList.addEventListener('addtrack', apply)
+    return () => nativeList.removeEventListener('addtrack', apply)
+  }, [video, hls, airplaying, activeIndex])
+
   const selectTrack = React.useCallback(
     (index: number) => {
       const selected = tracks.find((t) => t.index === index)
@@ -379,12 +423,7 @@ export function useAudioTracks({
         ? (video as MediaWithAudioTracks).audioTracks
         : undefined
       if (nativeList) {
-        for (let i = 0; i < nativeList.length; i += 1) {
-          const track = nativeList[i]
-          if (track) {
-            track.enabled = i === index
-          }
-        }
+        enableNativeTrack(nativeList, index)
         setActiveIndex(index)
       }
     },
@@ -394,21 +433,12 @@ export function useAudioTracks({
   return { tracks, activeIndex, selectTrack }
 }
 
-// The language a file plays when the browser picks the track: the default track's, else the
-// first track's, else the title's original language.
-export function fileAudioLanguage(
-  protoTracks: readonly AudioTrack[],
-  originalLanguage: string,
-): string {
-  const track = protoTracks.find((t) => t.isDefault) ?? protoTracks[0]
-  return track?.language || originalLanguage
-}
-
 // The language of the track the player would pick for a title, by the same rule as for a loaded
 // stream but from the stored file's tracks, so it is known before any stream has loaded.
 export function preferredAudioLanguage(
   protoTracks: readonly AudioTrack[],
   titleKey: string,
+  mainAudioLanguage: string,
   originalLanguage: string,
 ): string {
   const picked = pickPreferredTrackIndex(
@@ -419,11 +449,11 @@ export function preferredAudioLanguage(
       isDefault: track.isDefault,
     })),
     readTitleAudioLanguage(titleKey),
+    mainAudioLanguage,
     originalLanguage,
   )
   return (
-    (picked === null ? '' : protoTracks[picked]?.language) ||
-    fileAudioLanguage(protoTracks, originalLanguage)
+    (picked === null ? '' : protoTracks[picked]?.language) || originalLanguage
   )
 }
 
