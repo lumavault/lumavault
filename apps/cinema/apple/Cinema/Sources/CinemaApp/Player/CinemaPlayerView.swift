@@ -90,7 +90,7 @@ public struct CinemaPlayerView: View {
             #if os(iOS)
             // Over everything, the loading screen between episodes included, so a locked
             // screen takes no touch. A failed title stays open to touches so it can be closed.
-            if let controls = host?.controls, controls.isLocked, !isFailed {
+            if let controls = host?.controls, isLocked, !isFailed {
                 PlayerLockLayer(controls: controls)
             }
             #endif
@@ -183,6 +183,14 @@ public struct CinemaPlayerView: View {
         return false
     }
 
+    private var isLocked: Bool {
+        #if os(iOS)
+        host?.controls.isLocked ?? false
+        #else
+        false
+        #endif
+    }
+
     private var isFailed: Bool {
         if case .failed = sessionModel.state {
             return true
@@ -244,9 +252,12 @@ public struct CinemaPlayerView: View {
                 .tint(CinemaTheme.accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if !os(tvOS)
-            PlayerCloseButton(action: closePlayer)
-                .padding(.top, 16)
-                .padding(.leading, 16)
+            // A locked player shows no Close button while the next episode loads.
+            if !isLocked {
+                PlayerCloseButton(action: closePlayer)
+                    .padding(.top, 16)
+                    .padding(.leading, 16)
+            }
             #endif
         }
     }

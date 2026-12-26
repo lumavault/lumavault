@@ -58,6 +58,7 @@ struct PlayerCenterControls: View {
 
     private func skipButton(icon: String, label: String, deltaMs: Int64) -> some View {
         Button {
+            controls.closeSlider()
             controls.noteActivity()
             host.skip(byMs: deltaMs)
         } label: {

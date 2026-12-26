@@ -289,6 +289,7 @@ struct PlayerControlsOverlay: View {
     }
 
     private func togglePlayback() {
+        controls.closeSlider()
         controls.noteActivity()
         if controls.isPlaying {
             host.pause()
