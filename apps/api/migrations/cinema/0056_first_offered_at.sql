@@ -1,0 +1,1 @@
+ALTER TABLE "cinema"."download_jobs" ADD COLUMN "first_offered_at" timestamp with time zone;

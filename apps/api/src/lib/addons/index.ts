@@ -2,6 +2,7 @@ export { createAddonClient } from './client.js'
 export { isNonPublicAddress } from './address.js'
 export { FALLBACK_LANGUAGE, STORED_CANDIDATE_COUNT } from './constants.js'
 export {
+  isBadHash,
   isHigherPreset,
   isKnownToLack,
   isThin4k,

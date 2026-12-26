@@ -1,5 +1,5 @@
 // When an episode counts as released, so a job queued before then waits for it.
-import { DAY_MS, RELEASE_LEAD_DAYS } from './constants.js'
+import { DAY_MS, FRESH_RELEASE_DAYS, RELEASE_LEAD_DAYS } from './constants.js'
 import type { DownloadJobRow } from './types.js'
 
 /**
@@ -52,4 +52,18 @@ export function wasQueuedBeforeRelease(
   job: Pick<DownloadJobRow, 'releaseAt' | 'createdAt'>,
 ): boolean {
   return job.releaseAt !== null && job.releaseAt > job.createdAt
+}
+
+/**
+ * True for a Download job for an episode within a set number of days of its release time. Such
+ * a job keeps looking for a copy instead of ending Unavailable when none is acceptable.
+ */
+export function isFreshRelease<
+  T extends Pick<DownloadJobRow, 'mode' | 'releaseAt'>,
+>(job: T, now: Date): job is T & { releaseAt: Date } {
+  return (
+    job.mode === 'when_ready' &&
+    job.releaseAt !== null &&
+    now.getTime() < job.releaseAt.getTime() + FRESH_RELEASE_DAYS * DAY_MS
+  )
 }

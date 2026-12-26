@@ -77,6 +77,9 @@ export async function raiseDownloadJobToRelayMode(
       waitReason: null,
       waitingSince: null,
       notBefore: null,
+      // A Download job waiting for a fresh episode may not be due for hours.
+      rankFailures: 0,
+      nextRankAt: null,
     })
     .where(isWhenReady('queued'))
     .returning()

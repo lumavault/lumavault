@@ -5,6 +5,9 @@ export const SOURCE_CHECK_TIMEOUT_MS = 5_000
 
 export const DAY_MS = 24 * 60 * 60 * 1000
 
+// A fresh episode whose stored copies all failed is ranked again this long after.
+export const FRESH_RELEASE_REQUEUE_MS = 30 * 60 * 1000
+
 // Why a job ended unavailable when no release had its audio language, given the language's name.
 export const missingAudioReason = (language: string) =>
   `No release has ${language} audio`

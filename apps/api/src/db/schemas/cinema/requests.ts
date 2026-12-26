@@ -195,6 +195,9 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // When sources may first be asked for the episode, worked out from its TMDB air date. Null
     // for a movie or an episode with no air date. A job queued before it waits until then.
     releaseAt: timestamp('release_at', { withTimezone: true }),
+    // When a source first offered any copy of the title for this job, null until one does. A
+    // fresh episode holds out for 1080p for a while from then.
+    firstOfferedAt: timestamp('first_offered_at', { withTimezone: true }),
     downloadedBytes: bigint('downloaded_bytes', { mode: 'bigint' })
       .notNull()
       .default(sql`'0'`),
