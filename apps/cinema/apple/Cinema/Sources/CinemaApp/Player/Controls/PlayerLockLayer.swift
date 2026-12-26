@@ -38,9 +38,6 @@ struct PlayerLockLayer: View {
                 .onTapGesture {
                     controls.noteLockedTouch()
                 }
-                // A drag or a pinch is taken here too, so it cannot close or resize the player.
-                .gesture(DragGesture(minimumDistance: 10).onChanged { _ in })
-                .gesture(MagnifyGesture().onChanged { _ in })
                 .accessibilityHidden(true)
 
             if controls.isLockIconShown {
@@ -49,6 +46,14 @@ struct PlayerLockLayer: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: controls.isLockIconShown)
+        // Hides the lock icon after the hide delay. The controls run the same wait, but they
+        // are not on screen while the next episode loads.
+        .task(id: controls.activityID) {
+            let activityID = controls.activityID
+            try? await Task.sleep(for: PlayerControlsConstants.hideDelay)
+            guard !Task.isCancelled else { return }
+            controls.quietDelayElapsed(for: activityID)
+        }
     }
 
     private var lockIcon: some View {

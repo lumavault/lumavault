@@ -136,10 +136,20 @@ struct BrightnessSlider: UIViewRepresentable {
         slider.minimumTrackTintColor = .white
         slider.accessibilityLabel = "Brightness"
         slider.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.touched), for: .touchDown)
+        slider.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.released),
+            for: [.touchUpInside, .touchUpOutside, .touchCancel]
+        )
         return slider
     }
 
     func updateUIView(_ slider: ScreenSlider, context: Context) {}
+
+    static func dismantleUIView(_ slider: ScreenSlider, coordinator: Coordinator) {
+        coordinator.released()
+    }
 
     @MainActor
     final class Coordinator: NSObject {
@@ -149,6 +159,15 @@ struct BrightnessSlider: UIViewRepresentable {
         init(controls: PlayerControlsModel, session: ScreenBrightnessSession) {
             self.controls = controls
             self.session = session
+        }
+
+        // The controls stay up while a finger rests on the slider.
+        @objc func touched() {
+            controls.setSliderTouched(true)
+        }
+
+        @objc func released() {
+            controls.setSliderTouched(false)
         }
 
         @objc func changed(_ slider: UISlider) {
