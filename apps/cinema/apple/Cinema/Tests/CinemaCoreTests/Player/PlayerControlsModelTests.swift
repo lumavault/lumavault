@@ -139,6 +139,18 @@ struct PlayerControlsModelTests {
         #expect(!model.isLockIconShown)
     }
 
+    @Test func lockingDropsAScrubUnderWay() {
+        let model = playingModel()
+        model.beginScrub()
+        model.scrub(toMs: 300_000)
+        model.lock()
+        #expect(!model.isScrubbing)
+        #expect(model.endScrub() == nil)
+        model.unlock()
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(!model.isVisible)
+    }
+
     // MARK: Edge sliders
 
     @Test func aSliderButtonOpensItsSliderAndClosesTheOther() {
