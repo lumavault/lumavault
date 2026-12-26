@@ -188,6 +188,16 @@ final class ScreenSlider: UISlider {
     }
 }
 
+// The system lays its volume slider out toward one edge of the view. Turned upright in a
+// narrow capsule that pushes it off centre and under the capsule's edge, so it is centred here.
+private final class CenteredVolumeView: MPVolumeView {
+    override func volumeSliderRect(forBounds bounds: CGRect) -> CGRect {
+        var rect = super.volumeSliderRect(forBounds: bounds)
+        rect.origin.y = bounds.midY - rect.height / 2
+        return rect
+    }
+}
+
 // The system volume slider. The system owns it: it sets the device volume, follows the
 // hardware buttons and has its own VoiceOver label. An app has no other supported way to set
 // the system volume.
@@ -199,7 +209,7 @@ struct SystemVolumeSlider: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> MPVolumeView {
-        let view = MPVolumeView()
+        let view = CenteredVolumeView()
         view.tintColor = .white
         // The top bar has the AirPlay button. Without this the view adds its own beside the
         // slider when a wireless output is in reach.
