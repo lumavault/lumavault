@@ -175,6 +175,8 @@ struct PlayerControlsOverlay: View {
             NextEpisodeNotice(session: session)
                 .padding(.trailing, 20)
                 .padding(.bottom, controls.isVisible ? Self.bottomControlsClearance : 24)
+                // The taps of a skip run on the card's side go on skipping.
+                .allowsHitTesting(taps.skipRun == nil)
                 .accessibilityHidden(controls.isLocked)
         }
         .animation(.easeInOut(duration: 0.2), value: showsControls)
