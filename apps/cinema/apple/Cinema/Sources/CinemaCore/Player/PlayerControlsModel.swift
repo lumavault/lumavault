@@ -46,6 +46,7 @@ public final class PlayerControlsModel {
     private var isShownByActivity = true
     private var isLockIconShownByTouch = false
     private var isMenuOpen = false
+    private var isSliderTouched = false
     private var isAssistiveTechnologyOn = false
     private var scrubPositionMs: UInt64 = 0
     // Where a seek under way will land, shown until the player gets there.
@@ -84,7 +85,7 @@ public final class PlayerControlsModel {
     }
 
     private var isHeldOpen: Bool {
-        !isPlaying || isScrubbing || isMenuOpen || isAssistiveTechnologyOn
+        !isPlaying || isScrubbing || isMenuOpen || isSliderTouched || isAssistiveTechnologyOn
     }
 
     // MARK: Visibility
@@ -153,6 +154,11 @@ public final class PlayerControlsModel {
         openSlider = nil
     }
 
+    // A finger resting on an edge slider keeps the controls up.
+    public func setSliderTouched(_ touched: Bool) {
+        changeHold { isSliderTouched = touched }
+    }
+
     // An open edge slider shrinks back when a menu opens.
     public func setMenuOpen(_ open: Bool) {
         if open {
@@ -203,6 +209,8 @@ public final class PlayerControlsModel {
         } else {
             positionMs = startMs
             self.durationMs = durationMs
+            // Another title starts with the edge sliders shrunk back.
+            openSlider = nil
         }
         isLoadingStream = true
         seekTargetMs = nil

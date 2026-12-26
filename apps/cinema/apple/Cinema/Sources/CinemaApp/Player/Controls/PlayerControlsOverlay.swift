@@ -305,6 +305,7 @@ struct PlayerControlsOverlay: View {
             controls.noteLockedTouch()
             return .handled
         }
+        controls.closeSlider()
         controls.noteActivity()
         switch key {
         case .space:

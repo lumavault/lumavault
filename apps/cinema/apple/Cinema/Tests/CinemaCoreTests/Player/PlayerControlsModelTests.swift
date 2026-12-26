@@ -197,6 +197,25 @@ struct PlayerControlsModelTests {
         #expect(model.openSlider == nil)
     }
 
+    @Test func aFingerOnASliderKeepsTheControlsUp() {
+        let model = playingModel()
+        model.toggleSlider(.brightness)
+        model.setSliderTouched(true)
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(model.isVisible)
+        #expect(model.openSlider == .brightness)
+        model.setSliderTouched(false)
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(!model.isVisible)
+    }
+
+    @Test func anotherTitleStartsWithTheSlidersClosed() {
+        let model = playingModel()
+        model.toggleSlider(.volume)
+        model.streamWillLoad(continuesPlayback: false, startMs: 0, durationMs: 0)
+        #expect(model.openSlider == nil)
+    }
+
     @Test func lockingClosesAnOpenSlider() {
         let model = playingModel()
         model.toggleSlider(.volume)
