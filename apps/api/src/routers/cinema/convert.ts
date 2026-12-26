@@ -79,6 +79,7 @@ import {
   FINISH_THRESHOLD_PERCENT,
   HLS_MIME_TYPE,
   PERCENT_SCALE,
+  SURROUND_AUDIO_CODECS,
 } from './constants.js'
 import type { PlayerProfile, QualityCap } from './hls-ladder.js'
 
@@ -441,6 +442,9 @@ export function playerProfileFromWire(
     videoCodecs: capabilities.videoCodecs.map((codec) => codec.toLowerCase()),
     hdr: capabilities.hdr,
     dolbyVision: capabilities.dolbyVision,
+    surround: capabilities.audioCodecs.some((codec) =>
+      SURROUND_AUDIO_CODECS.includes(codec.toLowerCase()),
+    ),
   }
 }
 

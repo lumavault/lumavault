@@ -18,6 +18,8 @@ export interface PlayerProfile {
   videoCodecs: readonly string[]
   hdr: boolean
   dolbyVision: boolean
+  // Decodes E-AC-3 or AC-3 audio, so its playlist lists the surround group.
+  surround: boolean
 }
 
 /** The highest tier to play, or null for Auto. */

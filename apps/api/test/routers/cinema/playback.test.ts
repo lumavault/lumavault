@@ -1039,6 +1039,48 @@ describe('qualities and players', () => {
     )
   })
 
+  it('lists the surround audio group only for a device that decodes E-AC-3 or AC-3, and always over AirPlay', async () => {
+    const target = await insertVideos('h264_1080p')
+    await database.db.update(cinemaAudioTracks).set({
+      codec: 'eac3',
+      channels: 6,
+      aacFallbackObjectId: await claimObject('obj-fallback'),
+    })
+    const client = cinemaClient(alice.headers)
+    const audioGroups = async (url: string) =>
+      [
+        ...(await masterBody(url)).matchAll(/TYPE=AUDIO,GROUP-ID="([^"]+)"/g),
+      ].map((match) => match[1])
+
+    const aacOnly = await client.getPlayback({
+      target,
+      capabilities: { ...HLS_BROWSER, audioCodecs: ['aac', 'opus', 'flac'] },
+    })
+    expect(await audioGroups(aacOnly.sources[0]!.url)).toEqual(['stereo'])
+    expect(await audioGroups(aacOnly.airplaySource!.url)).toEqual([
+      'stereo',
+      'surround',
+    ])
+
+    for (const audioCodecs of [['aac', 'eac3'], ['AC3']]) {
+      const dolby = await client.getPlayback({
+        target,
+        capabilities: { ...HLS_BROWSER, audioCodecs },
+      })
+      expect(await audioGroups(dolby.sources[0]!.url)).toEqual([
+        'stereo',
+        'surround',
+      ])
+    }
+
+    // Without capabilities the link is for the original video alone, which lists both.
+    const original = await client.getPlayback({ target })
+    expect(await audioGroups(original.sources[0]!.url)).toEqual([
+      'stereo',
+      'surround',
+    ])
+  })
+
   it('refuses Dolby Vision 5 as Apple only where it is not decoded, and logs no playback', async () => {
     const target = await insertVideos('dolby_vision_5')
     const client = cinemaClient(alice.headers)
