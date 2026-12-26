@@ -2,8 +2,8 @@
 import CinemaCore
 import SwiftUI
 
-// Play or pause with a skip button on each side. A spinner takes the place of play or pause
-// while the player waits for data.
+// Play or pause with a skip button on each side, as bare icons. A spinner takes the place of
+// play or pause while the player waits for data.
 struct PlayerCenterControls: View {
     let host: AVPlayerHostController
     // True in a wide window, which has room for larger buttons set further apart.
@@ -28,6 +28,8 @@ struct PlayerCenterControls: View {
                 deltaMs: PlayerControlsConstants.skipIntervalMs
             )
         }
+        // The icons have no shape behind them, so a shadow keeps them readable on a bright scene.
+        .shadow(color: .black.opacity(0.8), radius: 8)
     }
 
     private var playButtonSize: CGFloat {
@@ -48,7 +50,7 @@ struct PlayerCenterControls: View {
                     .font(.system(size: isWide ? 40 : 32, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: playButtonSize, height: playButtonSize)
-                    .background(Color.black.opacity(0.55), in: Circle())
+                    .contentShape(Circle())
             }
             .accessibilityLabel(controls.isPlaying ? "Pause" : "Play")
         }
@@ -63,7 +65,7 @@ struct PlayerCenterControls: View {
                 .font(.system(size: isWide ? 30 : 26, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 56, height: 56)
-                .background(Color.black.opacity(0.55), in: Circle())
+                .contentShape(Circle())
         }
         .accessibilityLabel(label)
     }
