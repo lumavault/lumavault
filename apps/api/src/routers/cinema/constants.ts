@@ -81,6 +81,9 @@ export const HLS_FALLBACK_SEGMENT_DURATION_SEC = 6
 export const HLS_AUDIO_GROUP = 'audio'
 export const HLS_STEREO_AUDIO_GROUP = 'stereo'
 export const HLS_SURROUND_AUDIO_GROUP = 'surround'
+// Audio codec names, as PlaybackCapabilities spells them. A player that lists either gets the
+// surround group, and any other player only the AAC one.
+export const SURROUND_AUDIO_CODECS: readonly string[] = ['eac3', 'ac3']
 // AAC fallbacks are stereo for stereo sources and 5.1 for surround.
 export const HLS_MAX_FALLBACK_CHANNELS = 6
 // CHANNELS for Dolby Atmos in E-AC-3: 16 objects with joint object coding, as Apple's HLS spec names it.
@@ -96,6 +99,7 @@ export const AIRPLAY_PLAYER: PlayerProfile = {
   videoCodecs: ['h264', 'hevc'],
   hdr: true,
   dolbyVision: true,
+  surround: true,
 }
 
 // Byte-range bounds for parsing fMP4 init and fragment boxes from Storage Gateway objects.

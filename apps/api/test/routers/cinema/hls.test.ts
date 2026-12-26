@@ -65,9 +65,10 @@ let superAdmin: TestUser
 const MAIN = 'main' as never
 const AUDIO = 'audio' as never
 
-// For tests whose title has one video, which every player gets.
+// For tests whose title has one video, which every player gets. It decodes Dolby audio, so it
+// is offered every audio group.
 const ANY_PLAYER: MasterLinkOptions = {
-  player: { profile: CHROME_SDR, cap: null },
+  player: { profile: APPLE_TV, cap: null },
 }
 
 function path(url: string): string {
@@ -918,6 +919,99 @@ describe('Cinema HLS playlists', () => {
     expect(layout.codec).toBe('avc1.64001F')
     // mdat payloads are probed, never downloaded.
     expect(rangeCalls.every((length) => length <= 1024)).toBe(true)
+  })
+})
+
+describe('surround audio by player', () => {
+  // A title with one video and the given audio objects, all with saved layouts.
+  async function insertSweptTitle(audio: SyntheticFmp4[]) {
+    const objects = [h264Fmp4(), ...audio].map(
+      (object): [string, SyntheticFmp4] => [`obj-${randomUUID()}`, object],
+    )
+    for (const [id, object] of objects) {
+      await claim(id, object.bytes.byteLength)
+    }
+    await saveLayouts(objects)
+    const [videoId, ...audioIds] = objects.map(([id]) => id)
+    return { videoId: videoId!, audioIds }
+  }
+
+  // Each variant's audio group and codecs, and each audio rendition's group and object.
+  async function audioOf(fileId: string, options: MasterLinkOptions) {
+    const url = createHlsUrlSigner(ctx)(fileId, options).url
+    const res = await app.request(path(url))
+    expect(res.status).toBe(200)
+    const body = await res.text()
+    const master = M3U8Parser.parseMasterPlaylist(body, url)
+    expect(master.playlistParsingError).toBeNull()
+    const media = M3U8Parser.parseMasterPlaylistMedia(body, url, master)
+    return {
+      variants: master.levels.map((level) => [
+        level.attrs.AUDIO,
+        level.attrs.CODECS,
+      ]),
+      renditions: media.AUDIO?.map((track) => [
+        track.groupId,
+        /\/objects\/([^/]+)\//.exec(track.url)![1],
+      ]),
+    }
+  }
+
+  it('lists only the AAC group for a player that decodes no Dolby audio, and both for one that does or for one chosen video', async () => {
+    const { videoId, audioIds } = await insertSweptTitle([
+      eac3Fmp4(),
+      aacFmp4(),
+    ])
+    const [surroundId, fallbackId] = audioIds
+    const { file } = await insertTitle(videoId, [])
+    await database.db.insert(cinemaAudioTracks).values({
+      mediaFileId: file.id,
+      streamIndex: 1,
+      language: 'en',
+      label: 'English',
+      codec: 'eac3',
+      channels: 6,
+      isDefault: true,
+      objectId: surroundId,
+      aacFallbackObjectId: fallbackId,
+    })
+
+    expect(
+      await audioOf(file.id, { player: { profile: CHROME_SDR, cap: null } }),
+    ).toEqual({
+      variants: [['stereo', 'avc1.64001F,mp4a.40.2']],
+      renditions: [['stereo', fallbackId]],
+    })
+
+    const both = {
+      variants: [
+        ['stereo', 'avc1.64001F,mp4a.40.2'],
+        ['surround', 'avc1.64001F,ec-3'],
+      ],
+      renditions: [
+        ['stereo', fallbackId],
+        ['surround', surroundId],
+      ],
+    }
+    expect(
+      await audioOf(file.id, { player: { profile: APPLE_TV, cap: null } }),
+    ).toEqual(both)
+    expect(
+      await audioOf(file.id, { player: { videoObjectId: videoId } }),
+    ).toEqual(both)
+  })
+
+  it('lists the one audio group of a title with no surround track, whatever the player decodes', async () => {
+    const { videoId, audioIds } = await insertSweptTitle([aacFmp4()])
+    const { file } = await insertTitle(videoId, audioIds)
+    for (const profile of [CHROME_SDR, APPLE_TV]) {
+      expect(await audioOf(file.id, { player: { profile, cap: null } })).toEqual(
+        {
+          variants: [['audio', 'avc1.64001F,mp4a.40.2']],
+          renditions: [['audio', audioIds[0]]],
+        },
+      )
+    }
   })
 })
 
