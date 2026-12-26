@@ -21,7 +21,6 @@ struct PlayerControlsOverlay: View {
     @State private var secondTapTimer: Task<Void, Never>?
     // The size of the whole screen and how much of its bottom is outside the safe area.
     @State private var screen = ScreenGeometry()
-    @State private var brightness = ScreenBrightnessSession()
 
     // The room the top bar and the bottom controls take, which the notices and the card keep
     // out of while the controls show.
@@ -113,13 +112,15 @@ struct PlayerControlsOverlay: View {
             if controls.isVisible {
                 PlayerEdgeSliderRow(
                     controls: controls,
-                    brightness: brightness,
+                    brightness: host.brightness,
                     openLength: edgeSliderLength,
-                    openOffset: openEdgeSliderOffset
+                    openOffset: openEdgeSliderOffset,
+                    // On a phone on its side the next episode card covers the right edge.
+                    showsVolume: !cardCrowdsCentre
                 )
                 .padding(.horizontal, edgeSliderInset)
                 .allowsHitTesting(!isAwaitingSecondTap)
-                    .transition(.opacity)
+                .transition(.opacity)
             }
 
             if controls.isVisible {
@@ -164,12 +165,6 @@ struct PlayerControlsOverlay: View {
                 .padding(.trailing, 20)
                 .padding(.bottom, controls.isVisible ? Self.bottomControlsClearance : 24)
                 .accessibilityHidden(controls.isLocked)
-        }
-        // Over everything, the next episode card included, so a locked screen takes no touch.
-        .overlay {
-            if controls.isLocked {
-                PlayerLockLayer(controls: controls)
-            }
         }
         .animation(.easeInOut(duration: 0.2), value: controls.isVisible)
         .animation(.easeInOut(duration: 0.2), value: cardCrowdsCentre)
@@ -217,8 +212,6 @@ struct PlayerControlsOverlay: View {
         .onDisappear {
             // The picture plays on without these controls in Picture in Picture.
             host.player.currentItem?.textStyleRules = nil
-            // The screen goes back to the brightness it had before the slider changed it.
-            brightness.restore()
         }
     }
 

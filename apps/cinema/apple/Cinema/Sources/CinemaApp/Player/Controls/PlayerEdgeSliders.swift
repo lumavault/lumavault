@@ -13,6 +13,7 @@ struct PlayerEdgeSliderRow: View {
     // How tall an open slider is, and how far it moves up from mid-height to fit.
     let openLength: CGFloat
     let openOffset: CGFloat
+    let showsVolume: Bool
 
     var body: some View {
         HStack {
@@ -20,8 +21,10 @@ struct PlayerEdgeSliderRow: View {
                 BrightnessSlider(controls: controls, session: brightness)
             }
             Spacer(minLength: 0)
-            control(.volume, icon: "speaker.wave.2.fill", label: "Volume") {
-                SystemVolumeSlider(controls: controls)
+            if showsVolume {
+                control(.volume, icon: "speaker.wave.2.fill", label: "Volume") {
+                    SystemVolumeSlider(controls: controls)
+                }
             }
         }
         .animation(.spring(duration: 0.3), value: controls.openSlider)

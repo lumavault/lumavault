@@ -118,9 +118,11 @@ public final class PlayerControlsModel {
 
     // MARK: Lock
 
-    // The lock icon shows for the hide delay, so the viewer sees where to unlock.
+    // The lock icon shows for the hide delay, so the viewer sees where to unlock. A scrub
+    // under way is dropped, since its bar goes away before the finger lifts.
     public func lock() {
         isLocked = true
+        isScrubbing = false
         openSlider = nil
         noteLockedTouch()
     }

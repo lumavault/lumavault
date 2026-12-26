@@ -86,6 +86,14 @@ public struct CinemaPlayerView: View {
             case .failed(let failure):
                 failureOverlay(failure)
             }
+
+            #if os(iOS)
+            // Over everything, the loading screen between episodes included, so a locked
+            // screen takes no touch. A failed title stays open to touches so it can be closed.
+            if let controls = host?.controls, controls.isLocked, !isFailed {
+                PlayerLockLayer(controls: controls)
+            }
+            #endif
         }
         .preferredColorScheme(.dark)
         #if os(iOS)
@@ -96,6 +104,10 @@ public struct CinemaPlayerView: View {
         }
         .onDisappear {
             coordinator.playerScreenDisappeared()
+            #if os(iOS)
+            // The screen goes back to the brightness it had before the slider changed it.
+            host?.brightness.restore()
+            #endif
             // However the player screen went away, other than for Picture in Picture, flush
             // progress and tear down the player cleanly.
             if !coordinator.isPictureInPictureActive {
@@ -166,6 +178,13 @@ public struct CinemaPlayerView: View {
 
     private var isRecovering: Bool {
         if case .recovering = sessionModel.state {
+            return true
+        }
+        return false
+    }
+
+    private var isFailed: Bool {
+        if case .failed = sessionModel.state {
             return true
         }
         return false
