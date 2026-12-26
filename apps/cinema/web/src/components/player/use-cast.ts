@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import {
   loadOnTv,
   NO_CAST_MEDIA,
+  tvTarget,
   watchCastMedia,
   type CastMedia,
   type CastRemote,
@@ -87,6 +88,46 @@ export function useCastMedia(): CastMedia {
   return React.useSyncExternalStore(subscribe, () => media)
 }
 
+// One title's playback on the TV, as the panel's controls show it.
+export interface TvPlayback {
+  // The TV has the title loaded.
+  loaded: boolean
+  // The title played to its end on the TV, which then dropped it.
+  ended: boolean
+  // Seconds into the title, and its length. They stay where they last were once the TV drops
+  // the title, and the length is zero until the TV knows it.
+  currentTime: number
+  duration: number
+  paused: boolean
+  volume: number
+  muted: boolean
+  canControlVolume: boolean
+}
+
+// Follows the title a player has on the TV, named by the key it was loaded under.
+export function useTvPlayback(castKey: string): TvPlayback {
+  const media = useCastMedia()
+  // The TV's last word on this title, kept for when it has dropped it.
+  const [last, setLast] = React.useState<CastMedia | null>(null)
+  const loaded = media.key === castKey
+  if (loaded && media !== last) {
+    setLast(media)
+  }
+  const title = loaded ? media : last
+  const ended = title !== null && !loaded && media.ended
+  const duration = title?.duration ?? 0
+  return {
+    loaded,
+    ended,
+    currentTime: ended ? duration : (title?.currentTime ?? 0),
+    duration,
+    paused: title?.paused ?? false,
+    volume: media.volume,
+    muted: media.muted,
+    canControlVolume: media.canControlVolume,
+  }
+}
+
 export function openCastDialog() {
   connection?.openDialog()
 }
@@ -101,6 +142,9 @@ export function currentCastSession(): CastSession | null {
 export function castRemote(): CastRemote | null {
   return remote
 }
+
+// The player's controls and keyboard shortcuts, acting on the connected TV.
+export const castTarget = tvTarget(castRemote)
 
 // Starts a title on the connected TV at a position in seconds, under a key that names it.
 // Rejects when no TV is connected or the TV refuses the load.

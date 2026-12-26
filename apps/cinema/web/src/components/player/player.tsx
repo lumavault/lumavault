@@ -24,6 +24,7 @@ import {
   toggleFullscreen,
   togglePlay,
   usePlayerShortcuts,
+  videoTarget,
 } from './media-actions'
 import { NextEpisodeCard, useNextEpisodePrompt } from './next-episode-card'
 import {
@@ -252,8 +253,12 @@ export function Player({
   const subtitles = useSubtitles({
     foreignAudio: isForeignAudio(audioLanguage),
   })
+  const target = React.useMemo(
+    () => (video ? videoTarget(video) : null),
+    [video],
+  )
   usePlayerShortcuts(
-    video,
+    target,
     controls.poke,
     !nativeControls && subtitles.tracks.length > 0
       ? subtitles.toggle
@@ -531,6 +536,9 @@ export function Player({
         deviceName={cast.deviceName}
         heading={heading}
         showHeading={nowPlaying !== undefined}
+        castKey={castKey ?? ''}
+        onReportProgress={onReportProgress}
+        onPlayNext={next ? onPlayNext : undefined}
       />
     )
   }
@@ -651,9 +659,10 @@ export function Player({
           {/* Safari offers AirPlay and Chrome offers Cast, so only one of the two shows. */}
           <CastButton className="absolute top-4 right-4 bg-black/40" />
         </>
-      ) : video ? (
+      ) : video && target ? (
         <PlayerControls
           video={video}
+          target={target}
           state={state}
           previewUrl={previewUrl}
           audioTracks={audioTracks}
