@@ -153,7 +153,11 @@ public final class PlayerControlsModel {
         openSlider = nil
     }
 
+    // An open edge slider shrinks back when a menu opens.
     public func setMenuOpen(_ open: Bool) {
+        if open {
+            openSlider = nil
+        }
         changeHold { isMenuOpen = open }
     }
 
@@ -260,6 +264,7 @@ public final class PlayerControlsModel {
         guard canSeek, !isScrubbing else { return }
         scrubPositionMs = shownPositionMs
         isScrubbing = true
+        openSlider = nil
     }
 
     public func scrub(toMs positionMs: UInt64) {

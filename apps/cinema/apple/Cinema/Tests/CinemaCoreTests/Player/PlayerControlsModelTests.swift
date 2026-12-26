@@ -185,6 +185,18 @@ struct PlayerControlsModelTests {
         #expect(model.openSlider == nil)
     }
 
+    @Test func anOpenSliderClosesWhenAMenuOpensOrAScrubBegins() {
+        let model = playingModel()
+        model.toggleSlider(.volume)
+        model.setMenuOpen(true)
+        #expect(model.openSlider == nil)
+        model.setMenuOpen(false)
+
+        model.toggleSlider(.brightness)
+        model.beginScrub()
+        #expect(model.openSlider == nil)
+    }
+
     @Test func lockingClosesAnOpenSlider() {
         let model = playingModel()
         model.toggleSlider(.volume)

@@ -182,6 +182,9 @@ struct SystemVolumeSlider: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView()
         view.tintColor = .white
+        // The top bar has the AirPlay button. Without this the view adds its own beside the
+        // slider when a wireless output is in reach.
+        view.showsRouteButton = false
         return view
     }
 
