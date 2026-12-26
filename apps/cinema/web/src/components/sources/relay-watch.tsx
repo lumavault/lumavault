@@ -25,6 +25,7 @@ import {
 } from '#/components/player/player'
 import type { NowPlaying } from '#/components/player/player-controls'
 import { PlayerMessage } from '#/components/player/player-message'
+import { CastAllowedContext } from '#/components/player/use-cast'
 import { toRefreshedPlayback } from '#/components/player/watch-player'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
 import {
@@ -194,28 +195,30 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   }
 
   return (
-    <Player
-      relay={!library}
-      initialSources={[source]}
-      originalLanguage={library?.originalLanguage}
-      resumePositionMs={0n}
-      nowPlaying={nowPlaying}
-      timings={library ? undefined : timings}
-      onReportProgress={(report) => {
-        const libraryTarget = libraryTargetRef.current
-        if (libraryTarget) {
-          reportProgress({ target: libraryTarget, ...report })
+    <CastAllowedContext value={false}>
+      <Player
+        relay={!library}
+        initialSources={[source]}
+        originalLanguage={library?.originalLanguage}
+        resumePositionMs={0n}
+        nowPlaying={nowPlaying}
+        timings={library ? undefined : timings}
+        onReportProgress={(report) => {
+          const libraryTarget = libraryTargetRef.current
+          if (libraryTarget) {
+            reportProgress({ target: libraryTarget, ...report })
+          }
+        }}
+        onRefreshPlayback={refreshPlayback}
+        onCheckFile={checkFile}
+        onCheckWaiting={
+          library
+            ? undefined
+            : async () =>
+                (await client.getRelayPlayback({ target })).state ===
+                RelayPlaybackState.STILL_PREPARING
         }
-      }}
-      onRefreshPlayback={refreshPlayback}
-      onCheckFile={checkFile}
-      onCheckWaiting={
-        library
-          ? undefined
-          : async () =>
-              (await client.getRelayPlayback({ target })).state ===
-              RelayPlaybackState.STILL_PREPARING
-      }
-    />
+      />
+    </CastAllowedContext>
   )
 }

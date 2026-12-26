@@ -9,6 +9,7 @@ import { cn } from '@lumavault/ui/lib/utils'
 import { useMediaQuery } from '#/lib/media-query'
 
 import { CaptionOverlay } from './caption-overlay'
+import { CastButton } from './cast-button'
 import {
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
@@ -580,6 +581,8 @@ export function Player({
               className="absolute top-4 right-4 bg-black/40"
             />
           ) : null}
+          {/* Safari offers AirPlay and Chrome offers Cast, so only one of the two shows. */}
+          <CastButton className="absolute top-4 right-4 bg-black/40" />
         </>
       ) : video ? (
         <PlayerControls

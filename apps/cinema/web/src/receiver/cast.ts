@@ -16,7 +16,8 @@ export type CastDebugLogger = debug.CastDebugLogger
 
 export function castLibrary(): CastLibrary {
   // Not globalThis: the receiver is built for TV browsers older than that name.
-  const library = (window as Window & { cast?: CastLibrary }).cast
+  // Through unknown because the sender's type package gives Window a cast of its own shape.
+  const library = (window as unknown as { cast?: CastLibrary }).cast
   if (!library) {
     throw new Error("Google's Cast receiver library did not load")
   }

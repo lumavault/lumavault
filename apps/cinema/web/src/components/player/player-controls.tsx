@@ -26,6 +26,7 @@ import {
   VolumeXIcon,
 } from 'lucide-react'
 
+import { CastButton } from './cast-button'
 import { CONTROLS_HIDE_DELAY_MS, PLAYBACK_RATES } from './constants'
 import { ControlButton } from './control-button'
 import {
@@ -364,6 +365,7 @@ export function PlayerControls({
           {state.airplayAvailable ? (
             <AirPlayButton video={video} active={state.airplaying} />
           ) : null}
+          <CastButton />
           <ControlButton
             aria-label={state.fullscreen ? 'Exit full screen' : 'Full screen'}
             onClick={toggleFullscreen}
