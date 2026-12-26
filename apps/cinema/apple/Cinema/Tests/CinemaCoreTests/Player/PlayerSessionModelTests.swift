@@ -46,6 +46,7 @@ struct PlayerSessionModelTests {
             clock: { clock.now }
         )
         await model.load()
+        #expect(!model.hasNextEpisode)
 
         // Progress ticks before .readyToPlay + seek completion must never overwrite saved progress.
         await model.handleTimeTick(positionMs: 0, durationMs: 300_000, isPlaying: true)
@@ -220,6 +221,7 @@ struct PlayerSessionModelTests {
         )
         await model.load()
         model.markReadyAfterSeek(positionMs: 0, durationMs: 100_000)
+        #expect(model.hasNextEpisode)
 
         // Inside final 30 seconds shows Next Episode prompt at 10s countdown.
         await model.handleTimeTick(positionMs: 75_000, durationMs: 100_000, isPlaying: true)
@@ -1318,6 +1320,7 @@ struct LocalPlaybackTests {
         // With no later download, the prompt goes away rather than offer a stream.
         local.next = [:]
         model.markReadyAfterSeek(positionMs: 0, durationMs: 100_000)
+        #expect(!model.hasNextEpisode)
         await model.handleTimeTick(positionMs: 90_000, durationMs: 100_000, isPlaying: true)
         #expect(model.nextEpisodePrompt == nil)
         #expect(client.playbackCallCount() == 1)
