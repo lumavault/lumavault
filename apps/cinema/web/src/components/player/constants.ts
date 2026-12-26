@@ -2,6 +2,7 @@ import {
   NoPlayableSourceReason,
   QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import type { ReceiverAbilities } from '#/receiver/messages'
 
 // How often a playing video saves its position.
 export const PROGRESS_REPORT_INTERVAL_MS = 10_000
@@ -139,3 +140,21 @@ export const CAST_SENDER_SCRIPT_URL =
 
 // A page address with this query parameter asks the TV for its debug overlay on connect.
 export const CAST_DEBUG_PARAM = 'castDebug'
+
+// A receiver that has only just started may miss the question about what the TV plays, so it is
+// asked this often, this many times in all, until it answers.
+export const CAST_ABILITIES_ASK_INTERVAL_MS = 1_000
+export const CAST_ABILITIES_ASKS = 5
+
+// What a TV that never answers is taken to play: H.264 up to 1080p, which every Chromecast decodes.
+export const CAST_FALLBACK_ABILITIES: ReceiverAbilities = {
+  videoCodecs: ['h264'],
+  hdr: false,
+  dolbyVision: false,
+  maxWidth: 1920,
+  maxHeight: 1080,
+}
+
+// Audio codecs asked for on a TV's behalf. Naming a Dolby codec would list the surround group,
+// which a Chromecast only passes through.
+export const CAST_AUDIO_CODECS = ['aac']

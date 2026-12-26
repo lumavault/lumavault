@@ -4,6 +4,10 @@ import {
   watchCast,
   type CastState,
 } from '#/components/player/cast-session'
+import {
+  CAST_ABILITIES_ASK_INTERVAL_MS,
+  CAST_ABILITIES_ASKS,
+} from '#/components/player/constants'
 import type { ReceiverAbilities } from '#/receiver/messages'
 import { fakeCastSender } from '#test/support/fake-cast-sender'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -36,6 +40,7 @@ function watch() {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   window.history.replaceState(null, '', '/')
 })
 
@@ -69,6 +74,7 @@ describe('watchCast', () => {
     expect(state()).toEqual({
       available: true,
       connected: true,
+      joined: false,
       deviceName: 'Living Room TV',
       abilities: null,
     })
@@ -83,6 +89,60 @@ describe('watchCast', () => {
     tv.receive({ type: 'abilities', abilities: ABILITIES })
 
     expect(state().abilities).toEqual(ABILITIES)
+  })
+
+  it('asks again each second until the TV answers', () => {
+    vi.useFakeTimers()
+    const { sender, state } = watch()
+    const tv = sender.pickTv('Living Room TV')
+
+    vi.advanceTimersByTime(2 * CAST_ABILITIES_ASK_INTERVAL_MS)
+    expect(tv.sent).toEqual([
+      { type: 'getAbilities' },
+      { type: 'getAbilities' },
+      { type: 'getAbilities' },
+    ])
+    tv.receive({ type: 'abilities', abilities: ABILITIES })
+    vi.advanceTimersByTime(10 * CAST_ABILITIES_ASK_INTERVAL_MS)
+
+    expect(tv.sent).toHaveLength(3)
+    expect(state().abilities).toEqual(ABILITIES)
+  })
+
+  it('takes a TV that never answers to play H.264 up to 1080p', () => {
+    vi.useFakeTimers()
+    const { sender, state } = watch()
+    const tv = sender.pickTv('Living Room TV')
+
+    vi.advanceTimersByTime(
+      (CAST_ABILITIES_ASKS - 1) * CAST_ABILITIES_ASK_INTERVAL_MS,
+    )
+    expect(state().abilities).toBeNull()
+    vi.advanceTimersByTime(CAST_ABILITIES_ASK_INTERVAL_MS)
+
+    expect(tv.sent).toHaveLength(CAST_ABILITIES_ASKS)
+    expect(state().abilities).toEqual({
+      videoCodecs: ['h264'],
+      hdr: false,
+      dolbyVision: false,
+      maxWidth: 1920,
+      maxHeight: 1080,
+    })
+    // A late answer still replaces the guess.
+    tv.receive({ type: 'abilities', abilities: ABILITIES })
+    expect(state().abilities).toEqual(ABILITIES)
+  })
+
+  it('stops asking once the cast stops', () => {
+    vi.useFakeTimers()
+    const { sender, state } = watch()
+    const tv = sender.pickTv('Living Room TV')
+
+    sender.stop()
+    vi.advanceTimersByTime(10 * CAST_ABILITIES_ASK_INTERVAL_MS)
+
+    expect(tv.sent).toEqual([{ type: 'getAbilities' }])
+    expect(state().abilities).toBeNull()
   })
 
   it('ignores messages that are not an abilities answer', () => {
@@ -103,6 +163,7 @@ describe('watchCast', () => {
 
     expect(state()).toMatchObject({
       connected: true,
+      joined: true,
       deviceName: 'Bedroom TV',
     })
     expect(tv.sent).toEqual([{ type: 'getAbilities' }])
