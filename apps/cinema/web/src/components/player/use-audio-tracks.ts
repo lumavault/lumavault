@@ -384,7 +384,7 @@ export function useAudioTracks({
 
   // On AirPlay Safari plays the playlist itself and hls.js lets go of the video, so the track
   // that was playing goes to the Apple TV through the browser's own list, which fills once the
-  // Apple TV has read the playlist. hls.js and Safari both name a track after its playlist entry.
+  // Apple TV has read the playlist. Both name a track after its playlist entry, which is unique.
   React.useEffect(() => {
     const nativeList = (video as MediaWithAudioTracks | null)?.audioTracks
     if (!hls || !nativeList || !airplaying) {
@@ -393,8 +393,7 @@ export function useAudioTracks({
     const apply = () => {
       const playing = hls.audioTracks[activeIndex]
       const index = Array.from(nativeList).findIndex(
-        (track) =>
-          track.label === playing?.name && track.language === playing.lang,
+        (track) => track.label === playing?.name,
       )
       if (index >= 0) {
         enableNativeTrack(nativeList, index)
