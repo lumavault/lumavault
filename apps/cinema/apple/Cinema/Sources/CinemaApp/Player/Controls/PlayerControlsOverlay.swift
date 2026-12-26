@@ -16,9 +16,8 @@ struct PlayerControlsOverlay: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @FocusState private var hasKeyboardFocus: Bool
-    // True from a tap on the picture until a second tap can no longer make it a double tap.
-    @State private var isAwaitingSecondTap = false
-    @State private var secondTapTimer: Task<Void, Never>?
+    // The taps on the picture that can still make a double tap or add to a skip run.
+    @State private var taps = PlayerPictureTaps()
     // The size of the whole screen and how much of its bottom is outside the safe area.
     @State private var screen = ScreenGeometry()
 
@@ -86,30 +85,42 @@ struct PlayerControlsOverlay: View {
         return verticalSizeClass == .compact ? 16 : 8
     }
 
+    // The controls leave the screen during a skip run, even ones held open, so the running
+    // total has its side to itself.
+    private var showsControls: Bool {
+        controls.isVisible && taps.skipRun == nil
+    }
+
     var body: some View {
         ZStack {
             ExternalScreenPanel(player: host.player)
 
             gestureLayer
 
-            if controls.isVisible {
+            if showsControls {
                 scrim
                     .transition(.opacity)
             }
 
-            // The notice takes the centre while a stream refreshes. The second tap of a double
-            // tap must reach the picture, not a control that the first tap just brought up under
-            // the finger, so the controls take no touches until it can no longer come.
-            if isRecovering {
-                RefreshingStreamNotice()
-            } else if controls.isVisible {
-                PlayerCenterControls(host: host, isWide: isWide, onTogglePlayback: togglePlayback)
-                    .offset(x: cardCrowdsCentre ? -Self.centreShiftForCard : 0)
-                    .allowsHitTesting(!isAwaitingSecondTap)
+            if let run = taps.skipRun {
+                PlayerSkipIndicator(run: run)
+                    .id(run.side)
                     .transition(.opacity)
             }
 
-            if controls.isVisible {
+            // The notice takes the centre while a stream refreshes. The second tap of a double
+            // tap and the taps of a skip run must reach the picture, not a control that shows
+            // under the finger, so the controls take no touches until no more can come.
+            if isRecovering {
+                RefreshingStreamNotice()
+            } else if showsControls {
+                PlayerCenterControls(host: host, isWide: isWide, onTogglePlayback: togglePlayback)
+                    .offset(x: cardCrowdsCentre ? -Self.centreShiftForCard : 0)
+                    .allowsHitTesting(!taps.isLive)
+                    .transition(.opacity)
+            }
+
+            if showsControls {
                 PlayerEdgeSliderRow(
                     controls: controls,
                     brightness: host.brightness,
@@ -119,11 +130,11 @@ struct PlayerControlsOverlay: View {
                     showsVolume: !cardCrowdsCentre
                 )
                 .padding(.horizontal, edgeSliderInset)
-                .allowsHitTesting(!isAwaitingSecondTap)
+                .allowsHitTesting(!taps.isLive)
                 .transition(.opacity)
             }
 
-            if controls.isVisible {
+            if showsControls {
                 VStack(spacing: 0) {
                     PlayerTopBar(
                         host: host,
@@ -138,7 +149,7 @@ struct PlayerControlsOverlay: View {
                 .padding(.horizontal, isWide ? 28 : 16)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
-                .allowsHitTesting(!isAwaitingSecondTap)
+                .allowsHitTesting(!taps.isLive)
                 .transition(.opacity)
             }
         }
@@ -166,8 +177,9 @@ struct PlayerControlsOverlay: View {
                 .padding(.bottom, controls.isVisible ? Self.bottomControlsClearance : 24)
                 .accessibilityHidden(controls.isLocked)
         }
-        .animation(.easeInOut(duration: 0.2), value: controls.isVisible)
+        .animation(.easeInOut(duration: 0.2), value: showsControls)
         .animation(.easeInOut(duration: 0.2), value: cardCrowdsCentre)
+        .animation(.easeInOut(duration: 0.2), value: taps.skipRun?.side)
         .persistentSystemOverlays(controls.isVisible ? .automatic : .hidden)
         .focusable()
         .focused($hasKeyboardFocus)
@@ -199,6 +211,12 @@ struct PlayerControlsOverlay: View {
             guard !Task.isCancelled else { return }
             controls.quietDelayElapsed(for: activityID)
         }
+        .task(id: taps.tapID) {
+            let tapID = taps.tapID
+            try? await Task.sleep(for: taps.quietWindow)
+            guard !Task.isCancelled else { return }
+            taps.quietWindowElapsed(for: tapID)
+        }
         .onChange(of: isVoiceOverOn || isSwitchControlOn, initial: true) { _, isOn in
             controls.setAssistiveTechnologyOn(isOn)
         }
@@ -216,13 +234,14 @@ struct PlayerControlsOverlay: View {
     }
 
     // Takes the touches that land on the picture: a tap shows or hides the controls, a double
-    // tap or a pinch switches between fit and fill, and a swipe down closes the player.
+    // tap on a side skips, a double tap in the middle or a pinch switches between fit and fill,
+    // and a swipe down closes the player.
     private var gestureLayer: some View {
         Color.clear
             .contentShape(Rectangle())
             .ignoresSafeArea()
-            .onTapGesture {
-                handleTap()
+            .onTapGesture { location in
+                handleTap(in: PlayerTapZone(x: location.x, width: screen.size.width))
             }
             .gesture(
                 DragGesture(minimumDistance: 30)
@@ -255,28 +274,25 @@ struct PlayerControlsOverlay: View {
         .allowsHitTesting(false)
     }
 
-    // A tap acts at once, without waiting to see whether a second follows. The second tap of
-    // a double tap switches between fit and fill and leaves the controls showing.
-    private func handleTap() {
+    // A tap acts at once, without waiting to see whether a second follows.
+    private func handleTap(in zone: PlayerTapZone) {
         // A tap away from an open edge slider only shrinks it back.
         if controls.openSlider != nil {
             controls.closeSlider()
             controls.noteActivity()
             return
         }
-        secondTapTimer?.cancel()
-        if isAwaitingSecondTap {
-            isAwaitingSecondTap = false
+        switch taps.tap(in: zone) {
+        case .toggleControls:
+            controls.toggleVisibility()
+        case .toggleVideoFit:
             host.setVideoFit(controls.videoFit == .fit ? .fill : .fit)
             controls.noteActivity()
-        } else {
-            isAwaitingSecondTap = true
-            controls.toggleVisibility()
-            secondTapTimer = Task {
-                try? await Task.sleep(for: PlayerControlsConstants.doubleTapWindow)
-                guard !Task.isCancelled else { return }
-                isAwaitingSecondTap = false
-            }
+        case let .skip(side):
+            // Controls the first tap brought up do not come back when the run ends.
+            controls.hide()
+            let interval = PlayerControlsConstants.skipIntervalMs
+            host.skip(byMs: side == .forward ? interval : -interval)
         }
     }
 

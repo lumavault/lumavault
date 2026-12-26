@@ -102,11 +102,17 @@ public final class PlayerControlsModel {
     // A tap on the video hides controls that are showing, unless something holds them open.
     public func toggleVisibility() {
         if isVisible && !isHeldOpen {
-            isShownByActivity = false
-            openSlider = nil
+            hide()
         } else {
             noteActivity()
         }
+    }
+
+    // Hides the controls, unless something holds them open.
+    public func hide() {
+        guard !isHeldOpen else { return }
+        isShownByActivity = false
+        openSlider = nil
     }
 
     // The hide delay that started at this activity passed. Ignored when there was activity
