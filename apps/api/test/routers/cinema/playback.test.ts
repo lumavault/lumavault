@@ -29,7 +29,12 @@ import {
 } from '#/db/schemas/cinema.js'
 import { cinemaPlaybackEvents } from '#/db/schemas/cinema/storage.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
-import { CINEMA_HLS_PATH, RPC_PREFIX } from '#/routes.js'
+import {
+  HLS_EXPIRES_PARAM,
+  HLS_SIGNATURE_PARAM,
+  PROGRESS_LINK_VIEWER_PARAM,
+} from '#/routers/cinema/constants.js'
+import { CINEMA_HLS_PATH, CINEMA_PROGRESS_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import { videoLayout, VIDEOS } from '#test/support/cinema-videos.js'
@@ -783,6 +788,76 @@ describe('resume position and duration', () => {
       expect(events).toHaveLength(0)
     },
   )
+})
+
+describe('the progress link', () => {
+  function postProgress(link: URL, positionMs: number) {
+    return app.request(`${link.pathname}${link.search}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ positionMs, durationMs: 600_000 }),
+    })
+  }
+
+  it('saves progress for the viewer and title it was made for, and expires with the playlist', async () => {
+    const movie = await insertMovie()
+    await attachClaimedFile({ movieId: movie.id })
+    const target = movieRef(movie.id)
+
+    const playback = await cinemaClient(alice.headers).getPlayback({ target })
+
+    const link = new URL(playback.progressUrl)
+    expect(link.pathname).toBe(`${CINEMA_PROGRESS_PATH}/movie/${movie.id}`)
+    expect(link.searchParams.get(PROGRESS_LINK_VIEWER_PARAM)).toBe(alice.id)
+    expect(Number(link.searchParams.get(HLS_EXPIRES_PARAM))).toBe(
+      timestampDate(playback.sources[0]!.expiresAt!).getTime() / 1000,
+    )
+
+    expect((await postProgress(link, 120_000)).status).toBe(204)
+    const again = await cinemaClient(alice.headers).getPlayback({ target })
+    expect(again.resumePositionMs).toBe(120_000n)
+    expect(again.durationMs).toBe(600_000n)
+    const bobs = await cinemaClient(bob.headers).getPlayback({ target })
+    expect(bobs.resumePositionMs).toBe(0n)
+  })
+
+  it('names the episode in a link made for an episode', async () => {
+    const { episode } = await insertEpisode()
+    await attachClaimedFile({ episodeId: episode.id })
+    const target = episodeRef(episode.id)
+
+    const playback = await cinemaClient(bob.headers).getPlayback({ target })
+
+    const link = new URL(playback.progressUrl)
+    expect(link.pathname).toBe(`${CINEMA_PROGRESS_PATH}/episode/${episode.id}`)
+    expect((await postProgress(link, 30_000)).status).toBe(204)
+    const again = await cinemaClient(bob.headers).getPlayback({ target })
+    expect(again.resumePositionMs).toBe(30_000n)
+  })
+
+  it("does not take the playlist link's signature, nor the playlist the progress link's", async () => {
+    const movie = await insertMovie()
+    await attachClaimedFile({ movieId: movie.id })
+    const playback = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+    })
+    const playlist = new URL(playback.sources[0]!.url)
+    const progress = new URL(playback.progressUrl)
+    const playlistSignature = playlist.searchParams.get(HLS_SIGNATURE_PARAM)!
+    const progressSignature = progress.searchParams.get(HLS_SIGNATURE_PARAM)!
+
+    progress.searchParams.set(HLS_SIGNATURE_PARAM, playlistSignature)
+    expect((await postProgress(progress, 120_000)).status).toBe(403)
+
+    playlist.searchParams.set(HLS_SIGNATURE_PARAM, progressSignature)
+    const res = await app.request(`${playlist.pathname}${playlist.search}`)
+    expect(res.status).toBe(403)
+
+    const again = await cinemaClient(alice.headers).getPlayback({
+      target: movieRef(movie.id),
+    })
+    expect(again.resumePositionMs).toBe(0n)
+  })
 })
 
 describe('playback events', () => {

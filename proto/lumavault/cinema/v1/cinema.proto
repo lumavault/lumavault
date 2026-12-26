@@ -789,6 +789,10 @@ message GetPlaybackResponse {
   // The HLS playlist for an Apple TV that a browser hands playback to over AirPlay. Unset when
   // the request has no capabilities.
   PlaybackSource airplay_source = 13;
+  // A signed link that saves this viewer's watch progress on this title without a login, for a
+  // player that has none, such as a Chromecast receiver. POST it a JSON object holding positionMs
+  // and durationMs, both whole numbers of milliseconds. It expires with sources.
+  string progress_url = 14;
 }
 
 message GetPlaybackFileRequest {

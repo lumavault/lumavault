@@ -37,12 +37,14 @@ import {
   loadLadderVideos,
 } from './hls.js'
 import { getPlayingInfo, logPlaybackEvent } from './play-details.js'
+import { createProgressUrlSigner } from './progress-link.js'
 
 export const module: ApiModule = {
   name: 'cinema-playback',
   rpc(router, ctx) {
     const signMediaUrl = createMediaUrlSigner(ctx)
     const signHlsMasterUrl = createHlsUrlSigner(ctx)
+    const signProgressUrl = createProgressUrlSigner(ctx)
     const artUrl = createArtUrlSigner(ctx)
     const loadLayouts = createLayoutLoader(ctx, createGatewayRangeReader(ctx))
 
@@ -124,15 +126,12 @@ export const module: ApiModule = {
         )
       }
 
+      const source = signHlsMasterUrl(file.id, {
+        // Without capabilities there is no ladder to pick, so the original plays.
+        player: player ?? { videoObjectId: videoVariants[0]!.objectId },
+      })
       return {
-        sources: [
-          hlsPlaybackSourceToWire(
-            signHlsMasterUrl(file.id, {
-              // Without capabilities there is no ladder to pick, so the original plays.
-              player: player ?? { videoObjectId: videoVariants[0]!.objectId },
-            }),
-          ),
-        ],
+        sources: [hlsPlaybackSourceToWire(source)],
         subtitles: subtitles.map((track) =>
           subtitleTrackToWire(track, signMediaUrl(track.objectId)),
         ),
@@ -149,6 +148,7 @@ export const module: ApiModule = {
               player: { profile: AIRPLAY_PLAYER, cap: player.cap },
             }),
           ),
+        progressUrl: signProgressUrl(viewer.userId, target, source.expiresAt),
         ...playing,
       }
     })
