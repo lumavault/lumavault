@@ -102,24 +102,52 @@ struct PlayerControlsModelTests {
         #expect(!model.isVisible)
     }
 
-    @Test func theLockIconShowsAfterATouchAndHidesAfterTheDelay() {
+    @Test func theLockIconShowsBrieflyAfterLocking() {
         let model = playingModel()
         model.lock()
         #expect(model.isLockIconShown)
-        model.quietDelayElapsed(for: model.activityID)
+        model.lockIconFirstShowingElapsed()
         #expect(!model.isLockIconShown)
-        let before = model.activityID
-        model.noteLockedTouch()
-        #expect(model.isLockIconShown)
-        #expect(model.activityID != before)
         #expect(!model.isVisible)
+    }
+
+    @Test func aTapShowsAndHidesTheLockIcon() {
+        let model = playingModel()
+        model.lock()
+        model.lockIconFirstShowingElapsed()
+        model.toggleLockIcon()
+        #expect(model.isLockIconShown)
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(model.isLockIconShown)
+        model.toggleLockIcon()
+        #expect(!model.isLockIconShown)
+        #expect(!model.isVisible)
+    }
+
+    @Test func aTapDuringTheFirstShowingHidesTheLockIconForGood() {
+        let model = playingModel()
+        model.lock()
+        model.toggleLockIcon()
+        #expect(!model.isLockIconShown)
+        model.toggleLockIcon()
+        model.lockIconFirstShowingElapsed()
+        #expect(model.isLockIconShown)
+    }
+
+    @Test func aFingerOnTheLockIconKeepsItUpPastItsFirstShowing() {
+        let model = playingModel()
+        model.lock()
+        model.noteLockedTouch()
+        model.lockIconFirstShowingElapsed()
+        #expect(model.isLockIconShown)
     }
 
     @Test func theLockIconStaysUpForAssistiveTechnology() {
         let model = playingModel()
         model.setAssistiveTechnologyOn(true)
         model.lock()
-        model.quietDelayElapsed(for: model.activityID)
+        model.lockIconFirstShowingElapsed()
+        model.toggleLockIcon()
         #expect(model.isLockIconShown)
         #expect(!model.isVisible)
     }
@@ -135,6 +163,7 @@ struct PlayerControlsModelTests {
 
     @Test func aTouchOnAnUnlockedScreenShowsNoLockIcon() {
         let model = playingModel()
+        model.toggleLockIcon()
         model.noteLockedTouch()
         #expect(!model.isLockIconShown)
     }

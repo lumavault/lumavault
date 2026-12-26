@@ -44,7 +44,9 @@ public final class PlayerControlsModel {
     public private(set) var openSlider: PlayerEdgeSlider?
 
     private var isShownByActivity = true
-    private var isLockIconShownByTouch = false
+    private var isLockIconUp = false
+    // True from locking until the lock icon's first showing ends or a touch takes it over.
+    private var isLockIconFirstShowing = false
     private var isMenuOpen = false
     private var isSliderTouched = false
     private var isAssistiveTechnologyOn = false
@@ -58,10 +60,11 @@ public final class PlayerControlsModel {
         !isLocked && (isShownByActivity || isHeldOpen)
     }
 
-    // The lock icon shows for the hide delay after a touch on a locked screen. It stays up for
-    // VoiceOver and Switch Control, which could not reach it otherwise.
+    // The lock icon shows briefly after locking, and after that a tap on the locked screen
+    // shows or hides it. It stays up for VoiceOver and Switch Control, which could not reach it
+    // otherwise.
     public var isLockIconShown: Bool {
-        isLocked && (isLockIconShownByTouch || isAssistiveTechnologyOn)
+        isLocked && (isLockIconUp || isAssistiveTechnologyOn)
     }
 
     // The position to show: under the finger while scrubbing, the target of a seek under way,
@@ -111,7 +114,6 @@ public final class PlayerControlsModel {
     public func quietDelayElapsed(for activityID: Int) {
         guard activityID == self.activityID else { return }
         isShownByActivity = false
-        isLockIconShownByTouch = false
         if !isVisible {
             openSlider = nil
         }
@@ -119,26 +121,43 @@ public final class PlayerControlsModel {
 
     // MARK: Lock
 
-    // The lock icon shows for the hide delay, so the viewer sees where to unlock. A scrub
-    // under way is dropped, since its bar goes away before the finger lifts.
+    // The lock icon shows once, briefly, so the viewer sees where to unlock. A scrub under
+    // way is dropped, since its bar goes away before the finger lifts.
     public func lock() {
         isLocked = true
         isScrubbing = false
         openSlider = nil
-        noteLockedTouch()
+        isLockIconUp = true
+        isLockIconFirstShowing = true
     }
 
-    // A touch, pointer movement or key press on a locked screen.
+    // The lock icon's first showing ran its time. Ignored once a touch has taken the icon over.
+    public func lockIconFirstShowingElapsed() {
+        guard isLockIconFirstShowing else { return }
+        isLockIconFirstShowing = false
+        isLockIconUp = false
+    }
+
+    // A tap on a locked screen, away from the lock icon, shows or hides the icon.
+    public func toggleLockIcon() {
+        guard isLocked else { return }
+        isLockIconFirstShowing = false
+        isLockIconUp.toggle()
+    }
+
+    // A finger on the lock icon, pointer movement or a key press on a locked screen brings
+    // the icon up and keeps it up.
     public func noteLockedTouch() {
         guard isLocked else { return }
-        isLockIconShownByTouch = true
-        activityID += 1
+        isLockIconFirstShowing = false
+        isLockIconUp = true
     }
 
     public func unlock() {
         guard isLocked else { return }
         isLocked = false
-        isLockIconShownByTouch = false
+        isLockIconUp = false
+        isLockIconFirstShowing = false
         noteActivity()
     }
 
