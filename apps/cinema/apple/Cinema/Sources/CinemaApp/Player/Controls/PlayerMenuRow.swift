@@ -3,18 +3,33 @@ import CinemaCore
 import SwiftUI
 import UIKit
 
-// The row of menu buttons under the scrubber, in the web player's order.
+// The row of buttons centered under the scrubber, in the web player's order.
 struct PlayerMenuRow: View {
     let host: AVPlayerHostController
 
     var body: some View {
         HStack(spacing: 20) {
-            Spacer(minLength: 0)
+            if host.model.hasNextEpisode {
+                nextEpisodeButton
+            }
             SubtitlesMenu(host: host)
             AudioMenu(host: host)
             SpeedMenu(host: host)
             QualityMenu(host: host)
         }
+    }
+
+    private var nextEpisodeButton: some View {
+        Button {
+            Task { await host.model.playNextEpisode() }
+        } label: {
+            Image(systemName: "forward.end.fill")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(width: PlayerControlsConstants.menuButtonSize, height: PlayerControlsConstants.menuButtonSize)
+                .background(Color.black.opacity(0.55), in: Circle())
+        }
+        .accessibilityLabel("Next episode")
     }
 }
 
