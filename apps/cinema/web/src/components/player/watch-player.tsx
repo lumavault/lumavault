@@ -35,6 +35,7 @@ import {
 import type { NowPlaying } from './player-controls'
 import { PlayerMessage } from './player-message'
 import { loadQualityCap } from './quality-prefs'
+import { useCastProgressLink } from './use-cast'
 
 export type WatchTarget = Exclude<PlayableRef['target'], { case: undefined }>
 
@@ -105,6 +106,7 @@ function toCastTitle(playback: GetPlaybackResponse): CastTitle | null {
       playback.series?.posterUrl ||
       playback.episode?.stillUrl ||
       undefined,
+    progressUrl: playback.progressUrl,
   }
 }
 
@@ -149,6 +151,15 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
     CinemaService.method.reportProgress,
   )
   const navigate = useNavigate()
+  const castKey = `${target.case}:${target.value}`
+  // The progress link expires with the sources it came beside.
+  const own = refreshed ?? playback.data
+  const ownExpiry = own?.sources[0]?.expiresAt
+  useCastProgressLink(
+    castKey,
+    own?.progressUrl ?? '',
+    ownExpiry ? timestampDate(ownExpiry) : undefined,
+  )
 
   if (playback.isPending) {
     return <FullScreenSpinner className="bg-black" />
@@ -232,7 +243,7 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
       onRefreshPlayback={refreshPlayback}
       fileId={latest.mediaFileId}
       onCheckFile={checkFile}
-      castKey={`${target.case}:${target.value}`}
+      castKey={castKey}
       onCastPlayback={castPlayback}
       nowPlaying={nowPlayingOf(latest)}
       nextEpisode={nextEpisode}

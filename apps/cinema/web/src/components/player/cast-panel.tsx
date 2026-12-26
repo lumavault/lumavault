@@ -73,8 +73,8 @@ export function CastPanel({
   onQualityChange: (cap: QualityTier) => void
 }) {
   const tv = useTvPlayback(castKey)
-  const { abilities } = useCast()
-  useCastProgress(tv, onReportProgress)
+  const { abilities, savingKey } = useCast()
+  useCastProgress(tv, onReportProgress, savingKey === castKey)
 
   const { tracks } = tv
   const audioTracks = React.useMemo(() => tvAudioTracks(tracks), [tracks])

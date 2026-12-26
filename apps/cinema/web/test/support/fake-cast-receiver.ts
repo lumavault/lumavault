@@ -37,8 +37,16 @@ export function fakeCast(tv: FakeTv = {}) {
   const messageListeners = new Map<string, (event: CustomMessage) => void>()
   let started = false
   let loggerMade = false
-  let loadComplete: (() => void) | undefined
+  const playerListeners = new Map<string, Array<(event: unknown) => void>>()
+  const emit = (type: string, event: unknown = {}) => {
+    for (const listener of playerListeners.get(type) ?? []) listener(event)
+  }
   let loaded: unknown = null
+  // What the player says of itself. As Google's does, it gives a position of zero and no number
+  // for the length while nothing plays.
+  let playerState = 'IDLE'
+  let currentTime = 0
+  let duration = Number.NaN
   // As Google's managers do, these throw for a track the TV does not list.
   const known = (tracks: FakeReceiverTrack[] | undefined, id: number) => {
     if (!tracks?.some((track) => track.trackId === id)) {
@@ -62,10 +70,16 @@ export function fakeCast(tv: FakeTv = {}) {
     ) => {
       loadInterceptor = interceptor
     },
-    addEventListener: (_type: string, listener: () => void) => {
-      loadComplete = listener
+    addEventListener: (type: string, listener: (event: unknown) => void) => {
+      playerListeners.set(type, [
+        ...(playerListeners.get(type) ?? []),
+        listener,
+      ])
     },
     getMediaInformation: () => loaded,
+    getPlayerState: () => playerState,
+    getCurrentTimeSec: () => currentTime,
+    getDurationSec: () => duration,
     getAudioTracksManager: () => audioTracks,
     getTextTracksManager: () => textTracks,
   }
@@ -93,7 +107,9 @@ export function fakeCast(tv: FakeTv = {}) {
     ) => {
       messageListeners.set(namespace, listener)
     },
-    sendCustomMessage: vi.fn(),
+    sendCustomMessage: vi.fn(
+      (_namespace: string, _senderId: string | undefined, _data: unknown) => {},
+    ),
     start: vi.fn(() => {
       started = true
     }),
@@ -118,9 +134,28 @@ export function fakeCast(tv: FakeTv = {}) {
       CastReceiverContext: { getInstance: () => context },
       CastReceiverOptions: class {},
       LoggerLevel: { INFO: 'INFO' },
-      events: { EventType: { PLAYER_LOAD_COMPLETE: 'PLAYER_LOAD_COMPLETE' } },
+      events: {
+        EventType: {
+          PLAYER_LOAD_COMPLETE: 'PLAYER_LOAD_COMPLETE',
+          REQUEST_LOAD: 'REQUEST_LOAD',
+          PAUSE: 'PAUSE',
+          MEDIA_FINISHED: 'MEDIA_FINISHED',
+        },
+        EndedReason: {
+          END_OF_STREAM: 'END_OF_STREAM',
+          INTERRUPTED: 'INTERRUPTED',
+          STOPPED: 'STOPPED',
+          ERROR: 'ERROR',
+        },
+      },
       messages: {
         MessageType: { LOAD: 'LOAD' },
+        PlayerState: {
+          IDLE: 'IDLE',
+          PLAYING: 'PLAYING',
+          PAUSED: 'PAUSED',
+          BUFFERING: 'BUFFERING',
+        },
         HlsSegmentFormat: { FMP4: 'fmp4' },
         HlsVideoSegmentFormat: { FMP4: 'fmp4' },
       },
@@ -144,8 +179,51 @@ export function fakeCast(tv: FakeTv = {}) {
     // The TV has read the playlist of what a sender loaded, and knows the tracks.
     finishLoad(media: unknown) {
       loaded = media
-      if (!loadComplete) throw new Error('no load listener registered')
-      loadComplete()
+      if (!playerListeners.has('PLAYER_LOAD_COMPLETE')) {
+        throw new Error('no load listener registered')
+      }
+      emit('PLAYER_LOAD_COMPLETE')
+    },
+    // A sender asks for a title. The TV drops what it had, and has nothing loaded until
+    // finishLoad.
+    requestLoad() {
+      emit('REQUEST_LOAD')
+      if (loaded) emit('MEDIA_FINISHED', { endedReason: 'INTERRUPTED' })
+      loaded = null
+      playerState = 'IDLE'
+      currentTime = 0
+      duration = Number.NaN
+    },
+    // The TV has a title of this length loaded under a key, at a position, playing or paused.
+    plays(key: string, seconds: number, length: number, paused = false) {
+      this.requestLoad()
+      duration = length
+      currentTime = seconds
+      playerState = paused ? 'PAUSED' : 'PLAYING'
+      this.finishLoad({ customData: { key } })
+    },
+    // The loaded title moves to a position and plays on.
+    playsTo(seconds: number) {
+      currentTime = seconds
+      playerState = 'PLAYING'
+    },
+    pausesAt(seconds: number) {
+      currentTime = seconds
+      playerState = 'PAUSED'
+      emit('PAUSE')
+    },
+    // The TV waits for more video at a position.
+    buffersAt(seconds: number) {
+      currentTime = seconds
+      playerState = 'BUFFERING'
+    },
+    // The loaded title is over: played through (END_OF_STREAM), stopped or failed.
+    finishes(endedReason = 'END_OF_STREAM') {
+      loaded = null
+      playerState = 'IDLE'
+      currentTime = 0
+      duration = Number.NaN
+      emit('MEDIA_FINISHED', { endedReason })
     },
     // Delivers a message from a sender on a channel.
     send(namespace: string, senderId: string, data: unknown) {

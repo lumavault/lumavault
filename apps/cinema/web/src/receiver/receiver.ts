@@ -16,6 +16,7 @@ import {
   parseStartingTracks,
   type ReceiverMessage,
 } from './messages'
+import { startProgressReports } from './progress'
 import { applyStartingTracks, withCaptionStyle } from './tracks'
 
 // Every title is HLS with fragmented MP4 pieces. Without these marks Google's older HLS player
@@ -74,6 +75,8 @@ export function startReceiver(cast: CastLibrary): void {
     },
   )
 
+  const progress = startProgressReports(cast, context, playerManager, logger)
+
   context.addCustomMessageListener(
     CAST_MESSAGE_NAMESPACE,
     (event: CustomMessage) => {
@@ -90,6 +93,8 @@ export function startReceiver(cast: CastLibrary): void {
         logger?.info(DEBUG_LOG_TAG, 'abilities', JSON.stringify(abilities))
       } else if (message?.type === 'setDebug' && logger) {
         setDebugOverlay(cast, logger, message.enabled)
+      } else if (message?.type === 'setProgressLink') {
+        progress.setLink(event.senderId, message.key, message.url)
       }
     },
   )

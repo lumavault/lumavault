@@ -1,6 +1,7 @@
 import {
   CAST_OFF,
   parseAbilities,
+  parseProgress,
   watchCast,
   type CastState,
 } from '#/components/player/cast-session'
@@ -77,6 +78,7 @@ describe('watchCast', () => {
       joined: false,
       deviceName: 'Living Room TV',
       abilities: null,
+      savingKey: '',
     })
     expect(tv.sent).toEqual([{ type: 'getAbilities' }])
     expect(connection.session()).toBe(tv)
@@ -245,6 +247,66 @@ describe('watchCast', () => {
     sender.stop()
     sender.pickTv('100% TV')
     expect(state().deviceName).toBe('100% TV')
+  })
+})
+
+describe('the title the receiver saves watch progress for', () => {
+  it('is kept once the receiver says it saves, and dropped when it stops', () => {
+    const { sender, state } = watch()
+    const tv = sender.pickTv('Living Room TV')
+    expect(state().savingKey).toBe('')
+
+    tv.receive({ type: 'progress', key: 'movieId:m1', saving: true })
+    expect(state().savingKey).toBe('movieId:m1')
+
+    tv.receive({ type: 'progress', key: 'movieId:m1', saving: false })
+    expect(state().savingKey).toBe('')
+  })
+
+  it('moves to the next title the receiver saves', () => {
+    const { sender, state } = watch()
+    const tv = sender.pickTv('Living Room TV')
+    tv.receive({ type: 'progress', key: 'episodeId:e2', saving: true })
+
+    tv.receive({ type: 'progress', key: 'episodeId:e3', saving: true })
+    // A late word on the episode before changes nothing.
+    tv.receive({ type: 'progress', key: 'episodeId:e2', saving: false })
+
+    expect(state().savingKey).toBe('episodeId:e3')
+  })
+
+  it('is forgotten when the cast stops, and on a new connection', () => {
+    const { sender, state } = watch()
+    const tv = sender.pickTv('Living Room TV')
+    tv.receive({ type: 'progress', key: 'movieId:m1', saving: true })
+
+    sender.stop()
+    expect(state().savingKey).toBe('')
+
+    tv.receive({ type: 'progress', key: 'movieId:m1', saving: true })
+    sender.rejoin('Living Room TV')
+    expect(state().savingKey).toBe('')
+  })
+})
+
+describe('parseProgress', () => {
+  it("reads the receiver's word on a title", () => {
+    expect(
+      parseProgress('{"type":"progress","key":"movieId:m1","saving":true}'),
+    ).toEqual({ key: 'movieId:m1', saving: true })
+  })
+
+  it.each([
+    ['another message', '{"type":"abilities","abilities":{}}'],
+    ['no title', '{"type":"progress","saving":true}'],
+    [
+      'a saving that is not yes or no',
+      '{"type":"progress","key":"k","saving":1}',
+    ],
+    ['text that is not JSON', 'progress'],
+    ['a list', '[]'],
+  ])('reads nothing from %s', (_name, message) => {
+    expect(parseProgress(message)).toBeNull()
   })
 })
 

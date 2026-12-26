@@ -1,6 +1,7 @@
 import * as React from 'react'
 import type { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { cinemaConfig } from '#/config'
+import { CAST_MESSAGE_NAMESPACE, type SenderMessage } from '#/receiver/messages'
 import { toast } from 'sonner'
 
 import type { PlaybackCapabilitiesInit } from './capabilities'
@@ -44,6 +45,8 @@ let sender: CastSender | null = null
 let connection: CastConnection | null = null
 let remote: CastRemote | null = null
 let started = false
+// The connection and title this page last gave the receiver a progress link for.
+let linked: { session: CastSession; key: string } | null = null
 const listeners = new Set<() => void>()
 
 function notify() {
@@ -167,6 +170,39 @@ export function setCastTracks(activeIds: number[]) {
   }
 }
 
+// Hands the receiver the signed link it saves watch progress to for one title.
+function sendProgressLink(session: CastSession, key: string, url: string) {
+  linked = { session, key }
+  const message: SenderMessage = { type: 'setProgressLink', key, url }
+  // A link that does not arrive leaves the browser saving progress itself.
+  session.sendMessage(CAST_MESSAGE_NAMESPACE, message).catch(() => {})
+}
+
+// Gives the receiver this page's own progress link while the TV plays the page's title without
+// this page having loaded it there: after a reload, or when another page started the cast. The
+// receiver may hold a link from before, which runs out with no page left to renew it. A page left
+// open past its own link's expiry offers nothing: its dead link would take the place of a working
+// one from the page that started the cast.
+export function useCastProgressLink(
+  key: string,
+  url: string,
+  expiresAt: Date | undefined,
+) {
+  const onTv = React.useSyncExternalStore(
+    subscribe,
+    () => state.connected && media.key === key,
+  )
+  const expiresAtMs = expiresAt?.getTime()
+  React.useEffect(() => {
+    const session = currentCastSession()
+    const given = linked?.session === session && linked.key === key
+    const expired = expiresAtMs !== undefined && expiresAtMs <= Date.now()
+    if (onTv && session && url && !given && !expired) {
+      sendProgressLink(session, key, url)
+    }
+  }, [onTv, key, url, expiresAtMs])
+}
+
 // Asks the server for a title in a form the TV plays, resolving null when it has none.
 export type CastPlaybackRequest = (
   capabilities: PlaybackCapabilitiesInit,
@@ -201,10 +237,18 @@ export async function castFromServer(
   }
   if (gone()) return 'stale'
   if (!title || !sender || !session) return 'unplayable'
+  const before = linked
+  // Claimed before the load, so the page's own link is not offered while the TV takes the title.
+  linked = { session, key }
   try {
     await loadOnTv(sender, session, key, title, start())
   } catch {
+    linked = before
     return gone() ? 'stale' : 'unplayable'
+  }
+  // Every reply from the server has a new link, and the receiver takes the latest.
+  if (currentCastSession() === session && title.progressUrl) {
+    sendProgressLink(session, key, title.progressUrl)
   }
   return gone() ? 'stale' : 'loaded'
 }
