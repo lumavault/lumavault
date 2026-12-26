@@ -8,12 +8,14 @@ import {
   type GetPlaybackRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { act, screen, waitFor } from '@testing-library/react'
-import {
-  CAST_SENDER_SCRIPT_URL,
-  QUALITY_CAP_STORAGE_KEY,
-} from '#/components/player/constants'
+import { QUALITY_CAP_STORAGE_KEY } from '#/components/player/constants'
 import { cinemaConfig } from '#/config'
-import type { ReceiverAbilities } from '#/receiver/messages'
+import {
+  isForTv,
+  openPlayerWithCast,
+  TV_4K,
+  TV_LINK,
+} from '#test/support/cast-player'
 import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
 import { fakeCastSender } from '#test/support/fake-cast-sender'
 import {
@@ -40,22 +42,7 @@ import {
 
 vi.mock('#/lib/navigation', () => ({ goToUrl: vi.fn() }))
 
-const TV_LINK = 'http://localhost:4000/cinema/hls/f1/master.m3u8?token=tv'
-
-const TV_4K: ReceiverAbilities = {
-  videoCodecs: ['h264', 'hevc'],
-  hdr: true,
-  dolbyVision: false,
-  maxWidth: 3840,
-  maxHeight: 2160,
-}
-
 const dune = makeMovie({ id: 'm1', title: 'Dune' })
-
-// jsdom decodes no video, so only a request made for a TV names a video codec.
-function isForTv(req: GetPlaybackRequest): boolean {
-  return (req.capabilities?.videoCodecs.length ?? 0) > 0
-}
 
 function moviePlayback(req: GetPlaybackRequest) {
   return playbackResponse({
@@ -99,20 +86,11 @@ function noVersionForTv(req: GetPlaybackRequest) {
 // Google's library and each leaves it with no TV connected.
 const sender = fakeCastSender()
 
-async function open(
+function open(
   getPlayback: (req: GetPlaybackRequest) => unknown = moviePlayback,
   path = '/watch/movie/m1',
 ) {
-  const rendered = renderPlayer(getPlayback, path)
-  const video = await findNativeVideo()
-  await waitFor(() =>
-    expect(
-      document.head.querySelector(`script[src="${CAST_SENDER_SCRIPT_URL}"]`),
-    ).not.toBeNull(),
-  )
-  sender.ready()
-  await screen.findByRole('button', { name: 'Cast' })
-  return { ...rendered, video }
+  return openPlayerWithCast(sender, getPlayback, path)
 }
 
 // Opens the movie, plays to a position and moves it to a TV that plays 4K.
@@ -358,8 +336,8 @@ describe('stopping a cast', () => {
     await castMovie(754)
     act(() => sender.tvAt(1300))
 
-    sender.tvUnloads()
-    expect(screen.getByText('Playing on Living Room TV')).toBeInTheDocument()
+    act(() => sender.tvUnloads())
+    expect(screen.getByText('Finished on Living Room TV')).toBeInTheDocument()
     sender.stop()
 
     const video = await videoBackInBrowser()

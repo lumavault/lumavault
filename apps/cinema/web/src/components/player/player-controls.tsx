@@ -30,13 +30,9 @@ import { CastButton } from './cast-button'
 import { CONTROLS_HIDE_DELAY_MS, PLAYBACK_RATES } from './constants'
 import { ControlButton } from './control-button'
 import {
-  seekBy,
-  seekTo,
-  setVolume,
   showAirPlayPicker,
   toggleFullscreen,
-  toggleMute,
-  togglePlay,
+  type PlaybackTarget,
 } from './media-actions'
 import { PlayerBackButton } from './player-message'
 import { QualityMenu, type QualityChoice } from './quality-menu'
@@ -81,16 +77,19 @@ export function useControlsVisibility(paused: boolean) {
 
 function SkipButton({
   direction,
-  video,
+  target,
+  disabled,
 }: {
   direction: 1 | -1
-  video: HTMLVideoElement
+  target: PlaybackTarget
+  disabled: boolean
 }) {
   const Icon = direction === 1 ? RotateCwIcon : RotateCcwIcon
   return (
     <ControlButton
       aria-label={direction === 1 ? 'Forward 10 seconds' : 'Back 10 seconds'}
-      onClick={() => seekBy(video, direction)}
+      disabled={disabled}
+      onClick={() => target.seekBy(direction)}
       className="relative"
     >
       <Icon />
@@ -100,20 +99,22 @@ function SkipButton({
 }
 
 function VolumeControl({
-  video,
-  state,
+  target,
+  volume,
+  muted,
 }: {
-  video: HTMLVideoElement
-  state: MediaState
+  target: PlaybackTarget
+  volume: number
+  muted: boolean
 }) {
-  const level = state.muted ? 0 : state.volume
+  const level = muted ? 0 : volume
   const Icon =
     level === 0 ? VolumeXIcon : level < 0.5 ? Volume1Icon : Volume2Icon
   return (
     <div className="group/volume flex items-center">
       <ControlButton
         aria-label={level === 0 ? 'Unmute' : 'Mute'}
-        onClick={() => toggleMute(video)}
+        onClick={target.toggleMute}
       >
         <Icon />
       </ControlButton>
@@ -124,10 +125,50 @@ function VolumeControl({
         max={1}
         step={0.05}
         value={level}
-        onChange={(event) => setVolume(video, Number(event.target.value))}
+        onChange={(event) => target.setVolume(Number(event.target.value))}
         className="w-0 accent-primary opacity-0 transition-all group-focus-within/volume:w-24 group-focus-within/volume:opacity-100 group-hover/volume:w-24 group-hover/volume:opacity-100"
       />
     </div>
+  )
+}
+
+// Play or pause, the two skips and the volume, for the page's own video or for a TV.
+export function TransportControls({
+  target,
+  playing,
+  volume,
+  muted,
+  canPlay = true,
+  canSetVolume = true,
+}: {
+  target: PlaybackTarget
+  playing: boolean
+  volume: number
+  muted: boolean
+  // False when there is nothing to play, pause or seek in.
+  canPlay?: boolean
+  // False for a TV whose volume only its own remote changes.
+  canSetVolume?: boolean
+}) {
+  return (
+    <>
+      <ControlButton
+        aria-label={playing ? 'Pause' : 'Play'}
+        disabled={!canPlay}
+        onClick={target.togglePlay}
+      >
+        {playing ? (
+          <PauseIcon className="fill-current" />
+        ) : (
+          <PlayIcon className="fill-current" />
+        )}
+      </ControlButton>
+      <SkipButton direction={-1} target={target} disabled={!canPlay} />
+      <SkipButton direction={1} target={target} disabled={!canPlay} />
+      {canSetVolume ? (
+        <VolumeControl target={target} volume={volume} muted={muted} />
+      ) : null}
+    </>
   )
 }
 
@@ -250,6 +291,8 @@ export function AirPlayButton({
 
 interface PlayerControlsProps {
   video: HTMLVideoElement
+  // Acts on the video above.
+  target: PlaybackTarget
   state: MediaState
   // HLS master for seek bar frame previews; none means no previews.
   previewUrl: string | undefined
@@ -268,6 +311,7 @@ interface PlayerControlsProps {
 // Netflix-style overlay: Back on top, scrubber and buttons along the bottom, fading when idle.
 export function PlayerControls({
   video,
+  target,
   state,
   previewUrl,
   audioTracks,
@@ -311,22 +355,15 @@ export function PlayerControls({
           currentTime={state.currentTime}
           duration={state.duration}
           bufferedEnd={state.bufferedEnd}
-          onSeek={(seconds) => seekTo(video, seconds)}
+          onSeek={target.seekTo}
         />
         <div className="flex items-center gap-1">
-          <ControlButton
-            aria-label={playing ? 'Pause' : 'Play'}
-            onClick={() => togglePlay(video)}
-          >
-            {playing ? (
-              <PauseIcon className="fill-current" />
-            ) : (
-              <PlayIcon className="fill-current" />
-            )}
-          </ControlButton>
-          <SkipButton direction={-1} video={video} />
-          <SkipButton direction={1} video={video} />
-          <VolumeControl video={video} state={state} />
+          <TransportControls
+            target={target}
+            playing={playing}
+            volume={state.volume}
+            muted={state.muted}
+          />
           <p className="min-w-0 flex-1 truncate px-4 text-center text-base">
             {nowPlaying ? (
               <>

@@ -31,6 +31,9 @@ export interface FakePlaying {
   paused?: boolean
 }
 
+// How long every title on the stand-in TV is, in seconds.
+export const FAKE_TV_DURATION_SECONDS = 7200
+
 // A stand-in for one connection to a TV.
 export interface FakeCastSession {
   // Every message the page sent to the receiver, oldest first.
@@ -60,14 +63,25 @@ export function fakeCastSender() {
     isMediaLoaded: boolean
     mediaInfo: FakeLoadRequest['media'] | undefined
     currentTime: number
+    duration: number
     isPaused: boolean
+    volumeLevel: number
+    isMuted: boolean
+    canControlVolume: boolean
   } = {
     isMediaLoaded: false,
     mediaInfo: undefined,
     currentTime: 0,
+    duration: 0,
     isPaused: false,
+    volumeLevel: 1,
+    isMuted: false,
+    canControlVolume: true,
   }
   const remoteListeners: Array<() => void> = []
+  // What the page asked of the TV through the controller, oldest first.
+  const seeks: number[] = []
+  const volumes: number[] = []
   // The media the TV has loaded, as the object Google's library keeps for it. The library writes
   // the reason the TV dropped it to the same object.
   let live: { idleReason: string | null } | null = null
@@ -85,6 +99,7 @@ export function fakeCastSender() {
       isMediaLoaded: true,
       mediaInfo,
       currentTime: seconds,
+      duration: FAKE_TV_DURATION_SECONDS,
       isPaused: paused,
     })
   }
@@ -94,6 +109,7 @@ export function fakeCastSender() {
       isMediaLoaded: false,
       mediaInfo: undefined,
       currentTime: 0,
+      duration: 0,
       isPaused: false,
     })
   }
@@ -179,9 +195,23 @@ export function fakeCastSender() {
         return remote
       }
     },
+    // As in Google's library, a value the page writes to the player raises no event, play, pause
+    // and mute show at once, and play, pause and seek need a loaded title.
     RemotePlayerController: class {
       addEventListener(_type: string, listener: () => void) {
         remoteListeners.push(listener)
+      }
+      playOrPause() {
+        if (remote.isMediaLoaded) tvReports({ isPaused: !remote.isPaused })
+      }
+      seek() {
+        if (remote.isMediaLoaded) seeks.push(remote.currentTime)
+      }
+      setVolumeLevel() {
+        if (session) volumes.push(remote.volumeLevel)
+      }
+      muteOrUnmute() {
+        if (session) tvReports({ isMuted: !remote.isMuted })
       }
     },
     RemotePlayerEventType: { ANY_CHANGE: 'anyChanged' },
@@ -238,6 +268,12 @@ export function fakeCastSender() {
   return {
     library: { framework, chromeCast } as unknown as CastSender,
     context,
+    // The positions the page asked the TV to seek to, and the volumes it asked for.
+    seeks,
+    volumes,
+    // Whether the TV is paused and muted, as the page's controls left it.
+    tvPaused: () => remote.isPaused,
+    tvMuted: () => remote.isMuted,
     // Makes the page look like Chrome with Google's script loaded. The script itself never
     // runs in jsdom, so a test then calls ready as the script would.
     install() {
@@ -279,6 +315,15 @@ export function fakeCastSender() {
     tvAt(seconds: number, paused = false) {
       tvReports({ currentTime: seconds, isPaused: paused })
     },
+    // The TV reports its own volume, as when someone uses its remote. A fixed volume is one only
+    // the TV's remote changes.
+    tvVolume(level: number, { muted = false, fixed = false } = {}) {
+      tvReports({
+        volumeLevel: level,
+        isMuted: muted,
+        canControlVolume: !fixed,
+      })
+    },
     // Another page connected to the TV loads a title of its own.
     tvLoadsAnother(key: string) {
       tvPlays(mediaOf(key), 0)
@@ -304,6 +349,10 @@ export function fakeCastSender() {
       session = null
       // Google's remote player forgets the media only after the session events.
       tvUnloads('CANCELLED')
+      // The next test finds a TV nobody has touched.
+      tvReports({ volumeLevel: 1, isMuted: false, canControlVolume: true })
+      seeks.length = 0
+      volumes.length = 0
       dialog?.resolve()
       dialog = null
     },
