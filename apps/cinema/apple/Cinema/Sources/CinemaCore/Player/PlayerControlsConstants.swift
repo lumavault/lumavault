@@ -19,4 +19,9 @@ public enum PlayerControlsConstants {
     public static let doubleTapWindow: Duration = .milliseconds(300)
     // How far down, in points, a drag on the picture must go to close the player.
     public static let closeSwipeDistance: Double = 120
+    // How long, in seconds, the lock icon must be held to unlock the screen.
+    public static let unlockHoldSeconds: Double = 1
+    // The longest an open brightness or volume slider gets, in points. It is shorter when the
+    // screen has less room between the top bar and the bottom controls.
+    public static let edgeSliderMaxLength: Double = 200
 }

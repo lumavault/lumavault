@@ -7,6 +7,12 @@ public enum PlayerVideoFit: Equatable, Sendable {
     case fill
 }
 
+// The two sliders that open from a button at a side edge of the player.
+public enum PlayerEdgeSlider: Equatable, Sendable {
+    case brightness
+    case volume
+}
+
 // What the iPhone and iPad player controls show, and the rules for when they show and how
 // scrubbing and skipping behave. The player host feeds it and the controls read it.
 @Observable
@@ -31,9 +37,16 @@ public final class PlayerControlsModel {
     public private(set) var isScrubbing = false
     // Changes on each activity. The controls wait out the hide delay once per value.
     public private(set) var activityID = 0
+    // True while the viewer has locked the screen: the controls stay hidden and touches do
+    // nothing until the lock icon is held.
+    public private(set) var isLocked = false
+    // The edge slider that is grown out of its button, if any.
+    public private(set) var openSlider: PlayerEdgeSlider?
 
     private var isShownByActivity = true
+    private var isLockIconShownByTouch = false
     private var isMenuOpen = false
+    private var isSliderTouched = false
     private var isAssistiveTechnologyOn = false
     private var scrubPositionMs: UInt64 = 0
     // Where a seek under way will land, shown until the player gets there.
@@ -42,7 +55,13 @@ public final class PlayerControlsModel {
     public init() {}
 
     public var isVisible: Bool {
-        isShownByActivity || isHeldOpen
+        !isLocked && (isShownByActivity || isHeldOpen)
+    }
+
+    // The lock icon shows for the hide delay after a touch on a locked screen. It stays up for
+    // VoiceOver and Switch Control, which could not reach it otherwise.
+    public var isLockIconShown: Bool {
+        isLocked && (isLockIconShownByTouch || isAssistiveTechnologyOn)
     }
 
     // The position to show: under the finger while scrubbing, the target of a seek under way,
@@ -66,7 +85,7 @@ public final class PlayerControlsModel {
     }
 
     private var isHeldOpen: Bool {
-        !isPlaying || isScrubbing || isMenuOpen || isAssistiveTechnologyOn
+        !isPlaying || isScrubbing || isMenuOpen || isSliderTouched || isAssistiveTechnologyOn
     }
 
     // MARK: Visibility
@@ -81,6 +100,7 @@ public final class PlayerControlsModel {
     public func toggleVisibility() {
         if isVisible && !isHeldOpen {
             isShownByActivity = false
+            openSlider = nil
         } else {
             noteActivity()
         }
@@ -91,9 +111,59 @@ public final class PlayerControlsModel {
     public func quietDelayElapsed(for activityID: Int) {
         guard activityID == self.activityID else { return }
         isShownByActivity = false
+        isLockIconShownByTouch = false
+        if !isVisible {
+            openSlider = nil
+        }
     }
 
+    // MARK: Lock
+
+    // The lock icon shows for the hide delay, so the viewer sees where to unlock. A scrub
+    // under way is dropped, since its bar goes away before the finger lifts.
+    public func lock() {
+        isLocked = true
+        isScrubbing = false
+        openSlider = nil
+        noteLockedTouch()
+    }
+
+    // A touch, pointer movement or key press on a locked screen.
+    public func noteLockedTouch() {
+        guard isLocked else { return }
+        isLockIconShownByTouch = true
+        activityID += 1
+    }
+
+    public func unlock() {
+        guard isLocked else { return }
+        isLocked = false
+        isLockIconShownByTouch = false
+        noteActivity()
+    }
+
+    // MARK: Edge sliders
+
+    // Opens the slider, closing the other one, or closes it when it is the open one.
+    public func toggleSlider(_ slider: PlayerEdgeSlider) {
+        openSlider = openSlider == slider ? nil : slider
+        noteActivity()
+    }
+
+    public func closeSlider() {
+        openSlider = nil
+    }
+
+    // A finger resting on an edge slider keeps the controls up.
+    public func setSliderTouched(_ touched: Bool) {
+        changeHold { isSliderTouched = touched }
+    }
+
+    // An open edge slider shrinks back when a menu opens.
     public func setMenuOpen(_ open: Bool) {
+        if open {
+            openSlider = nil
+        }
         changeHold { isMenuOpen = open }
     }
 
@@ -139,6 +209,8 @@ public final class PlayerControlsModel {
         } else {
             positionMs = startMs
             self.durationMs = durationMs
+            // Another title starts with the edge sliders shrunk back.
+            openSlider = nil
         }
         isLoadingStream = true
         seekTargetMs = nil
@@ -200,6 +272,7 @@ public final class PlayerControlsModel {
         guard canSeek, !isScrubbing else { return }
         scrubPositionMs = shownPositionMs
         isScrubbing = true
+        openSlider = nil
     }
 
     public func scrub(toMs positionMs: UInt64) {

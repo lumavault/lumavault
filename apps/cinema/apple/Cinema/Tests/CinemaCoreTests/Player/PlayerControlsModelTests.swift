@@ -89,6 +89,140 @@ struct PlayerControlsModelTests {
         #expect(!model.isVisible)
     }
 
+    // MARK: Lock
+
+    @Test func lockingHidesTheControlsEvenWhilePaused() {
+        let model = playingModel()
+        model.playbackChanged(isPlaying: false, isWaitingForData: false)
+        model.lock()
+        #expect(model.isLocked)
+        #expect(!model.isVisible)
+        model.noteActivity()
+        model.toggleVisibility()
+        #expect(!model.isVisible)
+    }
+
+    @Test func theLockIconShowsAfterATouchAndHidesAfterTheDelay() {
+        let model = playingModel()
+        model.lock()
+        #expect(model.isLockIconShown)
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(!model.isLockIconShown)
+        let before = model.activityID
+        model.noteLockedTouch()
+        #expect(model.isLockIconShown)
+        #expect(model.activityID != before)
+        #expect(!model.isVisible)
+    }
+
+    @Test func theLockIconStaysUpForAssistiveTechnology() {
+        let model = playingModel()
+        model.setAssistiveTechnologyOn(true)
+        model.lock()
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(model.isLockIconShown)
+        #expect(!model.isVisible)
+    }
+
+    @Test func unlockingShowsTheControlsAndDropsTheLockIcon() {
+        let model = playingModel()
+        model.lock()
+        model.unlock()
+        #expect(!model.isLocked)
+        #expect(!model.isLockIconShown)
+        #expect(model.isVisible)
+    }
+
+    @Test func aTouchOnAnUnlockedScreenShowsNoLockIcon() {
+        let model = playingModel()
+        model.noteLockedTouch()
+        #expect(!model.isLockIconShown)
+    }
+
+    @Test func lockingDropsAScrubUnderWay() {
+        let model = playingModel()
+        model.beginScrub()
+        model.scrub(toMs: 300_000)
+        model.lock()
+        #expect(!model.isScrubbing)
+        #expect(model.endScrub() == nil)
+        model.unlock()
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(!model.isVisible)
+    }
+
+    // MARK: Edge sliders
+
+    @Test func aSliderButtonOpensItsSliderAndClosesTheOther() {
+        let model = playingModel()
+        model.toggleSlider(.brightness)
+        #expect(model.openSlider == .brightness)
+        model.toggleSlider(.volume)
+        #expect(model.openSlider == .volume)
+        model.toggleSlider(.volume)
+        #expect(model.openSlider == nil)
+    }
+
+    @Test func anOpenSliderClosesWhenTheControlsHide() {
+        let model = playingModel()
+        model.toggleSlider(.volume)
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(model.openSlider == nil)
+
+        model.noteActivity()
+        model.toggleSlider(.brightness)
+        model.toggleVisibility()
+        #expect(model.openSlider == nil)
+    }
+
+    @Test func anOpenSliderStaysWhileThePausedControlsStayUp() {
+        let model = playingModel()
+        model.playbackChanged(isPlaying: false, isWaitingForData: false)
+        model.toggleSlider(.brightness)
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(model.openSlider == .brightness)
+        model.closeSlider()
+        #expect(model.openSlider == nil)
+    }
+
+    @Test func anOpenSliderClosesWhenAMenuOpensOrAScrubBegins() {
+        let model = playingModel()
+        model.toggleSlider(.volume)
+        model.setMenuOpen(true)
+        #expect(model.openSlider == nil)
+        model.setMenuOpen(false)
+
+        model.toggleSlider(.brightness)
+        model.beginScrub()
+        #expect(model.openSlider == nil)
+    }
+
+    @Test func aFingerOnASliderKeepsTheControlsUp() {
+        let model = playingModel()
+        model.toggleSlider(.brightness)
+        model.setSliderTouched(true)
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(model.isVisible)
+        #expect(model.openSlider == .brightness)
+        model.setSliderTouched(false)
+        model.quietDelayElapsed(for: model.activityID)
+        #expect(!model.isVisible)
+    }
+
+    @Test func anotherTitleStartsWithTheSlidersClosed() {
+        let model = playingModel()
+        model.toggleSlider(.volume)
+        model.streamWillLoad(continuesPlayback: false, startMs: 0, durationMs: 0)
+        #expect(model.openSlider == nil)
+    }
+
+    @Test func lockingClosesAnOpenSlider() {
+        let model = playingModel()
+        model.toggleSlider(.volume)
+        model.lock()
+        #expect(model.openSlider == nil)
+    }
+
     // MARK: Scrubbing
 
     @Test func theShownTimeFollowsTheFingerWhileScrubbing() {

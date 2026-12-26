@@ -16,6 +16,9 @@ final class AVPlayerHostController {
     let player: AVPlayer
     let playerView = PlayerLayerView()
     let controls = PlayerControlsModel()
+    // Lives here, not in the controls, so the brightness the viewer set carries over to the
+    // next episode.
+    let brightness = ScreenBrightnessSession()
 
     private weak var coordinator: CinemaPlayerCoordinator?
     private let audio = AudioTrackSelector()
