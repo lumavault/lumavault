@@ -1,14 +1,38 @@
 import * as React from 'react'
+import { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { CastIcon, SkipForwardIcon } from 'lucide-react'
+import { toast } from 'sonner'
 
 import { CastButton } from './cast-button'
+import { tvQualityTiers } from './cast-media'
+import {
+  activeFullSubtitles,
+  activeTvAudioIndex,
+  activeTvSubtitleId,
+  chooseTvAudio,
+  chooseTvSubtitles,
+  toggleTvSubtitles,
+  tvAudioTracks,
+  tvSubtitleTracks,
+  type TvTrack,
+} from './cast-tracks'
 import { ControlButton } from './control-button'
 import { usePlayerShortcuts } from './media-actions'
 import type { ProgressReport } from './player'
-import { TransportControls } from './player-controls'
+import { AudioMenu, TransportControls } from './player-controls'
 import { PlayerBackButton } from './player-message'
+import { QualityMenu } from './quality-menu'
+import { effectiveCap } from './quality-prefs'
 import { SeekBar } from './seek-bar'
-import { castTarget, useTvPlayback } from './use-cast'
+import { SubtitleMenu } from './subtitle-menu'
+import {
+  castTarget,
+  recastTitle,
+  setCastTracks,
+  useCast,
+  useTvPlayback,
+  type CastPlaybackRequest,
+} from './use-cast'
 import { useCastProgress } from './use-cast-progress'
 
 function noActivity() {}
@@ -22,6 +46,11 @@ export function CastPanel({
   castKey,
   onReportProgress,
   onPlayNext,
+  titleKey,
+  qualityTiers,
+  qualityCap,
+  onCastPlayback,
+  onQualityChange,
 }: {
   deviceName: string
   // What is playing, read out as the page's heading.
@@ -33,10 +62,34 @@ export function CastPanel({
   onReportProgress: (report: ProgressReport) => void
   // Plays the next episode; unset for a movie and for the last episode.
   onPlayNext: (() => void) | undefined
+  // Movie or series an audio switch is remembered for; empty remembers nothing.
+  titleKey: string
+  // Qualities the title has, highest first.
+  qualityTiers: readonly QualityTier[]
+  // The viewer's quality cap, which the TV's stream was asked for.
+  qualityCap: QualityTier
+  onCastPlayback: CastPlaybackRequest | undefined
+  // Told once the TV plays the title up to a new cap.
+  onQualityChange: (cap: QualityTier) => void
 }) {
   const tv = useTvPlayback(castKey)
+  const { abilities } = useCast()
   useCastProgress(tv, onReportProgress)
-  usePlayerShortcuts(castTarget, noActivity)
+
+  const { tracks } = tv
+  const audioTracks = React.useMemo(() => tvAudioTracks(tracks), [tracks])
+  const subtitleTracks = React.useMemo(() => tvSubtitleTracks(tracks), [tracks])
+  // The full subtitle track last shown, which the C key brings back as it does in the browser.
+  const lastSubtitlesRef = React.useRef<TvTrack | null>(null)
+  lastSubtitlesRef.current =
+    activeFullSubtitles(tracks) ?? lastSubtitlesRef.current
+  usePlayerShortcuts(
+    castTarget,
+    noActivity,
+    tracks.text.length > 0
+      ? () => setCastTracks(toggleTvSubtitles(tracks, lastSubtitlesRef.current))
+      : undefined,
+  )
 
   // The TV says when an episode is over, so the next one starts without a timer of this page's,
   // which Chrome slows down in a tab left in the background.
@@ -47,6 +100,24 @@ export function CastPanel({
       onPlayNextRef.current?.()
     }
   }, [tv.ended])
+
+  const tiers = tvQualityTiers(qualityTiers, abilities)
+  const [changingQuality, setChangingQuality] = React.useState(false)
+  // Loads the title again on the TV at the same position, from a playlist for the new cap.
+  const changeQuality = async (cap: QualityTier) => {
+    // The menu also reports a click on the choice already made.
+    if (cap === effectiveCap(qualityCap, tiers) || changingQuality) {
+      return
+    }
+    setChangingQuality(true)
+    const result = await recastTitle(castKey, onCastPlayback, cap, qualityCap)
+    setChangingQuality(false)
+    if (result === 'loaded') {
+      onQualityChange(cap)
+    } else if (result !== 'stale') {
+      toast.error("Couldn't change the quality")
+    }
+  }
 
   return (
     <main className="relative flex h-svh w-full flex-col bg-black">
@@ -87,6 +158,32 @@ export function CastPanel({
               <SkipForwardIcon className="fill-current" />
             </ControlButton>
           ) : null}
+          <SubtitleMenu
+            tracks={subtitleTracks}
+            activeTrackId={activeTvSubtitleId(tracks)}
+            onSelectTrack={(trackId) =>
+              setCastTracks(chooseTvSubtitles(tracks, trackId))
+            }
+          />
+          <AudioMenu
+            tracks={audioTracks}
+            activeIndex={activeTvAudioIndex(tracks)}
+            onSelect={(id) => {
+              const activeIds = chooseTvAudio(tracks, id, titleKey)
+              if (activeIds) setCastTracks(activeIds)
+            }}
+          />
+          <QualityMenu
+            quality={{
+              tiers,
+              cap: qualityCap,
+              // The TV does not say which size it plays.
+              playing: QualityTier.QUALITY_TIER_UNSPECIFIED,
+              // The title is loaded again where the TV is, which needs it loaded now.
+              disabled: changingQuality || !tv.loaded,
+              onSelect: (cap) => void changeQuality(cap),
+            }}
+          />
         </div>
       </div>
     </main>

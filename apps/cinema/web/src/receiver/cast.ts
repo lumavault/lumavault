@@ -10,7 +10,10 @@ export interface CastLibrary {
 }
 
 export type CastReceiverContext = framework.CastReceiverContext
+export type PlayerManager = framework.PlayerManager
 export type LoadRequestData = framework.messages.LoadRequestData
+export type ReceiverTrack = framework.messages.Track
+export type TextTrackStyle = framework.messages.TextTrackStyle
 export type CustomMessage = framework.system.Message
 export type CastDebugLogger = debug.CastDebugLogger
 
