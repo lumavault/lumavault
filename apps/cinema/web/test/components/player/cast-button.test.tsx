@@ -80,14 +80,14 @@ describe('Cast button', () => {
     )
   })
 
-  it('lights up once a TV is connected and leaves the browser playing', async () => {
+  it('lights up once a TV is connected', async () => {
     const { button, video } = await openMovieWithCast()
 
     fireEvent.click(button)
     const tv = sender.pickTv('Living Room TV')
 
     await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'))
-    // Nothing is sent to the TV but the question about what it plays.
+    // Until the TV says what it plays, nothing is sent to it but that question.
     expect(tv.sent).toEqual([{ type: 'getAbilities' }])
     expect(video).toBeInTheDocument()
   })

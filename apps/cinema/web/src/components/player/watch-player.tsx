@@ -20,7 +20,11 @@ import {
 import { useNavigate } from '@tanstack/react-router'
 import { episodeCode } from '#/lib/format'
 
-import { detectPlaybackCapabilities } from './capabilities'
+import {
+  detectPlaybackCapabilities,
+  type PlaybackCapabilitiesInit,
+} from './capabilities'
+import type { CastTitle } from './cast-media'
 import { NO_PLAYABLE_SOURCE_MESSAGES } from './constants'
 import {
   Player,
@@ -82,6 +86,25 @@ export function toRefreshedPlayback(
     audioTracks: playback.audioTracks,
     qualityTiers: playback.qualityTiers,
     fileId: playback.mediaFileId,
+  }
+}
+
+// What a TV shows while it loads and when paused. A reply with no link has nothing to show.
+function toCastTitle(playback: GetPlaybackResponse): CastTitle | null {
+  const source = playback.sources[0]
+  if (!source) {
+    return null
+  }
+  const playing = nowPlayingOf(playback)
+  return {
+    url: source.url,
+    title: playing?.title ?? '',
+    subtitle: playing?.detail,
+    imageUrl:
+      playback.movie?.posterUrl ||
+      playback.series?.posterUrl ||
+      playback.episode?.stillUrl ||
+      undefined,
   }
 }
 
@@ -172,6 +195,24 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
     return fresh
   }
 
+  // Asks again with what the TV plays. The reply is not kept, so the browser's own links stay.
+  const castPlayback = async (
+    capabilities: PlaybackCapabilitiesInit,
+  ): Promise<CastTitle | null> => {
+    const client = createClient(CinemaService, transport)
+    try {
+      return toCastTitle(
+        await client.getPlayback({ target: { target }, capabilities }),
+      )
+    } catch (error) {
+      // The server has no version of the title this TV plays.
+      if (noPlayableSourceReason(error) !== undefined) {
+        return null
+      }
+      throw error
+    }
+  }
+
   const checkFile = async () => {
     const client = createClient(CinemaService, transport)
     return (await client.getPlaybackFile({ target: { target } })).mediaFileId
@@ -191,6 +232,8 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
       onRefreshPlayback={refreshPlayback}
       fileId={latest.mediaFileId}
       onCheckFile={checkFile}
+      castKey={`${target.case}:${target.value}`}
+      onCastPlayback={castPlayback}
       nowPlaying={nowPlayingOf(latest)}
       nextEpisode={nextEpisode}
       onPlayNext={
