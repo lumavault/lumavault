@@ -430,6 +430,86 @@ The first prints the `lan-storage` address, and the second prints `200`.
 The Apple TV can only have one DNS server. When the NAS is off, it loses the internet too: set
 Configure DNS back to Automatic until the NAS is back.
 
+## Turn on Chromecast
+
+Viewers can send a library title from the Cinema web player in Chrome to a TV with Chromecast.
+The TV plays it in a receiver, a web page it opens from
+`https://cinema.<your domain>/receiver.html`. A TV only opens a receiver that is registered with
+Google, so Chromecast is off, and the player shows no Cast button, until you register yours and
+put its application ID in `.env`.
+
+Casting works from Chrome on a computer or an Android phone, on the same Wi-Fi network as the
+TV. Chrome on an iPhone cannot cast. A cast stream always travels through the tunnel, also at
+home, so it is limited by your internet upload speed.
+
+### 1. Register the receiver
+
+1. Open the [Google Cast SDK Developer Console](https://cast.google.com/publish) and sign in
+   with a Google account. Google charges 5 USD once to register the account and does not refund
+   it. The account's email cannot be changed later.
+2. Click "Add New Application" and choose "Custom Receiver".
+3. Enter a name, such as `LumaVault Cinema`, and the URL
+   `https://cinema.<your domain>/receiver.html`. Leave "Supports relay casting" and "Supports
+   casting to audio-only devices" unchecked.
+4. Click "Save". The next page shows the application ID. Note it down, then click "Done".
+
+### 2. Add your TV
+
+Until you publish the receiver, it opens only on the devices you add in the console.
+
+1. Find the TV's Cast serial number. A TV with Chromecast built in, such as an Android TV, has
+   several serial numbers, and the console needs this one. Open the console in Chrome on a
+   computer on the TV's Wi-Fi network, click Chrome's Cast button, choose "Cast tab" and pick
+   the TV. The TV shows the number and reads it aloud, so you can tell a zero from the letter O.
+2. In the console, click "Add New Device". Enter the serial number and a description, which is
+   only a name for you, and click "OK".
+3. Wait fifteen minutes. The device's status then reads "Ready for Testing".
+4. Restart the TV: unplug its power cable, then plug it back in.
+
+If casting the console does not work, turn on developer mode on the TV instead: go to Settings,
+System, About, and press "Android TV OS build" several times. The number is then under Settings,
+Device Preferences, Google Cast, or under Settings, System, Cast, depending on the model.
+
+A factory reset gives the TV a new Cast serial number. Add the new number in the console and go
+through the wait and the restart again.
+
+### 3. Set the application ID
+
+Set `LUMAVAULT_CAST_APP_ID` in `.env` to the application ID, then run:
+
+```bash
+docker compose up -d
+```
+
+The web container restarts with the new setting and hands the ID to the Cinema web app. To
+check, open `https://cinema.<your domain>/config.js`: it lists the ID as `castAppId`. Then open
+a title in Chrome, and the player shows a Cast button.
+
+To turn Chromecast off again, empty the setting and run the same command.
+
+### 4. Let other people cast
+
+An unpublished receiver does not open on a TV you have not added. So each beta tester needs one
+of two things:
+
+- Their own TV added in your console, as in step 2. They cannot sign in to your console, so they
+  read the Cast serial number from their TV's settings in developer mode and send it to you.
+  After you add it, they wait the fifteen minutes and restart the TV.
+- A published receiver. Publishing makes it open on every Cast device, so nobody's TV has to be
+  added.
+
+To publish, open the application in the console with "Edit" and fill in everything Google asks
+for there, such as the title, the description, the category and the icon. Google publishes
+nothing while any of it is missing. You can choose not to list the receiver on Google's app
+page. Then click "Publish", check the preview, and click "Publish" again. A published receiver
+must be served over HTTPS, which the Cinema web address already is.
+
+Publishing does not open your library. The receiver plays only the links a signed-in viewer
+sends it from the player.
+
+Any later change in the console, such as a new receiver URL after you move to another domain,
+takes effect only once you publish again.
+
 ## Reach the NAS from anywhere
 
 The tunnel only carries the web apps. To sign in over SSH when you are away from home, for
