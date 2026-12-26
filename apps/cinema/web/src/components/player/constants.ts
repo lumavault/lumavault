@@ -132,3 +132,10 @@ export const NO_PLAYABLE_SOURCE_MESSAGES: Record<
   [NoPlayableSourceReason.APPLE_DEVICES_ONLY]:
     'This title plays only in the Cinema app on Apple devices.',
 }
+
+// Google's Web Sender library with its Cast framework, as Google's integration guide gives it.
+export const CAST_SENDER_SCRIPT_URL =
+  'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1'
+
+// A page address with this query parameter asks the TV for its debug overlay on connect.
+export const CAST_DEBUG_PARAM = 'castDebug'
