@@ -59,6 +59,9 @@ export interface CastTitle {
   // The line under the title, such as the episode.
   subtitle?: string
   imageUrl?: string
+  // The signed link the receiver saves the viewer's watch progress to. It reaches the receiver
+  // over the message channel, never in the load, which every page connected to the TV can read.
+  progressUrl: string
 }
 
 // Where and how a title starts on the TV.

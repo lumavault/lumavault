@@ -1,4 +1,8 @@
-import { FORCED_NAME, FORCED_SUBTITLE_ROLE } from './constants'
+import {
+  FORCED_NAME,
+  FORCED_SUBTITLE_ROLE,
+  PROGRESS_LINK_PATTERN,
+} from './constants'
 
 // The one custom Cast message channel between a sender and the receiver page. Both sides import
 // these shapes. Every message is a JSON object with a type.
@@ -20,19 +24,33 @@ export type SenderMessage =
   | { type: 'getAbilities' }
   // Shows or hides the debug overlay on the TV.
   | { type: 'setDebug'; enabled: boolean }
+  // Hands over the signed link the receiver saves watch progress to for one title, named by the
+  // key the title is loaded under. The link lets its holder save a position for one viewer, so
+  // it travels here and never in the media details, which every connected sender can read.
+  | { type: 'setProgressLink'; key: string; url: string }
 
-export type ReceiverMessage = {
-  type: 'abilities'
-  abilities: ReceiverAbilities
-}
+export type ReceiverMessage =
+  | { type: 'abilities'; abilities: ReceiverAbilities }
+  // Whether the receiver saves watch progress for a title through the link a sender gave it.
+  // Only that sender is told, after the first post through its link and on every change after.
+  | { type: 'progress'; key: string; saving: boolean }
 
 // Any sender connected to the TV can write to the channel, so a message is checked before use.
 export function parseSenderMessage(data: unknown): SenderMessage | null {
   if (typeof data !== 'object' || data === null) return null
-  const message = data as { type?: unknown; enabled?: unknown }
+  const message = data as Record<string, unknown>
   if (message.type === 'getAbilities') return { type: 'getAbilities' }
   if (message.type === 'setDebug' && typeof message.enabled === 'boolean') {
     return { type: 'setDebug', enabled: message.enabled }
+  }
+  if (
+    message.type === 'setProgressLink' &&
+    typeof message.key === 'string' &&
+    message.key !== '' &&
+    typeof message.url === 'string' &&
+    PROGRESS_LINK_PATTERN.test(message.url)
+  ) {
+    return { type: 'setProgressLink', key: message.key, url: message.url }
   }
   return null
 }

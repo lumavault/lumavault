@@ -23,6 +23,9 @@ export interface CastState {
   // What the connected TV plays. Null until the TV answers, or is given up on and taken to
   // play what every Chromecast plays.
   abilities: ReceiverAbilities | null
+  // The title the receiver saves watch progress for through the link this page gave it, by the
+  // key it is loaded under. Empty while it saves for none, and the browser then saves itself.
+  savingKey: string
 }
 
 export const CAST_OFF: CastState = {
@@ -31,6 +34,7 @@ export const CAST_OFF: CastState = {
   joined: false,
   deviceName: '',
   abilities: null,
+  savingKey: '',
 }
 
 export interface CastConnection {
@@ -40,17 +44,23 @@ export interface CastConnection {
   session: () => CastSession | null
 }
 
+// A message from the receiver as an object, empty for anything that is not one.
+function parseObject(message: string): Record<string, unknown> {
+  try {
+    const data: unknown = JSON.parse(message)
+    if (typeof data === 'object' && data !== null) {
+      return data as Record<string, unknown>
+    }
+  } catch {
+    // Not JSON.
+  }
+  return {}
+}
+
 // The abilities in a message from the receiver, or null for anything else. An older receiver
 // page may still be open on the TV, so the shape is checked before use.
 export function parseAbilities(message: string): ReceiverAbilities | null {
-  let data: unknown
-  try {
-    data = JSON.parse(message)
-  } catch {
-    return null
-  }
-  if (typeof data !== 'object' || data === null) return null
-  const { type, abilities } = data as { type?: unknown; abilities?: unknown }
+  const { type, abilities } = parseObject(message)
   if (type !== 'abilities' || typeof abilities !== 'object' || !abilities) {
     return null
   }
@@ -67,6 +77,21 @@ export function parseAbilities(message: string): ReceiverAbilities | null {
     return null
   }
   return { videoCodecs, hdr, dolbyVision, maxWidth, maxHeight }
+}
+
+// The receiver's word on whether it saves watch progress for a title, or null for anything else.
+export function parseProgress(
+  message: string,
+): { key: string; saving: boolean } | null {
+  const { type, key, saving } = parseObject(message)
+  if (
+    type !== 'progress' ||
+    typeof key !== 'string' ||
+    typeof saving !== 'boolean'
+  ) {
+    return null
+  }
+  return { key, saving }
 }
 
 // Google documents the name as URI-escaped. A name that is not valid escaping is used as it is.
@@ -113,11 +138,18 @@ export function watchCast(
     session.addMessageListener(
       CAST_MESSAGE_NAMESPACE,
       (_namespace, message) => {
-        const abilities = parseAbilities(message)
         // An answer can still arrive from a TV the viewer has already left.
-        if (abilities && connected === session) {
+        if (connected !== session) return
+        const abilities = parseAbilities(message)
+        if (abilities) {
           stopAsking()
           update({ abilities })
+        }
+        const progress = parseProgress(message)
+        if (progress?.saving) {
+          update({ savingKey: progress.key })
+        } else if (progress && progress.key === state.savingKey) {
+          update({ savingKey: '' })
         }
       },
     )
@@ -126,6 +158,7 @@ export function watchCast(
       joined,
       deviceName: deviceNameOf(session),
       abilities: null,
+      savingKey: '',
     })
     send(session, { type: 'getAbilities' })
     // A receiver that has only just started may not be listening yet, so the question is asked
@@ -147,7 +180,13 @@ export function watchCast(
   const disconnect = () => {
     stopAsking()
     connected = null
-    update({ connected: false, joined: false, deviceName: '', abilities: null })
+    update({
+      connected: false,
+      joined: false,
+      deviceName: '',
+      abilities: null,
+      savingKey: '',
+    })
   }
 
   context.setOptions({

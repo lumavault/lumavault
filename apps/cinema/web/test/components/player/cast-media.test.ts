@@ -110,6 +110,9 @@ describe('tvQualityTiers', () => {
   })
 })
 
+const PROGRESS_LINK =
+  'https://api.test/api/cinema/progress/episode/e2?viewer=u1&exp=1&sig=s'
+
 describe('loadOnTv', () => {
   it('loads the link at the position with the title, the line under it and the artwork', async () => {
     const sender = fakeCastSender()
@@ -124,6 +127,7 @@ describe('loadOnTv', () => {
         title: 'Andor',
         subtitle: 'S1 E2 That Would Be Me',
         imageUrl: 'https://art.test/s1/poster',
+        progressUrl: PROGRESS_LINK,
       },
       { seconds: 42, tracks: NO_CHOICE },
     )
@@ -143,6 +147,8 @@ describe('loadOnTv', () => {
         },
       },
     })
+    // Every page connected to the TV can read a load, and the link saves for one viewer.
+    expect(JSON.stringify(tv.loads[0])).not.toContain('progress')
   })
 
   it('leaves out the line and the artwork a title does not have', async () => {
@@ -153,7 +159,7 @@ describe('loadOnTv', () => {
       sender.library,
       tv as unknown as CastSession,
       'movieId:m1',
-      { url: 'https://api.test/master.m3u8', title: 'Dune' },
+      { url: 'https://api.test/master.m3u8', title: 'Dune', progressUrl: '' },
       { seconds: 0, tracks: NO_CHOICE },
     )
 
@@ -175,7 +181,7 @@ describe('loadOnTv', () => {
       sender.library,
       tv as unknown as CastSession,
       'movieId:m1',
-      { url: 'https://api.test/master.m3u8', title: 'Dune' },
+      { url: 'https://api.test/master.m3u8', title: 'Dune', progressUrl: '' },
       { seconds: 30, tracks },
     )
 
@@ -191,7 +197,7 @@ describe('loadOnTv', () => {
       sender.library,
       tv as unknown as CastSession,
       'movieId:m1',
-      { url: 'https://api.test/master.m3u8', title: 'Dune' },
+      { url: 'https://api.test/master.m3u8', title: 'Dune', progressUrl: '' },
       { seconds: 30, tracks: NO_CHOICE, paused: true },
     )
 
@@ -209,7 +215,7 @@ describe('loadOnTv', () => {
         sender.library,
         tv as unknown as CastSession,
         'movieId:m1',
-        { url: 'https://api.test/master.m3u8', title: 'Dune' },
+        { url: 'https://api.test/master.m3u8', title: 'Dune', progressUrl: '' },
         { seconds: 0, tracks: NO_CHOICE },
       ),
     ).rejects.toBe('load_media_failed')

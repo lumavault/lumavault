@@ -155,6 +155,11 @@ export const CAST_FALLBACK_ABILITIES: ReceiverAbilities = {
   maxHeight: 1080,
 }
 
+// A playing TV is heard from every second, and Chrome lets a tab left in the background hear
+// once a minute. A last word older than this means the page itself was asleep, as on a laptop
+// with its lid closed, and the TV has moved on since.
+export const CAST_ASLEEP_AFTER_MS = 120_000
+
 // Audio codecs asked for on a TV's behalf. Naming a Dolby codec would list the surround group,
 // which a Chromecast only passes through.
 export const CAST_AUDIO_CODECS = ['aac']
