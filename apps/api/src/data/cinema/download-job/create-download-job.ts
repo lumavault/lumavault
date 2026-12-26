@@ -1,5 +1,6 @@
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
+import { sql } from 'drizzle-orm'
 
 import type { DownloadJobRow, NewDownloadJob } from './types.js'
 
@@ -34,6 +35,10 @@ export async function createDownloadJobIfNoneActive(
       candidates: input.candidates ?? null,
       targetPreset: input.targetPreset ?? null,
       releaseAt: input.releaseAt ?? null,
+      // The database clock, as the column default uses; undefined keeps that default.
+      createdAt: input.queueDelayMs
+        ? sql`now() + ${input.queueDelayMs} * interval '1 millisecond'`
+        : undefined,
       // A job queued before its release is not ranked until then.
       nextRankAt: input.releaseAt ?? null,
     })

@@ -71,6 +71,11 @@ export interface NewDownloadJob {
   whenAudioMissing?: MissingAudioValue
   /** When sources may first be asked, from the episode's air date; omitted for a movie or no date. */
   releaseAt?: Date | null
+  /**
+   * Added to the job's created time, so jobs queued in one transaction, which would share it,
+   * are claimed in the order of their delays within a priority; omitted for no delay.
+   */
+  queueDelayMs?: number
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */
   candidates?: StoredCandidate[]
   /** The quality preset the job was ranked for; omitted for the candidate worker to set. */

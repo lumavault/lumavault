@@ -53,8 +53,8 @@ export const STORED_FILE_GONE_ERROR = 'the stored file is gone'
 // Playing a library episode auto-queues this many aired episodes after it.
 export const AUTO_QUEUE_EPISODES_AHEAD = 3
 
-// Saving a series to My List auto-queues this many aired episodes from its start, and as many
-// again after the last episode the viewer watched.
+// Saving a series to My List auto-queues this many aired episodes from its start, as many again
+// after the last episode the viewer watched, and as many from the start of the airing season.
 export const MY_LIST_EPISODES_QUEUED = 3
 
 // A viewer's Requests page keeps finished requests this long after their job ends.
