@@ -133,15 +133,20 @@ function audioGroups(
   ]
 }
 
-function signature(
+/**
+ * Signs a link's path, expiry and one optional parameter. Each kind of link has its own context,
+ * so a signature made for one kind never verifies as another's.
+ */
+export function linkSignature(
+  context: string,
   secret: string,
   relPath: string,
   exp: string,
-  player?: string,
+  param?: string,
 ): string {
-  const signed = [HLS_SIGNATURE_CONTEXT, relPath, exp]
-  if (player !== undefined) {
-    signed.push(player)
+  const signed = [context, relPath, exp]
+  if (param !== undefined) {
+    signed.push(param)
   }
   return createHmac('sha256', secret)
     .update(signed.join('\n'))
@@ -159,7 +164,13 @@ function signHlsPath(
   const query = new URLSearchParams({
     ...(player !== undefined && { [HLS_PLAYER_PARAM]: player }),
     [HLS_EXPIRES_PARAM]: exp,
-    [HLS_SIGNATURE_PARAM]: signature(secret, relPath, exp, player),
+    [HLS_SIGNATURE_PARAM]: linkSignature(
+      HLS_SIGNATURE_CONTEXT,
+      secret,
+      relPath,
+      exp,
+      player,
+    ),
   })
   return `${apiUrl}${CINEMA_HLS_PATH}${relPath}?${query}`
 }
@@ -174,14 +185,15 @@ function decodePlayer(param: string): MasterPlayer | ChosenVideo {
     MasterPlayer | ChosenVideo
 }
 
-// The link's expiry in epoch seconds when it is authentic and current, else the status to return.
-function verifyHlsQuery(
+/** The link's expiry in epoch seconds when it is authentic and current, else the status to return. */
+export function verifyLinkQuery(
+  context: string,
   secret: string,
   relPath: string,
   expParam: string | undefined,
   sigParam: string | undefined,
   nowSeconds: number,
-  playerParam?: string,
+  param?: string,
 ): { exp: number } | { status: 401 | 403 } {
   if (!expParam || !sigParam) {
     return { status: 401 }
@@ -190,7 +202,7 @@ function verifyHlsQuery(
     return { status: 403 }
   }
   const expected = Buffer.from(
-    signature(secret, relPath, expParam, playerParam),
+    linkSignature(context, secret, relPath, expParam, param),
   )
   const actual = Buffer.from(sigParam)
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
@@ -202,6 +214,8 @@ function verifyHlsQuery(
   }
   return { exp }
 }
+
+const verifyHlsQuery = verifyLinkQuery.bind(null, HLS_SIGNATURE_CONTEXT)
 
 function quoted(value: string): string {
   return `"${value.replace(/["\r\n]/g, '')}"`

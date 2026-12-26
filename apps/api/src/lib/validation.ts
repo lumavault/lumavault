@@ -158,6 +158,25 @@ export const watchedAtSchema = z
   .date('watched_at must be a valid time')
   .min(new Date(0), 'watched_at must not be before 1970')
 
+function millisecondsSchema(field: string) {
+  return z
+    .number({ error: `${field} must be a whole number` })
+    .int(`${field} must be a whole number`)
+    .min(0, `${field} must be non-negative`)
+}
+
+/**
+ * The JSON body a signed progress link accepts: a position and a length in whole milliseconds.
+ * Keys it does not know are dropped, so a newer player can send more.
+ */
+export const progressLinkBodySchema = z.object(
+  {
+    positionMs: millisecondsSchema('positionMs'),
+    durationMs: millisecondsSchema('durationMs'),
+  },
+  { error: 'body must be a JSON object' },
+)
+
 /** Parses value with schema or throws an InvalidArgument ConnectError. */
 export function parseInput<T extends z.ZodType>(
   schema: T,
