@@ -105,10 +105,11 @@ export async function queueNextEpisodes(
 }
 
 /**
- * Auto-queues a title a viewer just saved to My List, low and as Download, when it has no
- * playable file: a released movie, or a series' first aired episodes plus those after the last
- * one the viewer watched. Returns the jobs queued or joined, in title order. Nothing is queued
- * with no enabled source or a full library, and a job the viewer is already on is skipped.
+ * Auto-queues a title a viewer just saved to My List, low and as Download: a released movie
+ * with no playable file, or a series' first aired episodes, those after the last one the viewer
+ * watched and the first of the season now airing, without the episodes already in the library.
+ * Returns the jobs queued or joined, in title order. Nothing is queued with no enabled source
+ * or a full library, and a job the viewer is already on is skipped.
  */
 export async function queueSavedTitle(
   ctx: ModuleContext,
@@ -124,6 +125,6 @@ export async function queueSavedTitle(
   if (!allowed) {
     return []
   }
-  const planned = await planSavedTitle(ctx, title, lastWatched)
+  const planned = await planSavedTitle(ctx, title, userId, lastWatched)
   return queueAutoJobs(ctx, userId, title, planned)
 }

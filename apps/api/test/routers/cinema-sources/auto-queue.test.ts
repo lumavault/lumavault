@@ -15,6 +15,7 @@ import {
 import { HOUSEHOLD_OWNER_ROLE } from '#/auth/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
+import { queueOrder } from '#/data/cinema/download-job/get-download-job.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
@@ -86,10 +87,20 @@ const SEASONS: Record<number, (string | null)[]> = {
 // A show whose first season has one episode, and one with only specials.
 const SHORT_SERIES_TMDB_ID = 2000
 const SPECIALS_SERIES_TMDB_ID = 3000
+// A show airing its third season with a fourth announced, and one airing with an undated episode.
+const AIRING_SERIES_TMDB_ID = 4000
+const UNDATED_SERIES_TMDB_ID = 5000
 const SERIES_SEASONS: Record<number, Record<number, (string | null)[]>> = {
   [SERIES_TMDB_ID]: SEASONS,
   [SHORT_SERIES_TMDB_ID]: { 1: [AIRED], 2: [AIRED, AIRED, AIRED] },
   [SPECIALS_SERIES_TMDB_ID]: { 0: [AIRED, AIRED] },
+  [AIRING_SERIES_TMDB_ID]: {
+    1: [AIRED, AIRED, AIRED, AIRED],
+    2: [AIRED, AIRED, AIRED, AIRED, AIRED],
+    3: [AIRED, AIRED, UNAIRED, UNAIRED],
+    4: [UNAIRED],
+  },
+  [UNDATED_SERIES_TMDB_ID]: { 1: [AIRED, null, UNAIRED, UNAIRED] },
 }
 const MOVIE_TMDB_ID = 603
 const UNRELEASED_MOVIE_TMDB_ID = 604
@@ -168,10 +179,11 @@ async function makeCinemaViewer(email: string): Promise<TestUser> {
 async function addEpisodeToLibrary(
   seasonNumber: number,
   episodeNumber: number,
+  tmdbSeriesId = SERIES_TMDB_ID,
 ): Promise<string> {
   const [series] = await ctx.db
     .insert(cinemaSeries)
-    .values({ tmdbId: SERIES_TMDB_ID, title: 'Breaking Bad', overview: '' })
+    .values({ tmdbId: tmdbSeriesId, title: 'Breaking Bad', overview: '' })
     .onConflictDoUpdate({
       target: cinemaSeries.tmdbId,
       set: { title: 'Breaking Bad' },
@@ -676,6 +688,15 @@ describe('queueing a title saved to My List', () => {
       .sort()
   }
 
+  // Jobs in the order the downloader claims them.
+  async function claimOrder() {
+    const rows = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .orderBy(...queueOrder())
+    return rows.map((j) => `S${j.seasonNumber}E${j.episodeNumber}`)
+  }
+
   // Adds an episode the viewer watched, with no file, as if eviction removed it.
   async function addWatchedEpisode(
     account: TestUser,
@@ -683,8 +704,13 @@ describe('queueing a title saved to My List', () => {
     episodeNumber: number,
     updatedAt: Date,
     finished = true,
+    tmdbSeriesId = SERIES_TMDB_ID,
   ) {
-    const episodeId = await addEpisodeToLibrary(seasonNumber, episodeNumber)
+    const episodeId = await addEpisodeToLibrary(
+      seasonNumber,
+      episodeNumber,
+      tmdbSeriesId,
+    )
     await ctx.db
       .delete(cinemaMediaFiles)
       .where(eq(cinemaMediaFiles.episodeId, episodeId))
@@ -722,14 +748,21 @@ describe('queueing a title saved to My List', () => {
     expect(ids.movieTmdbIds).toEqual([UNRELEASED_MOVIE_TMDB_ID])
   })
 
-  it("queues a show's first three aired episodes in its main audio", async () => {
+  it("queues a show's and its airing season's first three in its main audio", async () => {
     await ctx.db
       .insert(cinemaTitleAudio)
       .values({ kind: 'series', tmdbId: SERIES_TMDB_ID, language: 'hi' })
     await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
 
     const queued = await jobs()
-    expect(await queuedEpisodes()).toEqual(['S1E1', 'S1E2', 'S1E3'])
+    expect(await queuedEpisodes()).toEqual([
+      'S1E1',
+      'S1E2',
+      'S1E3',
+      'S2E1',
+      'S2E2',
+      'S2E3',
+    ])
     expect(
       queued.every(
         (j) =>
@@ -742,6 +775,9 @@ describe('queueing a title saved to My List', () => {
       S1E1: true,
       S1E2: true,
       S1E3: true,
+      S2E1: true,
+      S2E2: true,
+      S2E3: true,
     })
   })
 
@@ -767,6 +803,7 @@ describe('queueing a title saved to My List', () => {
       'S1E5',
       'S2E1',
       'S2E2',
+      'S2E3',
     ])
   })
 
@@ -792,6 +829,7 @@ describe('queueing a title saved to My List', () => {
       'S1E5',
       'S2E1',
       'S2E2',
+      'S2E3',
     ])
   })
 
@@ -808,7 +846,65 @@ describe('queueing a title saved to My List', () => {
       'S1E5',
       'S2E1',
       'S2E2',
+      'S2E3',
     ])
+  })
+
+  it('queues the firsts of each group, then the seconds, then the thirds', async () => {
+    await addWatchedEpisode(
+      alice,
+      2,
+      1,
+      new Date('2026-01-01'),
+      true,
+      AIRING_SERIES_TMDB_ID,
+    )
+    await save(alice, CatalogKind.SERIES, AIRING_SERIES_TMDB_ID)
+
+    expect(await claimOrder()).toEqual([
+      'S1E1',
+      'S2E2',
+      'S3E1',
+      'S1E2',
+      'S2E3',
+      'S3E2',
+      'S1E3',
+      'S2E4',
+      'S3E3',
+    ])
+    const queued = await jobs()
+    expect(queued.every((j) => j.priority === 'low')).toBe(true)
+    // The unaired one waits for its release.
+    expect(
+      queued.find((j) => j.seasonNumber === 3 && j.episodeNumber === 3),
+    ).toMatchObject({ releaseAt: UNAIRED_RELEASE })
+  })
+
+  it('takes the earliest round for an episode in two groups', async () => {
+    await addWatchedEpisode(
+      alice,
+      2,
+      4,
+      new Date('2026-01-01'),
+      true,
+      AIRING_SERIES_TMDB_ID,
+    )
+    await save(alice, CatalogKind.SERIES, AIRING_SERIES_TMDB_ID)
+
+    expect(await claimOrder()).toEqual([
+      'S1E1',
+      'S2E5',
+      'S3E1',
+      'S1E2',
+      'S3E2',
+      'S1E3',
+      'S3E3',
+    ])
+  })
+
+  it('leaves out an airing episode with no air date', async () => {
+    await save(alice, CatalogKind.SERIES, UNDATED_SERIES_TMDB_ID)
+    expect(await queuedEpisodes()).toEqual(['S1E1', 'S1E3'])
   })
 
   it('keeps the save when queueing fails', async () => {
@@ -838,10 +934,11 @@ describe('queueing a title saved to My List', () => {
     expect(await jobs()).toHaveLength(0)
   })
 
-  it('queues nothing for a show with any playable episode', async () => {
-    await addEpisodeToLibrary(2, 1)
-    await save(alice, CatalogKind.SERIES, SERIES_TMDB_ID)
-    expect(await jobs()).toHaveLength(0)
+  it('queues only the episodes a library show lacks', async () => {
+    await addEpisodeToLibrary(1, 1, AIRING_SERIES_TMDB_ID)
+    await addEpisodeToLibrary(3, 1, AIRING_SERIES_TMDB_ID)
+    await save(alice, CatalogKind.SERIES, AIRING_SERIES_TMDB_ID)
+    expect(await claimOrder()).toEqual(['S1E2', 'S3E2', 'S1E3', 'S3E3'])
   })
 
   it('queues only on a new save, and again after a cancel and a fresh save', async () => {
