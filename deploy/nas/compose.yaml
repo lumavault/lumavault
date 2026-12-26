@@ -159,6 +159,8 @@ services:
     logging: *logging
     environment:
       LUMAVAULT_DOMAIN: ${LUMAVAULT_DOMAIN:?set LUMAVAULT_DOMAIN in .env, such as example.com}
+      # Empty leaves Chromecast off in Cinema.
+      LUMAVAULT_CAST_APP_ID: ${LUMAVAULT_CAST_APP_ID:-}
     networks:
       default:
         # Fixed, so the API can trust forwarded addresses from this container alone.
