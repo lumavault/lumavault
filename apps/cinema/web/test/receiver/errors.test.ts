@@ -102,20 +102,33 @@ describe('telling senders why the TV failed', () => {
         error: {
           key: 'movieId:m1',
           phase: 'playing',
-          detail: 'The title ended on an error with no code',
+          detail: 'The title ended on an error',
         },
       },
     ])
   })
 
-  it('says nothing more when the title ends on an error already reported', () => {
+  it('says the title ended on an error after one the player reported long before', () => {
     const cast = startedReceiver()
     cast.plays('movieId:m1', 12, 1800)
-    cast.reportsError({ detailedErrorCode: 102 })
+    cast.reportsError({ detailedErrorCode: 301, severity: 1 })
 
     cast.finishes('ERROR')
 
-    expect(errorsSent(cast)).toHaveLength(1)
+    expect(errorsSent(cast).map(({ data }) => data)).toEqual([
+      {
+        type: 'error',
+        error: { key: 'movieId:m1', phase: 'playing', code: 301, severity: 1 },
+      },
+      {
+        type: 'error',
+        error: {
+          key: 'movieId:m1',
+          phase: 'playing',
+          detail: 'The title ended on an error',
+        },
+      },
+    ])
   })
 
   it.each(['END_OF_STREAM', 'STOPPED', 'INTERRUPTED'])(

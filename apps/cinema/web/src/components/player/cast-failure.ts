@@ -1,10 +1,13 @@
 import type { ReceiverError } from '#/receiver/messages'
 import { toast } from 'sonner'
 
-import { CAST_FAILURE_WINDOW_MS } from './constants'
-
-// One toast for a title the TV cannot play, so a code that arrives after it is added to it.
-const CAST_FAILURE_TOAST_ID = 'cast-failure'
+import {
+  CAST_FAILURE_LATE_MS,
+  CAST_FAILURE_TOAST_ID,
+  CAST_FAILURE_WINDOW_MS,
+  CAST_LOAD_INTERRUPTED_CODE,
+  CAST_RECOVERABLE_SEVERITY,
+} from './constants'
 
 // An error code heard about a title, from the TV's player or from Google's library on this page.
 interface HeardCode {
@@ -17,9 +20,19 @@ interface HeardCode {
 // The codes heard lately, oldest first, and the failure last shown. The TV's own code and the
 // page's word that a title failed travel apart, and either may come first.
 let heard: HeardCode[] = []
-let shown: { key: string; deviceName: string; at: number } | null = null
+let shown: {
+  key: string
+  deviceName: string
+  at: number
+  // The message as last drawn, so a code that changes nothing does not bring back a toast the
+  // viewer closed.
+  text?: string
+} | null = null
 
-const near = (a: number, b: number) => Math.abs(a - b) <= CAST_FAILURE_WINDOW_MS
+// Whether a code heard at one time belongs with a failure shown at another.
+const near = (heardAt: number, shownAt: number) =>
+  heardAt - shownAt <= CAST_FAILURE_LATE_MS &&
+  shownAt - heardAt <= CAST_FAILURE_WINDOW_MS
 
 // The sentence for a title the TV cannot play, with the error codes that say why.
 export function castFailureText(deviceName: string, codes: string[]): string {
@@ -35,18 +48,21 @@ function show(failure: NonNullable<typeof shown>) {
   // The TV's own codes say more than the page's, which only says that the load failed.
   const fromTv = about.filter((each) => each.fromTv)
   const codes = (fromTv.length > 0 ? fromTv : about).map((each) => each.code)
-  toast.error(castFailureText(failure.deviceName, [...new Set(codes)]), {
-    id: CAST_FAILURE_TOAST_ID,
-  })
+  const text = castFailureText(failure.deviceName, [...new Set(codes)])
+  if (text === failure.text) return
+  failure.text = text
+  toast.error(text, { id: CAST_FAILURE_TOAST_ID })
 }
 
-function hear(key: string, code: string, fromTv: boolean) {
+// Notes a code. One that comes just after the failure it explains is added to the message,
+// unless the player recovers from the error, which then explains no failure.
+function hear(key: string, code: string, fromTv: boolean, late = true) {
   const at = Date.now()
   heard = [
-    ...heard.filter((each) => near(each.at, at)),
+    ...heard.filter((each) => at - each.at <= CAST_FAILURE_WINDOW_MS),
     { key, code, fromTv, at },
   ]
-  if (shown && shown.key === key && near(shown.at, at)) show(shown)
+  if (late && shown && shown.key === key && near(at, shown.at)) show(shown)
 }
 
 // Drops what was heard and shown about a title, when it is about to be loaded again. An error
@@ -56,9 +72,14 @@ export function forgetCastFailure(key: string) {
   if (shown?.key === key) shown = null
 }
 
-// Notes an error the TV's player reported. One without a code adds nothing to the message.
+// Notes an error the TV's player reported. One without a code adds nothing to the message, and
+// neither does the code for a load that made way for another.
 export function noteTvError(error: ReceiverError) {
-  if (error.code !== undefined) hear(error.key, String(error.code), true)
+  if (error.code === undefined || error.code === CAST_LOAD_INTERRUPTED_CODE) {
+    return
+  }
+  const recoverable = error.severity === CAST_RECOVERABLE_SEVERITY
+  hear(error.key, String(error.code), true, !recoverable)
 }
 
 // Notes what Google's library on this page rejected a load with, and returns the code in it. Its

@@ -91,5 +91,6 @@ export const PROGRESS_LINK_DEAD_STATUSES = [401, 403, 404]
 export const PROGRESS_LINK_PATTERN = /^https?:\/\//
 
 // The most text of an error's details that is sent to a sender. Google's library gives an
-// object of any size, and a Cast message has a size limit.
-export const ERROR_DETAIL_MAX_LENGTH = 500
+// object of any size, and a Cast message has a size limit. Long enough that a signed link at
+// the front of the details does not push the player's own code out.
+export const ERROR_DETAIL_MAX_LENGTH = 2000

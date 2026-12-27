@@ -34,8 +34,7 @@ export function describeError(error: unknown): string | undefined {
 }
 
 // Tells every connected sender what the player says went wrong, so a failure on a real TV can be
-// read in the browser: each error the player reports, and a title dropped on an error the player
-// never reported.
+// read in the browser: each error the player reports, and a title that ends on an error.
 export function startErrorReports(
   cast: CastLibrary,
   context: CastReceiverContext,
@@ -46,7 +45,7 @@ export function startErrorReports(
   // The title the TV was last asked for.
   let key = ''
   let phase: ReceiverError['phase'] = 'loading'
-  // The error last sent since the last load was asked for, as text. Empty when none was.
+  // The message last sent since the last load was asked for, as text. Empty when none was.
   let told = ''
 
   const tell = (error: ReceiverError) => {
@@ -91,8 +90,10 @@ export function startErrorReports(
     })
   })
   playerManager.addEventListener(EventType.MEDIA_FINISHED, (event) => {
-    if (event.endedReason === EndedReason.ERROR && told === '') {
-      tell({ key, phase, detail: 'The title ended on an error with no code' })
+    // Sent whether or not the player reported an error first: an earlier one may be long past
+    // and recovered from, and this says the title did stop.
+    if (event.endedReason === EndedReason.ERROR) {
+      tell({ key, phase, detail: 'The title ended on an error' })
     }
   })
 }

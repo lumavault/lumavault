@@ -53,7 +53,7 @@ export type ReceiverMessage =
   // Whether the receiver saves watch progress for a title through the link a sender gave it.
   // Only that sender is told, after the first post through its link and on every change after.
   | { type: 'progress'; key: string; saving: boolean }
-  // The player reported an error, or dropped a title on one without reporting it. Every
+  // The player reported an error, or a title ended on one, which comes with no code. Every
   // connected sender is told.
   | { type: 'error'; error: ReceiverError }
   // The answer to setDebug. The problem is why the overlay could not be switched, and is left

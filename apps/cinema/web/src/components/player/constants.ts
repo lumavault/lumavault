@@ -153,8 +153,21 @@ export const CAST_DEBUG_ASKS = 10
 // Starts every line this page writes to the browser console about a cast.
 export const CAST_LOG_TAG = '[cast]'
 
-// Error codes heard this close to a failure, before or after, are shown with it.
+// One toast for a title the TV cannot play, so a code that arrives after it is added to it.
+export const CAST_FAILURE_TOAST_ID = 'cast-failure'
+
+// Error codes heard this long before a failure are shown with it.
 export const CAST_FAILURE_WINDOW_MS = 10_000
+// The TV's code and the page's word that a title failed travel apart, so a code heard this soon
+// after a failure is added to its message. Kept short, so a later load of the title by another
+// page does not bring the message back.
+export const CAST_FAILURE_LATE_MS = 2_000
+
+// Google's code for a load that another load took the place of, which every quality change
+// causes. It says nothing of why a title failed.
+export const CAST_LOAD_INTERRUPTED_CODE = 904
+// Google's severity for an error the player goes on to recover from.
+export const CAST_RECOVERABLE_SEVERITY = 1
 
 // What a TV that never answers is taken to play: H.264 up to 1080p, which every Chromecast decodes.
 export const CAST_FALLBACK_ABILITIES: ReceiverAbilities = {

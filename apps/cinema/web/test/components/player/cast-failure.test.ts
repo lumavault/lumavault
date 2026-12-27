@@ -5,7 +5,10 @@ import {
   noteTvError,
   showCastFailure,
 } from '#/components/player/cast-failure'
-import { CAST_FAILURE_WINDOW_MS } from '#/components/player/constants'
+import {
+  CAST_FAILURE_LATE_MS,
+  CAST_FAILURE_WINDOW_MS,
+} from '#/components/player/constants'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -64,6 +67,15 @@ describe('showCastFailure', () => {
     expect(ids[1]).toBe(ids[0])
   })
 
+  it('draws the message once for a code the TV repeats', () => {
+    showCastFailure('movieId:m1', 'Den TV')
+    noteTvError({ key: 'movieId:m1', phase: 'loading', code: 905 })
+
+    noteTvError({ key: 'movieId:m1', phase: 'loading', code: 905, detail: 'x' })
+
+    expect(shown()).toHaveLength(2)
+  })
+
   it("prefers the TV's codes to the one this page was given", () => {
     expect(noteLoadRefused('movieId:m1', 'load_media_failed')).toBe(
       'load_media_failed',
@@ -98,9 +110,28 @@ describe('showCastFailure', () => {
     expect(shown()).toEqual(["Den TV can't play this title"])
   })
 
+  it('leaves a message alone for an error the player recovers from', () => {
+    showCastFailure('movieId:m1', 'Den TV')
+
+    // Another page loaded the title again, and its player got past an error.
+    noteTvError({ key: 'movieId:m1', phase: 'playing', code: 301, severity: 1 })
+
+    expect(shown()).toEqual(["Den TV can't play this title"])
+  })
+
+  it('never lists the code for a load that made way for another', () => {
+    noteTvError({ key: 'movieId:m1', phase: 'loading', code: 904 })
+    noteTvError({ key: 'movieId:m1', phase: 'loading', code: 905 })
+
+    showCastFailure('movieId:m1', 'Den TV')
+    noteTvError({ key: 'movieId:m1', phase: 'loading', code: 904 })
+
+    expect(shown()).toEqual(["Den TV can't play this title (error 905)"])
+  })
+
   it('leaves a message alone once a code comes too long after it', () => {
     showCastFailure('movieId:m1', 'Den TV')
-    vi.advanceTimersByTime(CAST_FAILURE_WINDOW_MS + 1)
+    vi.advanceTimersByTime(CAST_FAILURE_LATE_MS + 1)
 
     noteTvError({ key: 'movieId:m1', phase: 'loading', code: 905 })
 
