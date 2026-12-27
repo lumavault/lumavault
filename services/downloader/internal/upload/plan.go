@@ -65,8 +65,9 @@ func ChunkSizeFor(sizeBytes int64) int64 {
 }
 
 // PlanFile hashes the file and each chunk in one sequential pass, streaming from disk so
-// multi-gigabyte files never sit in memory.
-func PlanFile(path string) (Plan, error) {
+// multi-gigabyte files never sit in memory. hashed, when set, hears the size of each chunk once
+// it is hashed.
+func PlanFile(path string, hashed func(bytes int64)) (Plan, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Plan{}, err
@@ -90,6 +91,9 @@ func PlanFile(path string) (Plan, error) {
 			return Plan{}, fmt.Errorf("read %s at %d: %w", path, pos, err)
 		}
 		plan.ChunkHashes = append(plan.ChunkHashes, hex.EncodeToString(chunkHash.Sum(nil)))
+		if hashed != nil {
+			hashed(n)
+		}
 	}
 	plan.SHA256Digest = hex.EncodeToString(fileHash.Sum(nil))
 	return plan, nil

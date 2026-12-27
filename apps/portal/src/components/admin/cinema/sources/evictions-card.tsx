@@ -37,7 +37,6 @@ const MISSING_BONUS_REASONS: [EvictionFactorKind, string][] = [
 // A factor left out of the breakdown counts as zero, so this works whether or not zero
 // factors are stored.
 function evictionReasons(eviction: Eviction): string[] {
-  if (eviction.keepScore === undefined) return []
   const valueOf = (kind: EvictionFactorKind) =>
     eviction.factors.find((f) => f.kind === kind)?.value ?? 0
   const reasons: string[] = []
@@ -141,12 +140,7 @@ const COLUMNS: DataTableColumnDef<Eviction>[] = [
       cellClassName: 'lv-num',
       filterVariant: 'number',
     },
-    cell: ({ row }) =>
-      row.original.keepScore === undefined ? (
-        <span className="text-muted-foreground">—</span>
-      ) : (
-        row.original.keepScore.toFixed(2)
-      ),
+    cell: ({ row }) => row.original.keepScore.toFixed(2),
   },
 ]
 
@@ -154,6 +148,9 @@ interface EvictionsCardProps {
   evictions: Eviction[]
   isPending: boolean
   errorMessage: string | undefined
+  /** Search text the server matches against the evicted title. */
+  query: string
+  onQueryChange: (query: string) => void
   hasPrevious: boolean
   nextPageToken: string
   onPrevious: () => void
@@ -164,6 +161,8 @@ export function EvictionsCard({
   evictions,
   isPending,
   errorMessage,
+  query,
+  onQueryChange,
   hasPrevious,
   nextPageToken,
   onPrevious,
@@ -180,36 +179,52 @@ export function EvictionsCard({
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {isPending ? (
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-          </div>
-        ) : errorMessage ? (
-          <StatusAlert variant="destructive" description={errorMessage} />
-        ) : (
-          <DataTable
-            title="Evictions"
-            rowNoun={{ singular: 'eviction', plural: 'evictions' }}
-            columns={COLUMNS}
-            data={evictions}
-            getRowId={(row) => row.id}
-            initialColumnVisibility={HIDDEN_COLUMNS}
-            emptyState={
+        {/* Loading and errors render inside the table, so its search box stays to clear a search. */}
+        <DataTable
+          title="Evictions"
+          rowNoun={{ singular: 'eviction', plural: 'evictions' }}
+          columns={COLUMNS}
+          data={errorMessage ? [] : evictions}
+          getRowId={(row) => row.id}
+          initialColumnVisibility={HIDDEN_COLUMNS}
+          serverSearch={{
+            query,
+            onQueryChange,
+            placeholder: 'Search evicted titles',
+            shortcut: {
+              id: 'admin.cinema.evictions.search',
+              label: 'Search evictions',
+            },
+          }}
+          emptyState={
+            isPending ? (
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-10 w-full" />
+                <Skeleton className="h-10 w-full" />
+              </div>
+            ) : errorMessage ? (
+              <StatusAlert variant="destructive" description={errorMessage} />
+            ) : query ? (
+              <EmptyState
+                icon={<ArchiveIcon />}
+                title="No matching evictions"
+                description={`No evicted title matched "${query}".`}
+              />
+            ) : (
               <EmptyState
                 icon={<ArchiveIcon />}
                 title="Nothing evicted yet."
                 description={`Files are evicted only when a capped library passes ${STORAGE_EVICTION_START_PERCENT}% of its cap.`}
               />
-            }
-            cursorPagination={{
-              hasPrevious,
-              nextPageToken,
-              onPrevious,
-              onNext,
-            }}
-          />
-        )}
+            )
+          }
+          cursorPagination={{
+            hasPrevious,
+            nextPageToken,
+            onPrevious,
+            onNext,
+          }}
+        />
       </CardContent>
     </Card>
   )

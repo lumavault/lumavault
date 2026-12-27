@@ -10,7 +10,6 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import {
   CinemaSourcesService,
   ListMyRequestsResponseSchema,
-  MissingAudio,
   RequestMode,
   RequestStatus,
   ViewerStep,
@@ -48,6 +47,7 @@ import {
   cinemaRequests,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
+import { cinemaTitleAudio } from '#/db/schemas/cinema/title-audio.js'
 import { iamObjectClaims, iamSharedLibraryCaps } from '#/db/schemas/iam.js'
 import type { AddonCandidate, AddonClient } from '#/lib/addons/index.js'
 import {
@@ -55,6 +55,7 @@ import {
   type TmdbEpisodeDetails,
   type TmdbSeasonDetails,
 } from '#/lib/tmdb/index.js'
+import { planRequest } from '#/routers/cinema-sources/request-plan.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import {
@@ -68,11 +69,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { asc, eq, inArray, isNotNull } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
@@ -86,14 +83,17 @@ import {
 } from 'vitest'
 
 const MOVIE_TMDB_ID = 603
+// Movies TMDB knows that are not out yet: one with a future date, one with no date.
+const UPCOMING_MOVIE_TMDB_ID = 604
+const UNDATED_MOVIE_TMDB_ID = 605
 const SERIES_TMDB_ID = 1396
 const AIRED = '2008-01-20'
 const UNAIRED = '2999-01-01'
 
-// Season 1 has three aired episodes; season 2 has two aired and one unaired.
-const SEASONS: Record<number, string[]> = {
+// Season 1 has three aired episodes; season 2 has two aired, one unaired, and one with no date.
+const SEASONS: Record<number, (string | null)[]> = {
   1: [AIRED, AIRED, AIRED],
-  2: [AIRED, AIRED, UNAIRED],
+  2: [AIRED, AIRED, UNAIRED, null],
 }
 
 let database: TestDatabase
@@ -150,7 +150,7 @@ const fakeAddons: AddonClient = {
   },
 }
 
-// A When ready pick stored on a job by hand, standing in for the candidate worker.
+// A Download pick stored on a job by hand, standing in for the candidate worker.
 const WHEN_READY_PICK: StoredCandidate = {
   sourceId: '00000000-0000-4000-8000-000000000001',
   sourceName: 'Test Source',
@@ -257,10 +257,6 @@ function request(
 
 function requestNow(account: TestUser, target: RequestTarget | object) {
   return request(account, target, RequestMode.ASAP)
-}
-
-function requestQuality(account: TestUser, target: RequestTarget | object) {
-  return request(account, target, RequestMode.WAIT_FOR_QUALITY)
 }
 
 async function movieJob() {
@@ -402,12 +398,18 @@ beforeAll(async () => {
       return 'en'
     },
     async getMovie(id: number) {
-      return id === MOVIE_TMDB_ID
+      const releaseDate = {
+        [MOVIE_TMDB_ID]: '1999-03-31',
+        [UPCOMING_MOVIE_TMDB_ID]: UNAIRED,
+        [UNDATED_MOVIE_TMDB_ID]: null,
+      }[id]
+      return releaseDate !== undefined
         ? {
             tmdbId: id,
             title: 'The Matrix',
             overview: '',
             releaseYear: 1999,
+            releaseDate,
             runtimeMinutes: 136,
             posterPath: '/matrix-poster.jpg',
             backdropPath: null,
@@ -452,7 +454,6 @@ beforeAll(async () => {
   }
 
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const modules = await loadModules()
   ctx = createTestContext(database, {
     tmdb,
@@ -482,6 +483,7 @@ afterAll(async () => {
 beforeEach(async () => {
   offered = null
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaTitleAudio)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
   await ctx.db.delete(cinemaSeries)
@@ -625,6 +627,73 @@ describe('RequestTitle', () => {
   it('still queues an unaired episode asked for directly', async () => {
     await request(alice, episodeTarget(2, 3))
     expect(await episodeJobPriorities()).toEqual({ S2E3: 'high' })
+  })
+
+  it('makes an unaired episode wait until the day before its air date', async () => {
+    await request(alice, episodeTarget(2, 3))
+    const [row] = await ctx.db.select().from(cinemaDownloadJobs)
+    const release = new Date('2998-12-31T00:00:00Z')
+    expect(row).toMatchObject({
+      status: 'queued',
+      mode: 'when_ready',
+      releaseAt: release,
+      nextRankAt: release,
+    })
+  })
+
+  it('saves the release time of an aired episode too', async () => {
+    await request(alice, episodeTarget(1, 1))
+    const rows = await ctx.db.select().from(cinemaDownloadJobs)
+    expect(rows.map((r) => r.releaseAt)).toEqual([
+      new Date('2008-01-19T00:00:00Z'),
+      new Date('2008-01-19T00:00:00Z'),
+    ])
+  })
+
+  it('counts an episode as aired from the day before its air date', async () => {
+    const target = {
+      kind: 'season' as const,
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 2,
+    }
+    const release = new Date('2998-12-31T00:00:00Z')
+    const plannedAt = async (now: Date) =>
+      (await planRequest(ctx, target, alice.id, 'when_ready', now)).map(
+        (j) => j.target.kind === 'episode' && j.target.episodeNumber,
+      )
+    expect(await plannedAt(new Date(release.getTime() - 1))).toEqual([1, 2])
+    expect(await plannedAt(release)).toEqual([1, 2, 3])
+  })
+
+  it('refuses a movie that is not out yet, or has no release date', async () => {
+    for (const id of [UPCOMING_MOVIE_TMDB_ID, UNDATED_MOVIE_TMDB_ID]) {
+      const target = { target: { case: 'tmdbMovieId', value: id } }
+      expect(await codeOf(request(alice, target))).toBe(Code.FailedPrecondition)
+      expect(await codeOf(requestNow(alice, target))).toBe(
+        Code.FailedPrecondition,
+      )
+    }
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+  })
+
+  it('refuses a movie dated tomorrow and plans one dated today', async () => {
+    const target = {
+      kind: 'movie' as const,
+      tmdbMovieId: UPCOMING_MOVIE_TMDB_ID,
+    }
+    const plan = (now: Date) =>
+      codeOf(planRequest(ctx, target, alice.id, 'when_ready', now))
+    expect(await plan(new Date('2998-12-31T23:59:59Z'))).toBe(
+      Code.FailedPrecondition,
+    )
+    expect(await plan(new Date('2999-01-01T00:00:00Z'))).toBe('ok')
+  })
+
+  it('refuses an episode with no air date and queues nothing', async () => {
+    expect(await codeOf(request(alice, episodeTarget(2, 4)))).toBe(
+      Code.FailedPrecondition,
+    )
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
   })
 
   it('queues a season low, with the first episode high and the second medium', async () => {
@@ -837,13 +906,11 @@ describe('RequestTitle with an audio language', () => {
     account: TestUser,
     target: RequestTarget | object,
     audioLanguage: string,
-    whenAudioMissing = MissingAudio.UNSPECIFIED,
   ) {
     return sourcesClient(account.headers).requestTitle({
       target: target as RequestTarget,
       mode: RequestMode.ASAP,
       audioLanguage,
-      whenAudioMissing,
     })
   }
 
@@ -856,11 +923,11 @@ describe('RequestTitle with an audio language', () => {
   }
 
   it('creates a job whose task carries the chosen language', async () => {
-    await requestInLanguage(alice, movieTarget, 'hi', MissingAudio.STOP)
+    await requestInLanguage(alice, movieTarget, 'hi')
 
     expect(await movieJob()).toMatchObject({
       audioLanguage: 'hi',
-      whenAudioMissing: 'stop',
+      whenAudioMissing: 'fall_back_to_english',
       audioCheck: true,
     })
     expect(await claimTask()).toMatchObject({
@@ -882,43 +949,109 @@ describe('RequestTitle with an audio language', () => {
     })
   })
 
-  it("keeps the active job's choice when a viewer joins with another one", async () => {
+  it("keeps the active job's language when a viewer joins with another one", async () => {
     await requestInLanguage(alice, movieTarget, 'hi')
-    const joined = await requestInLanguage(
-      bob,
-      movieTarget,
-      'ja',
-      MissingAudio.STOP,
-    )
+    await requestInLanguage(bob, movieTarget, 'ja')
 
     expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(1)
-    expect(await movieJob()).toMatchObject({
-      audioLanguage: 'hi',
-      whenAudioMissing: 'fall_back_to_english',
-    })
-    expect(joined.titles[0]!.audioLanguage).toBe('hi')
-    const { titles } = await sourcesClient(bob.headers).getRequestStatuses({
-      targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
-    })
-    expect(titles[0]!.audioLanguage).toBe('hi')
+    expect(await movieJob()).toMatchObject({ audioLanguage: 'hi' })
     expect((await claimTask()).audioLanguage).toBe('hi')
   })
 
-  it('gives the next episode queued with a request the same choice', async () => {
+  it('gives the next episode queued with a request the same language', async () => {
     await sourcesClient(alice.headers).requestTitle({
       target: episodeTarget(1, 1) as RequestTarget,
       audioLanguage: 'hi',
-      whenAudioMissing: MissingAudio.STOP,
     })
 
     const jobs = await ctx.db.select().from(cinemaDownloadJobs)
     expect(jobs).toHaveLength(2)
     for (const job of jobs) {
-      expect(job).toMatchObject({
-        audioLanguage: 'hi',
-        whenAudioMissing: 'stop',
-      })
+      expect(job).toMatchObject({ audioLanguage: 'hi' })
     }
+  })
+
+  // The language each episode's job downloads in, as "S<season>E<episode>".
+  async function episodeJobLanguages() {
+    const rows = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .where(isNotNull(cinemaDownloadJobs.tmdbSeriesId))
+    return Object.fromEntries(
+      rows.map((r) => [
+        `S${r.seasonNumber}E${r.episodeNumber}`,
+        r.audioLanguage,
+      ]),
+    )
+  }
+
+  it("uses the first viewer's language for another viewer's later episode", async () => {
+    await requestInLanguage(alice, episodeTarget(1, 1), 'hi')
+    // Drop the episode queued alongside, so the next request has to queue it itself.
+    await ctx.db
+      .delete(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.episodeNumber, 2))
+
+    await request(bob, episodeTarget(1, 2))
+    expect(await episodeJobLanguages()).toEqual({
+      S1E1: 'hi',
+      S1E2: 'hi',
+      S1E3: 'hi',
+    })
+  })
+
+  it('saves the language of a season request for the whole show', async () => {
+    await sourcesClient(alice.headers).requestTitle({
+      target: seasonTarget(1) as RequestTarget,
+      audioLanguage: 'hi',
+    })
+    const { titles } = await request(bob, episodeTarget(2, 1))
+    expect(titles.map((t) => t.mainAudioLanguage)).toEqual(['hi', 'hi'])
+    expect(await episodeJobLanguages()).toMatchObject({
+      S1E1: 'hi',
+      S2E1: 'hi',
+      S2E2: 'hi',
+    })
+  })
+
+  it('switches queued episodes to the first language chosen for the show', async () => {
+    await request(alice, seasonTarget(1))
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ status: 'downloading' })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 1))
+
+    await requestInLanguage(bob, episodeTarget(2, 1), 'hi')
+    expect(await episodeJobLanguages()).toEqual({
+      S1E1: null,
+      S1E2: 'hi',
+      S1E3: 'hi',
+      S2E1: 'hi',
+      S2E2: 'hi',
+    })
+
+    await requestInLanguage(alice, episodeTarget(2, 1), 'ja')
+    expect((await episodeJobLanguages()).S1E2).toBe('hi')
+  })
+
+  it('does not replace the saved language when a later request names another', async () => {
+    await requestInLanguage(alice, movieTarget, 'hi')
+    await ctx.db.delete(cinemaDownloadJobs)
+
+    await requestInLanguage(bob, movieTarget, 'ja')
+    expect(await movieJob()).toMatchObject({ audioLanguage: 'hi' })
+    expect(await ctx.db.select().from(cinemaTitleAudio)).toMatchObject([
+      { kind: 'movie', tmdbId: MOVIE_TMDB_ID, language: 'hi' },
+    ])
+  })
+
+  it('saves nothing for a request without a language, so a later one can', async () => {
+    await requestNow(alice, movieTarget)
+    expect(await ctx.db.select().from(cinemaTitleAudio)).toEqual([])
+    await ctx.db.delete(cinemaDownloadJobs)
+
+    await requestInLanguage(bob, movieTarget, 'ja')
+    expect(await movieJob()).toMatchObject({ audioLanguage: 'ja' })
   })
 
   it('rejects a language that is not a lowercase ISO 639-1 code', async () => {
@@ -961,7 +1094,33 @@ describe('RequestTitle with Play now', () => {
     expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
   })
 
-  it('queues the next episode as When ready', async () => {
+  it('rejects an unaired episode and queues nothing', async () => {
+    expect(await codeOf(requestNow(alice, episodeTarget(2, 3)))).toBe(
+      Code.FailedPrecondition,
+    )
+    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
+  })
+
+  it('never raises a job still waiting for its release', async () => {
+    await request(alice, episodeTarget(1, 1))
+    // TMDB moved the air date earlier after the job was queued to wait.
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ releaseAt: new Date('2998-12-31T00:00:00Z') })
+      .where(eq(cinemaDownloadJobs.episodeNumber, 1))
+
+    expect(await codeOf(requestNow(bob, episodeTarget(1, 1)))).toBe(
+      Code.FailedPrecondition,
+    )
+    const [row] = await ctx.db
+      .select()
+      .from(cinemaDownloadJobs)
+      .where(eq(cinemaDownloadJobs.episodeNumber, 1))
+    expect(row).toMatchObject({ mode: 'when_ready', candidates: null })
+    expect(await requesters()).toEqual({ S1E1: 'alice', S1E2: 'alice' })
+  })
+
+  it('queues the next episode as Download', async () => {
     await requestNow(alice, episodeTarget(1, 1))
     const rows = await ctx.db.select().from(cinemaDownloadJobs)
     expect(
@@ -1007,7 +1166,7 @@ describe('RequestTitle with Play now', () => {
     })
   })
 
-  it("makes a viewer's own When ready request Play now when they ask again", async () => {
+  it("makes a viewer's own Download request Play now when they ask again", async () => {
     await request(alice, movieTarget)
     await requestNow(alice, movieTarget)
     const [row] = await ctx.db.select().from(cinemaRequests)
@@ -1016,83 +1175,8 @@ describe('RequestTitle with Play now', () => {
   })
 })
 
-describe('RequestTitle with Wait for quality', () => {
-  it('chooses candidates at its preset at once and races them ahead of an older When ready job', async () => {
-    offered = [
-      { ...playableTorrent('720p'), resolution: '720p', seeders: 90 },
-      { ...playableTorrent('1080p-few'), seeders: 5 },
-      { ...playableTorrent('1080p-many'), seeders: 50 },
-      { ...playableTorrent('1080p-hevc'), videoCodec: 'hevc', seeders: 40 },
-    ]
-    await request(alice, episodeTarget(1, 1))
-    await ctx.db
-      .update(cinemaDownloadJobs)
-      .set({ candidates: [WHEN_READY_PICK] })
-
-    const reply = await requestQuality(bob, movieTarget)
-
-    expect(reply.titles.map((t) => t.status)).toEqual([RequestStatus.REQUESTED])
-    expect((await movieJob()).mode).toBe('wait_for_quality')
-    expect((await waitForCandidates()).map((c) => c.streamTitle)).toEqual([
-      '1080p-many',
-      '1080p-few',
-      '1080p-hevc',
-    ])
-    const { task } = await sourcesClient(downloader.headers).claimDownloadJob(
-      {},
-    )
-    expect(task?.target?.target).toEqual({
-      case: 'tmdbMovieId',
-      value: MOVIE_TMDB_ID,
-    })
-    expect(task?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(task?.race.map((r) => r.candidateIndex)).toEqual([0, 1, 2])
-  })
-
-  it('rejects a season and queues nothing', async () => {
-    expect(await codeOf(requestQuality(alice, seasonTarget(1)))).toBe(
-      Code.InvalidArgument,
-    )
-    expect(await ctx.db.select().from(cinemaDownloadJobs)).toHaveLength(0)
-  })
-
-  it('makes a joined When ready job Wait for quality, and keeps it when Play now joins', async () => {
-    const first = await request(alice, movieTarget)
-    expect(first.titles[0]!.mode).toBe(RequestMode.WHEN_READY)
-    const joined = await requestQuality(bob, movieTarget)
-    expect(joined.titles[0]!.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect((await movieJob()).mode).toBe('wait_for_quality')
-    const ranked = await waitForCandidates()
-
-    const again = await requestNow(alice, movieTarget)
-    expect(again.titles[0]!.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(await movieJob()).toMatchObject({
-      mode: 'wait_for_quality',
-      candidates: ranked,
-    })
-    expect(await movieModeFor(alice)).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(await movieModeFor(bob)).toBe(RequestMode.WAIT_FOR_QUALITY)
-  })
-
-  it('keeps the candidate of a joined downloading Play now job', async () => {
-    await requestNow(alice, movieTarget)
-    await waitForCandidates()
-    await sourcesClient(downloader.headers).claimDownloadJob({})
-
-    await requestQuality(bob, movieTarget)
-
-    expect(await movieJob()).toMatchObject({
-      mode: 'asap',
-      status: 'downloading',
-    })
-    expect((await movieJob()).candidates!.map((c) => c.streamTitle)).toEqual([
-      'play-now',
-    ])
-  })
-})
-
 describe('GetRequestStatuses', () => {
-  it("reports the active job's mode to every viewer on it, Play now once a When ready job is raised", async () => {
+  it("reports the active job's mode to every viewer on it, Play now once a Download job is raised", async () => {
     expect(await movieModeFor(alice)).toBe(RequestMode.UNSPECIFIED)
     await request(alice, movieTarget)
     expect(await movieModeFor(alice)).toBe(RequestMode.WHEN_READY)
@@ -1162,12 +1246,57 @@ describe('GetRequestStatuses', () => {
       // Queued for bob as the episode after the one he asked for.
       RequestStatus.REQUESTED,
       RequestStatus.READY,
-      RequestStatus.UNAVAILABLE,
+      RequestStatus.CANCELLED,
     ])
     expect(res.titles[3]!.target?.target.value).toMatchObject({
       seasonNumber: 2,
       episodeNumber: 1,
     })
+  })
+
+  it('shows a download a Super-Admin cancelled as cancelled, naming them', async () => {
+    await request(alice, movieTarget)
+    const [job] = await ctx.db.select().from(cinemaDownloadJobs)
+    // The downloader account is a Super-Admin.
+    await sourcesClient(downloader.headers).cancelDownloadJob({
+      jobId: job!.id,
+    })
+
+    const statusFor = async (account: TestUser) => {
+      const res = await sourcesClient(account.headers).getRequestStatuses({
+        targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
+      })
+      const { status, step, cancelledBy } = res.titles[0]!
+      return { status, step, cancelledBy }
+    }
+    expect(await statusFor(alice)).toEqual({
+      status: RequestStatus.CANCELLED,
+      step: ViewerStep.CANCELLED,
+      cancelledBy: 'downloader',
+    })
+    // Bob never asked for it, so to him it is untouched.
+    expect(await statusFor(bob)).toEqual({
+      status: RequestStatus.NOT_REQUESTED,
+      step: ViewerStep.UNSPECIFIED,
+      cancelledBy: '',
+    })
+    expect(
+      (await myRequests(alice)).map((r) => [r.step, r.cancelledBy]),
+    ).toEqual([[ViewerStep.CANCELLED, 'downloader']])
+  })
+
+  it('goes back to not requested when a viewer cancels their own request', async () => {
+    await request(alice, movieTarget)
+    const [mine] = await myRequests(alice)
+    await cancel(alice, mine!.id)
+
+    const res = await sourcesClient(alice.headers).getRequestStatuses({
+      targets: [{ target: { case: 'tmdbMovieId', value: MOVIE_TMDB_ID } }],
+    })
+    expect(res.titles.map((t) => [t.status, t.cancelledBy])).toEqual([
+      [RequestStatus.NOT_REQUESTED, ''],
+    ])
+    expect(await myRequests(alice)).toEqual([])
   })
 
   it('reads a newer request over an older unavailable job', async () => {
@@ -1242,7 +1371,12 @@ describe('viewer steps on GetRequestStatuses', () => {
       percent: undefined,
     })
 
-    await setJob({ waitReason: 'low_storage', waitingSince: new Date() })
+    // The finished file waits for space and tries again later.
+    await setJob({
+      waitReason: 'low_storage',
+      waitingSince: new Date(),
+      notBefore: new Date(Date.now() + 60_000),
+    })
     expect(await movie(alice)).toEqual({
       step: ViewerStep.LOW_STORAGE,
       percent: undefined,
@@ -1253,7 +1387,7 @@ describe('viewer steps on GetRequestStatuses', () => {
     expect((await movie(alice)).step).toBe(ViewerStep.NO_SPACE)
 
     await setJob({ status: 'cancelled' })
-    expect((await movie(alice)).step).toBe(ViewerStep.UNAVAILABLE)
+    expect((await movie(alice)).step).toBe(ViewerStep.CANCELLED)
   })
 })
 
@@ -1318,17 +1452,22 @@ describe('WatchRequestStats', () => {
       job.id,
       { leaseToken, leaseExpiresAt },
       {
-        bytesPerSecond: 100,
-        averageBytesPerSecond: 90,
-        secondsLeft: 6,
-        swarm: {
-          piecesDone: 7,
-          piecesTotal: 10,
-          connectedSeeders: 4,
-          activePeers: 6,
-          knownPeers: 50,
-          peersShared: true,
+        stats: {
+          bytesPerSecond: 100,
+          averageBytesPerSecond: 90,
+          secondsLeft: 6,
+          swarm: {
+            piecesDone: 7,
+            piecesTotal: 10,
+            connectedSeeders: 4,
+            activePeers: 6,
+            knownPeers: 50,
+            peersShared: true,
+          },
         },
+        conversion: null,
+        copy: null,
+        saving: null,
       },
     )
     liveDownloadStats.recordDownloader({
@@ -1344,6 +1483,7 @@ describe('WatchRequestStats', () => {
       conversionsRunning: 0,
       conversionsWaiting: 0,
       oldestConversionWaitSeconds: 0,
+      copyQueue: [],
     })
 
     const { stream, close } = open(alice)
@@ -1605,6 +1745,7 @@ describe('ListMyRequests', () => {
       downloaderStep: 'saving',
       waitReason: 'low_storage',
       waitingSince: new Date(),
+      notBefore: new Date(Date.now() + 60_000),
     })
     const res = await sourcesClient(alice.headers).listMyRequests({})
     expect(res.requests[0]).toMatchObject({
@@ -1720,26 +1861,20 @@ describe('CancelMyRequest', () => {
     expect((await episodeJobPriorities()).S1E3).toBe('low')
   })
 
-  it.each([
-    ['Play now', RequestMode.ASAP],
-    ['Wait for quality', RequestMode.WAIT_FOR_QUALITY],
-  ])(
-    'turns a queued %s job back into When ready and clears its candidates',
-    async (_name, mode) => {
-      await request(alice, movieTarget, mode)
-      await waitForCandidates()
-      await request(bob, movieTarget)
-      const [alices] = await myRequests(alice)
-      await cancel(alice, alices!.id)
-      const job = await movieJob()
-      expect(job).toMatchObject({
-        status: 'queued',
-        mode: 'when_ready',
-        candidates: null,
-        attempts: 0,
-      })
-    },
-  )
+  it('turns a queued Play now job back into Download and clears its candidates', async () => {
+    await requestNow(alice, movieTarget)
+    await waitForCandidates()
+    await request(bob, movieTarget)
+    const [alices] = await myRequests(alice)
+    await cancel(alice, alices!.id)
+    const job = await movieJob()
+    expect(job).toMatchObject({
+      status: 'queued',
+      mode: 'when_ready',
+      candidates: null,
+      attempts: 0,
+    })
+  })
 
   it('cancels a downloading job when the last viewer withdraws', async () => {
     await request(alice, movieTarget)
@@ -1757,7 +1892,6 @@ describe('CancelMyRequest', () => {
     await ctx.db.update(cinemaDownloadJobs).set({
       status: 'downloading',
       leaseToken: randomUUID(),
-      servingFormat: 'file',
       servingStartedAt: new Date(),
     })
     const [alices] = await myRequests(alice)
@@ -1847,7 +1981,7 @@ describe('ListCatalogSeasons', () => {
     })
     expect(res.seasons.map((s) => s.summary?.seasonNumber)).toEqual([1, 2])
     expect(res.seasons[1]!.episodes.map((e) => e.episodeNumber)).toEqual([
-      1, 2, 3,
+      1, 2, 3, 4,
     ])
     expect(res.seasons[1]!.episodes[2]!.airDate).toBe(UNAIRED)
   })

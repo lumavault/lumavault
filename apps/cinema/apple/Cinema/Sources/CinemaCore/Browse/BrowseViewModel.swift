@@ -10,19 +10,22 @@ public struct BrowseCard: Identifiable, Equatable, Sendable {
     public let subtitle: String
     public let posterURL: String
     public let route: CinemaDetailRoute
+    public let menu: CardMenuSubject
 
     public init(
         id: String,
         title: String,
         subtitle: String,
         posterURL: String,
-        route: CinemaDetailRoute
+        route: CinemaDetailRoute,
+        menu: CardMenuSubject
     ) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.posterURL = posterURL
         self.route = route
+        self.menu = menu
     }
 }
 
@@ -137,6 +140,30 @@ public final class CinemaBrowseViewModel {
         }
     }
 
+    // Rereads the pages on screen after watch state changed elsewhere, so each card's menu is
+    // current. A failed reread keeps what is shown.
+    public func refresh() async {
+        guard hasLoadedOnce, !isLoadingInitial else { return }
+        let generation = requestGeneration
+        let activeSegment = segment
+        let query = trimmedQuery
+        do {
+            var cards: [BrowseCard] = []
+            var token = ""
+            repeat {
+                let page = try await fetchPage(segment: activeSegment, query: query, pageToken: token)
+                guard generation == requestGeneration else { return }
+                cards = appendUnique(existing: cards, incoming: page.cards)
+                token = page.nextToken
+            } while !token.isEmpty && cards.count < items.count
+            guard !isLoadingMore else { return }
+            items = cards
+            nextPageToken = token.isEmpty ? nil : token
+        } catch {
+            return
+        }
+    }
+
     public func loadMoreIfNeeded(currentItemID: String) async {
         guard let index = items.firstIndex(where: { $0.id == currentItemID }) else { return }
         let thresholdIndex = max(items.count - 6, 0)
@@ -197,7 +224,8 @@ public final class CinemaBrowseViewModel {
                     title: movie.title,
                     subtitle: movie.releaseYear > 0 ? String(movie.releaseYear) : "",
                     posterURL: movie.posterURL.isEmpty ? movie.backdropURL : movie.posterURL,
-                    route: .movie(id: movie.id)
+                    route: .movie(id: movie.id),
+                    menu: .movie(movie)
                 )
             case .series(let series):
                 return BrowseCard(
@@ -205,7 +233,8 @@ public final class CinemaBrowseViewModel {
                     title: series.title,
                     subtitle: series.firstAirYear > 0 ? String(series.firstAirYear) : "",
                     posterURL: series.posterURL.isEmpty ? series.backdropURL : series.posterURL,
-                    route: .series(id: series.id)
+                    route: .series(id: series.id),
+                    menu: .series(series)
                 )
             case nil:
                 return nil

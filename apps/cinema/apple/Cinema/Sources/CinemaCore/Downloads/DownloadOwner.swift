@@ -32,14 +32,20 @@ public final class DownloadOwner {
         readyUserID == userID
     }
 
-    // Sign out and Switch server, before the token is cleared. The person may be offline and
-    // unknown, so every folder goes: only one person's folder exists at a time. With no one
-    // signed in, as on the sign-in screen after a rejected session, the kept downloads stay for
-    // the next sign-in to settle.
-    public func signOut(isSignedIn: Bool) async {
+    // Sign out and Switch server, before the token is cleared. Queued progress gets a short try
+    // first. The person may be offline and unknown, so every folder goes: only one person's
+    // folder exists at a time. With no one signed in, as on the sign-in screen after a rejected
+    // session, the kept downloads stay for the next sign-in to settle.
+    public func signOut(isSignedIn: Bool, client: (any CinemaLibraryClient)?) async {
         guard isSignedIn else { return }
         await enqueue {
+            // Only the confirmed person's queue, so no one's progress lands on another account.
+            if let userID = self.readyUserID {
+                await self.sendQueuedProgress(userID: userID, client: client)
+            }
             self.readyUserID = nil
+            // A first download still waiting on the server has no folder for the loop below.
+            self.engine.openCount += 1
             for userID in DownloadIndexStore.userIDs(homeDirectory: self.homeDirectory) {
                 await self.deleteDownloads(userID: userID)
             }
@@ -65,14 +71,16 @@ public final class DownloadOwner {
 
     // The app reached the server and confirmed who is signed in. Anyone else's downloads go
     // before the app opens, so a deleted account's go at the next sign-in. Lost Cinema access
-    // deletes the person's own. Otherwise the downloads a rejected session paused resume.
-    public func reachedServer(userID: String, canWatch: Bool) async {
+    // deletes the person's own. Otherwise the downloads a rejected session paused resume, and
+    // progress watched offline is sent before the app opens, so Home already shows it.
+    public func reachedServer(userID: String, canWatch: Bool, client: (any CinemaLibraryClient)?) async {
         await enqueue {
             for other in DownloadIndexStore.userIDs(homeDirectory: self.homeDirectory) where other != userID {
                 await self.deleteDownloads(userID: other)
             }
             if canWatch {
                 await self.resumePausedBySignIn(userID: userID)
+                await self.sendQueuedProgress(userID: userID, client: client)
             } else {
                 await self.deleteDownloads(userID: userID)
             }
@@ -86,6 +94,10 @@ public final class DownloadOwner {
         guard let store = DownloadIndexStore(userID: userID, homeDirectory: homeDirectory) else { return }
         await engine.launch()
         let isOpen = engine.store?.folder == store.folder
+        if isOpen {
+            // Marks a download start still waiting on the server as stale before any await.
+            engine.openCount += 1
+        }
         if isOpen, !engine.isIndexUnreadable {
             for entry in engine.entries {
                 await engine.delete(entry)
@@ -115,6 +127,13 @@ public final class DownloadOwner {
         let userIDs = DownloadIndexStore.userIDs(homeDirectory: home)
         guard let listed = DownloadIndexStore.listedAssetPaths(homeDirectory: home, userIDs: userIDs) else { return }
         await Task.detached { _ = DownloadIndexStore.sweepUnlistedAssets(homeDirectory: home, listed: listed) }.value
+    }
+
+    // Limited to the offline launch timeout, so a server that drops out again never holds up
+    // opening the app or signing out. What is not sent stays queued.
+    private func sendQueuedProgress(userID: String, client: (any CinemaLibraryClient)?) async {
+        guard let client, let store = DownloadIndexStore(userID: userID, homeDirectory: homeDirectory) else { return }
+        _ = await ProgressQueue(store: store).send(client: client, within: OfflineGate.viewerTimeout)
     }
 
     private func resumePausedBySignIn(userID: String) async {

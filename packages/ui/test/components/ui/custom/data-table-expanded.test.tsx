@@ -147,6 +147,58 @@ describe('DataTable maximized view', () => {
     expect(screen.getByText('Ada')).toBeInTheDocument()
   })
 
+  it('sends search to the server in a server-paged table, and / focuses that box', () => {
+    vi.useFakeTimers()
+    try {
+      const onQueryChange = vi.fn()
+      renderTable({
+        serverSearch: { query: '', onQueryChange, placeholder: 'Search people' },
+        cursorPagination: {
+          hasPrevious: false,
+          nextPageToken: 'next',
+          onPrevious: vi.fn(),
+          onNext: vi.fn(),
+        },
+      })
+      const dialog = openMaximized()
+
+      expect(
+        within(dialog).queryByRole('textbox', { name: 'Search People' }),
+      ).not.toBeInTheDocument()
+      const box = within(dialog).getByRole('searchbox', {
+        name: 'Search people',
+      })
+      act(() => {
+        fireEvent.keyDown(dialog, { key: '/' })
+      })
+      expect(box).toHaveFocus()
+
+      fireEvent.change(box, { target: { value: 'linus' } })
+      // Every loaded row stays: the server decides what matches.
+      expect(within(dialog).getByText('Ada')).toBeInTheDocument()
+      act(() => {
+        vi.runAllTimers()
+      })
+      expect(onQueryChange).toHaveBeenCalledWith('linus')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives a server-paged table without server search no search box', () => {
+    renderTable({
+      cursorPagination: {
+        hasPrevious: false,
+        nextPageToken: 'next',
+        onPrevious: vi.fn(),
+        onNext: vi.fn(),
+      },
+    })
+    const dialog = openMaximized()
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('searchbox')).not.toBeInTheDocument()
+  })
+
   it('adds a number range filter from the filter menu and removes it from its chip', async () => {
     renderTable()
     const dialog = openMaximized()

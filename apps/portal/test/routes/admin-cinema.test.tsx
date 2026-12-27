@@ -1,12 +1,12 @@
 import { create } from '@bufbuild/protobuf'
 import {
   CatalogKind,
-  DeleteMediaFileResponseSchema,
+  DeleteMediaFilesResponseSchema,
   ListMediaFilesResponseSchema,
   ListTitlesResponseSchema,
   MediaContainer,
   MediaFileFilter,
-  type DeleteMediaFileRequest,
+  type DeleteMediaFilesRequest,
   type ListMediaFilesRequest,
   type ListTitlesRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
@@ -122,7 +122,7 @@ const UNMATCHED_FILES = create(ListMediaFilesResponseSchema, {
 interface Calls {
   list: ListMediaFilesRequest[]
   listTitles: ListTitlesRequest[]
-  deleteFiles: DeleteMediaFileRequest[]
+  deleteFiles: DeleteMediaFilesRequest[]
 }
 
 function renderCinema(): Calls & ReturnType<typeof renderPortal> {
@@ -147,9 +147,11 @@ function renderCinema(): Calls & ReturnType<typeof renderPortal> {
         calls.listTitles.push(req)
         return SERIES_LIST
       },
-      deleteMediaFile: (req) => {
+      deleteMediaFiles: (req) => {
         calls.deleteFiles.push(req)
-        return create(DeleteMediaFileResponseSchema, {})
+        return create(DeleteMediaFilesResponseSchema, {
+          deletedMediaFileIds: req.mediaFileIds,
+        })
       },
     },
   })
@@ -245,8 +247,9 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     fireEvent.click(
       within(confirm).getByRole('button', { name: 'Delete 2 files' }),
     )
-    await waitFor(() => expect(deleteFiles).toHaveLength(2))
-    expect(deleteFiles.map((d) => d.mediaFileId)).toEqual(['file-2', 'file-2b'])
+    // Both seasons' files go in one request.
+    await waitFor(() => expect(deleteFiles).toHaveLength(1))
+    expect(deleteFiles[0]?.mediaFileIds).toEqual(['file-2', 'file-2b'])
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select The Bear' }))
     fireEvent.click(
@@ -258,7 +261,8 @@ describe('Super-Admin Cinema library route (/admin/cinema)', () => {
     fireEvent.click(
       within(confirm).getByRole('button', { name: 'Delete 2 files' }),
     )
-    await waitFor(() => expect(deleteFiles).toHaveLength(4))
+    await waitFor(() => expect(deleteFiles).toHaveLength(2))
+    expect(deleteFiles[1]?.mediaFileIds).toEqual(['file-2', 'file-2b'])
   })
 
   it('splits the page into tabs and keeps the open tab in the URL', async () => {

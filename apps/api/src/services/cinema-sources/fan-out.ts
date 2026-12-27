@@ -29,6 +29,11 @@ export function tmdbClientFor(
   return ctx.tmdb ?? createTmdbClient({ apiKey: ctx.config.tmdbApiKey })
 }
 
+export interface FetchSourceStreamsOptions {
+  /** False for background checks, so they never move the health shown in the Portal. */
+  recordHealth?: boolean
+}
+
 /**
  * Asks every enabled source in parallel and records each one's health. A slow or broken
  * source counts as offering nothing. Returns null for a title without an IMDb ID or a TMDB
@@ -37,6 +42,7 @@ export function tmdbClientFor(
 export async function fetchSourceStreams(
   ctx: ModuleContext,
   target: DownloadTarget,
+  options: FetchSourceStreamsOptions = {},
 ): Promise<SourceStreams[] | null> {
   const streamTarget = await toStreamTarget(ctx, target)
   if (!streamTarget) {
@@ -44,7 +50,9 @@ export async function fetchSourceStreams(
   }
   const sources = await listEnabledSources(ctx.db)
   return Promise.all(
-    sources.map((source) => askSource(ctx, source, streamTarget)),
+    sources.map((source) =>
+      askSource(ctx, source, streamTarget, options.recordHealth ?? true),
+    ),
   )
 }
 
@@ -92,6 +100,7 @@ async function askSource(
   ctx: ModuleContext,
   source: SourceRow,
   target: AddonStreamTarget,
+  recordHealth: boolean,
 ): Promise<SourceStreams> {
   let candidates: AddonCandidate[] = []
   let error: string | null = null
@@ -103,7 +112,9 @@ async function askSource(
   } catch (err) {
     error = err instanceof Error ? err.message : String(err)
   }
-  await recordSourceCheck(ctx.db, source.id, { checkedAt: new Date(), error })
+  if (recordHealth) {
+    await recordSourceCheck(ctx.db, source.id, { checkedAt: new Date(), error })
+  }
   return { source, candidates, error }
 }
 

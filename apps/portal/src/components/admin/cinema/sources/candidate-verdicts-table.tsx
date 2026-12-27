@@ -15,7 +15,10 @@ import {
   TableRow,
 } from '@lumavault/ui/components/ui/table'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
-import { verdictLabel } from '#/components/admin/cinema/sources/download-job-labels'
+import {
+  BELOW_SIZE_FLOOR_LABEL,
+  verdictLabel,
+} from '#/components/admin/cinema/sources/download-job-labels'
 
 function isKept(c: RankedCandidate): boolean {
   const outcome = c.verdict?.outcome
@@ -58,9 +61,16 @@ export function CandidateVerdictsTable({
             {shown.map((c, i) => (
               <TableRow key={i}>
                 <TableCell>
-                  <Badge variant={isKept(c) ? 'default' : 'outline'}>
-                    {verdictLabel(c.verdict)}
-                  </Badge>
+                  <div className="flex flex-col items-start gap-1">
+                    <Badge variant={isKept(c) ? 'default' : 'outline'}>
+                      {verdictLabel(c.verdict)}
+                    </Badge>
+                    {c.verdict?.belowSizeFloor ? (
+                      <span className="text-muted-foreground">
+                        {BELOW_SIZE_FLOOR_LABEL}
+                      </span>
+                    ) : null}
+                  </div>
                 </TableCell>
                 <TableCell className="max-w-72 whitespace-normal">
                   <div className="flex flex-col">

@@ -6,7 +6,8 @@ import type { cinemaEvictions } from '#/db/schemas/cinema/storage.js'
  */
 export interface EvictionFile {
   mediaFileId: string
-  objectId: string
+  /** The whole MP4, null for a file stored only as HLS pieces. */
+  objectId: string | null
   movieId: string | null
   episodeId: string | null
   filename: string

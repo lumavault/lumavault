@@ -3,11 +3,7 @@ import { getHouseholdByUserId } from '#/data/iam/household/get-household.js'
 import { member, organization } from '#/db/schemas/auth.js'
 import { iamHouseholds } from '#/db/schemas/iam.js'
 import { createTestContext, signUp } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -17,7 +13,6 @@ let strangerId: string
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const ctx = createTestContext(database)
   userId = (await signUp(ctx, 'alice@example.com')).id
   strangerId = (await signUp(ctx, 'stranger@example.com')).id

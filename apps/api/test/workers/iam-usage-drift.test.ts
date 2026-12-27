@@ -12,11 +12,7 @@ import {
   reportUsageDrift,
 } from '#/workers/iam-usage-drift.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { captureLogs, type LogCapture } from '#test/support/logs.js'
 import { eq } from 'drizzle-orm'
 import {
@@ -38,7 +34,6 @@ let logs: LogCapture
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database)
   userId = randomUUID()
   await database.db

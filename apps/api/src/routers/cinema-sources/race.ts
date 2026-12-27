@@ -1,4 +1,4 @@
-// Play now and Wait for quality races: a claim hands out up to three candidates at once, and the downloader reports
+// Play now races: a claim hands out up to three candidates at once, and the downloader reports
 // the fastest. Losers are not failed attempts.
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
@@ -29,7 +29,7 @@ function notRacingError(): ConnectError {
   )
 }
 
-// A Play now or Wait for quality job with no winner yet races its untried candidates; any other
+// A Play now job with no winner yet races its untried candidates; any other
 // job gets its next one. Also returns the indexes of the candidates the task starts.
 export function claimedTask(row: DownloadJobRow) {
   if (isRelayMode(row.mode) && row.raceWinner === null) {

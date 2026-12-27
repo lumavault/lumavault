@@ -19,9 +19,6 @@ export const cinemaQualitySettings = cinemaSchema.table(
     whenReadyPreset: cinemaQualityPreset('when_ready_preset')
       .notNull()
       .default('4k'),
-    waitForQualityPreset: cinemaQualityPreset('wait_for_quality_preset')
-      .notNull()
-      .default('1080p'),
     // Downloaded copies below this preset get upgraded.
     upgradePreset: cinemaQualityPreset('upgrade_preset')
       .notNull()
@@ -35,7 +32,7 @@ export const cinemaQualitySettings = cinemaSchema.table(
     check('quality_settings_single_row', sql`${t.id}`),
     check(
       'quality_settings_no_play_now',
-      sql`'play_now' not in (${t.whenReadyPreset}, ${t.waitForQualityPreset}, ${t.upgradePreset})`,
+      sql`'play_now' not in (${t.whenReadyPreset}, ${t.upgradePreset})`,
     ),
   ],
 )

@@ -17,6 +17,8 @@ export interface MediaState {
   muted: boolean
   rate: number
   fullscreen: boolean
+  videoWidth: number
+  videoHeight: number
   airplayAvailable: boolean
   airplaying: boolean
 }
@@ -32,6 +34,8 @@ const INITIAL: MediaState = {
   muted: false,
   rate: 1,
   fullscreen: false,
+  videoWidth: 0,
+  videoHeight: 0,
   airplayAvailable: false,
   airplaying: false,
 }
@@ -44,6 +48,7 @@ const MEDIA_EVENTS = [
   'timeupdate',
   'durationchange',
   'loadedmetadata',
+  'resize',
   'progress',
   'volumechange',
   'ratechange',
@@ -76,6 +81,8 @@ function read(
     muted: video.muted,
     rate: video.playbackRate,
     fullscreen: Boolean(document.fullscreenElement),
+    videoWidth: video.videoWidth,
+    videoHeight: video.videoHeight,
     airplayAvailable,
     airplaying: isAirPlaying(video),
   }

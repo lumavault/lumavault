@@ -7,6 +7,7 @@ import {
   listSources,
 } from '#/data/cinema/source/get-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
+import { makeTitlesDue } from '#/data/cinema/title-availability/update-title-availability.js'
 import { isUniqueViolation } from '#/db/errors.js'
 import { requireSuperAdmin } from '#/guards.js'
 import {
@@ -42,6 +43,8 @@ export const module: ApiModule = {
             manifestUrl,
             name: manifest.name,
           })
+          // A new source may offer titles every other source lacked.
+          await makeTitlesDue(tx, 'no', new Date())
           await recordAudit(tx, auditActor(call.values, viewer), {
             action: 'cinema.source_add',
             targetType: 'source',
@@ -75,6 +78,8 @@ export const module: ApiModule = {
           if (!updated) {
             throw new ConnectError('no such source', Code.NotFound)
           }
+          // Enabling may turn a no into a yes, and disabling a yes into a no.
+          await makeTitlesDue(tx, req.enabled ? 'no' : 'yes', new Date())
           await recordAudit(tx, auditActor(call.values, viewer), {
             action: 'cinema.source_enable',
             targetType: 'source',
@@ -93,6 +98,8 @@ export const module: ApiModule = {
       await ctx.db.transaction(async (tx) => {
         const deleted = await deleteSource(tx, sourceId)
         if (deleted) {
+          // The removed source may have been the only one offering a title.
+          await makeTitlesDue(tx, 'yes', new Date())
           await recordAudit(tx, auditActor(call.values, viewer), {
             action: 'cinema.source_remove',
             targetType: 'source',

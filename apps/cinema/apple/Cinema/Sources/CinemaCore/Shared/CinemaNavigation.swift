@@ -58,6 +58,10 @@ public final class CinemaRouter {
     public var activePlayback: PlaybackTarget?
     public var isPlayerPresented = false
     public var isAccountPresented = false
+    // True when the active playback ignores the saved resume point.
+    public private(set) var playsFromBeginning = false
+    // Changes when a playback ends or a card's menu changes watch state or My List, so screens
+    // showing either reload.
     public private(set) var playbackRevision = 0
 
     public init() {}
@@ -75,7 +79,12 @@ public final class CinemaRouter {
         push(.series(id: id))
     }
 
-    public func play(_ target: PlaybackTarget) {
+    public func open(_ route: CinemaDetailRoute) {
+        push(route)
+    }
+
+    public func play(_ target: PlaybackTarget, fromBeginning: Bool = false) {
+        playsFromBeginning = fromBeginning
         activePlayback = target
         isPlayerPresented = true
     }
@@ -92,6 +101,11 @@ public final class CinemaRouter {
     public func finishPlayback() {
         isPlayerPresented = false
         activePlayback = nil
+        playsFromBeginning = false
+        playbackRevision += 1
+    }
+
+    public func noteTitleStateChanged() {
         playbackRevision += 1
     }
 
@@ -104,7 +118,9 @@ public final class CinemaRouter {
         case .search:
             searchPath.append(route)
         case .account, .downloads:
-            break
+            // These tabs have no title pages of their own, so the title opens on Home.
+            selectedTab = .home
+            homePath.append(route)
         }
     }
 }

@@ -5,9 +5,14 @@ import {
   type WatchRequestStatsResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
+import { getDownloadJobCancellerNames } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { getQueuedDownloadJobPlaces } from '#/data/cinema/download-job/get-download-job-place.js'
-import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
+import {
+  downloadJobTarget,
+  getActiveDownloadJob,
+} from '#/data/cinema/download-job/get-download-job.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
+import { isWaitingForRelease } from '#/data/cinema/download-job/release.js'
 import type {
   DownloadJobRow,
   DownloadTarget,
@@ -21,6 +26,9 @@ import {
   getMyRequests,
   getRemainingRequests,
 } from '#/data/cinema/request/get-request.js'
+import { audioTitleOf } from '#/data/cinema/title-audio/audio-title.js'
+import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
+import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
 import type { Db, DbOrTx } from '#/db/index.js'
 import { log } from '#/lib/logger.js'
 import {
@@ -49,17 +57,19 @@ import {
   REQUEST_STATS_REFRESH_MS,
 } from './constants.js'
 import {
-  audioChoiceFromWire,
   libraryFullError,
   myRequestToWire,
+  requestAudioFromWire,
   requestModeFromWire,
   requestTargetFromWire,
   statusTargetsFromWire,
   titleDownloadStatsToWire,
   titleRequestStatusToWire,
+  unreleasedPlayNowError,
 } from './convert.js'
 import { joinOrQueueJob, lockActiveJob } from './join-job.js'
 import { inLibraryKeys, planRequest, targetKey } from './request-plan.js'
+import { loadTitleAudio, switchQueuedJobs } from './title-audio.js'
 
 const tmdbSeriesIdSchema = positiveIntSchema('tmdb_series_id')
 const requestIdSchema = requiredUuidSchema('request_id')
@@ -105,6 +115,17 @@ async function cancelMyRequest(
       whenReady: isRelayMode(job.mode) && !remaining.hasRelayMode,
     })
   }
+}
+
+// Who cancelled each cancelled job among the given ones, by job ID.
+function getCancellerNames(
+  db: DbOrTx,
+  jobs: DownloadJobRow[],
+): Promise<Map<string, string>> {
+  return getDownloadJobCancellerNames(
+    db,
+    jobs.filter((job) => job.status === 'cancelled').map((job) => job.id),
+  )
 }
 
 type RequestStatsMessage = MessageInitShape<
@@ -229,12 +250,8 @@ export const module: ApiModule = {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const target = requestTargetFromWire(req.target)
       const mode = requestModeFromWire(req.mode)
-      const audio = audioChoiceFromWire(req.audioLanguage, req.whenAudioMissing)
-      // The choice covers every title the request queues, including a next episode. A title
-      // that already has an active job keeps that job's choice.
-      const jobs = (await planRequest(ctx, target, viewer.userId, mode)).map(
-        (job) => ({ ...job, ...audio }),
-      )
+      const audioLanguage = requestAudioFromWire(req.audioLanguage)
+      const jobs = await planRequest(ctx, target, viewer.userId, mode)
       // Soft cap: a full library refuses the whole request, including any auto-queued next
       // episode. Jobs already queued still run, and the eviction worker frees space.
       const storage = await getCinemaLibraryStorage(ctx)
@@ -242,15 +259,39 @@ export const module: ApiModule = {
         throw libraryFullError()
       }
 
+      const title = audioTitleOf(target)
       // Jobs are taken in title order, so concurrent requests lock rows in the same order.
       const rows = await ctx.db.transaction(async (tx) => {
+        // The first language chosen for a title is a change from its original one, so the
+        // title's queued jobs switch to it.
+        if (
+          audioLanguage &&
+          (await createTitleAudioIfNone(tx, title, audioLanguage))
+        ) {
+          await switchQueuedJobs(tx, title, audioLanguage, viewer.userId)
+        }
+        // The title's language covers every job the request queues, including a next episode. A
+        // running job keeps the language it started with.
+        const audio = await getTitleAudio(tx, title)
         const joined: DownloadJobRow[] = []
         for (const job of jobs) {
-          joined.push(await joinOrQueueJob(tx, viewer.userId, job))
+          // A job still waiting for its release keeps waiting, even when TMDB now says it is out.
+          if (isRelayMode(job.mode)) {
+            const active = await getActiveDownloadJob(tx, job.target)
+            if (active && isWaitingForRelease(active, new Date())) {
+              throw unreleasedPlayNowError()
+            }
+          }
+          joined.push(
+            await joinOrQueueJob(tx, viewer.userId, {
+              ...job,
+              audioLanguage: audio?.language ?? null,
+            }),
+          )
         }
         return joined
       })
-      // A Play now or Wait for quality job gets its candidates now rather than on the worker's
+      // A Play now job gets its candidates now rather than on the worker's
       // next pass. The reply does not wait for the sources; the worker retries anything that
       // fails here.
       for (const row of rows) {
@@ -267,9 +308,18 @@ export const module: ApiModule = {
           )
         }
       }
+      const audio = await loadTitleAudio(
+        ctx,
+        jobs.map((job) => job.target),
+      )
       return {
         titles: jobs.map((job, i) =>
-          titleRequestStatusToWire(job.target, false, rows[i]),
+          titleRequestStatusToWire(
+            job.target,
+            false,
+            rows[i],
+            audio.get(targetKey(job.target)),
+          ),
         ),
       }
     })
@@ -280,20 +330,25 @@ export const module: ApiModule = {
         const { viewer } = await requireCinemaAccess(call, ctx)
         const targets = statusTargetsFromWire(req.targets)
         // Only the caller's own requests count; others' look untouched.
-        const [library, jobs] = await Promise.all([
+        const [library, jobs, audio] = await Promise.all([
           inLibraryKeys(ctx.db, targets, viewer.userId),
           getMyLatestRequestedJobs(ctx.db, viewer.userId, targets),
+          loadTitleAudio(ctx, targets),
         ])
         const byTarget = new Map(
           jobs.map((job) => [targetKey(downloadJobTarget(job)), job]),
         )
+        const cancelledBy = await getCancellerNames(ctx.db, jobs)
         return {
           titles: targets.map((target) => {
             const key = targetKey(target)
+            const job = byTarget.get(key)
             return titleRequestStatusToWire(
               target,
               library.has(key),
-              byTarget.get(key),
+              job,
+              audio.get(key),
+              job && cancelledBy.get(job.id),
             )
           }),
         }
@@ -315,8 +370,16 @@ export const module: ApiModule = {
         const { viewer } = await requireCinemaAccess(call, ctx)
         const since = new Date(Date.now() - MY_FINISHED_REQUESTS_MS)
         const items = await getMyRequests(ctx.db, viewer.userId, since)
+        const cancelledBy = await getCancellerNames(
+          ctx.db,
+          items.map((item) => item.job),
+        )
         const imageUrl = createCatalogImageUrlSigner(ctx)
-        return { requests: items.map((item) => myRequestToWire(item, imageUrl)) }
+        return {
+          requests: items.map((item) =>
+            myRequestToWire(item, imageUrl, cancelledBy.get(item.job.id)),
+          ),
+        }
       },
     )
 

@@ -199,6 +199,28 @@ describe('isUpscaled and is3d', () => {
     expect(isUpscaled('Alien.1979.2160p.UHD.BluRay.x265')).toBe(false)
   })
 
+  it('flags a lone AI after the resolution', () => {
+    for (const name of [
+      'Rick and Morty S01 2160p BluRay AI AV1 TrueHD 5.1 [Enrav1sh]',
+      'The Godfather (1972) (1080p Bluray x265 HEVC AI 10bit AAC 5.1 Joy) [UTR]',
+      'Blade.Runner.2049.OpenMatte.2160p.DV.HDR10+Ai-Enhanced.HEVC-DirtyHippie',
+    ]) {
+      expect(isUpscaled(name), name).toBe(true)
+    }
+  })
+
+  it('does not flag AI in a title, or AI subtitles and dubs', () => {
+    for (const name of [
+      'Torrentio\n1080p\nAI Artificial Intelligence 2001 1080p BluRay x264-OFT',
+      'Torrentio\n4k\nArtificial.Intelligence.AI.2001.2160p.UHD.BluRay.Remux.HDR',
+      'A.I. Artificial Intelligence (2001) (1080p BluRay x265 HEVC 10bit)',
+      'Show.2024.S01E05.The.AI.1080p.WEB-DL.H264-GRP',
+      'Show.S01E05.1080p.WEB-DL.AI.Subs.H264-GRP',
+    ]) {
+      expect(isUpscaled(name), name).toBe(false)
+    }
+  })
+
   it('flags 3D, side-by-side, and over-under releases', () => {
     expect(is3d('Avatar.2009.1080p.3D.HSBS.BluRay.x264')).toBe(true)
     expect(is3d('Gravity 2013 1080p Half-OU BluRay')).toBe(true)

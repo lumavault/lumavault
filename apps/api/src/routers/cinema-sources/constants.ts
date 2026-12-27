@@ -14,7 +14,8 @@ export const STORAGE_WAIT_LIMIT_MS = 24 * 60 * 60 * 1000
 export const MAX_DOWNLOAD_ATTEMPTS = 3
 
 // Lease expirations on one candidate before the sweep fails it, so a candidate that keeps crashing
-// the downloader moves the job on. A couple below this ride out ordinary restarts.
+// the downloader moves the job on. A couple below this ride out ordinary restarts. The count starts
+// over while the downloader makes the job's quality copies.
 export const MAX_LEASE_EXPIRATIONS = 3
 
 // The attempt_failed error for a candidate failed for too many lease expirations.
@@ -38,6 +39,24 @@ export const MAX_PLAYBACK_EVENTS_PER_VIEWER = 200
 // lifetime, plus 5 minutes for a GetPlayback read that raced the swap.
 export const REPLACED_COPY_RELEASE_DELAY_MS = (6 * 60 + 5) * 60 * 1000
 
+// A re-download replaces the stored file only when their runtimes differ by at most this much,
+// so a different cut of the title is refused.
+export const REDOWNLOAD_RUNTIME_TOLERANCE_MS = 2 * 60 * 1000
+
+// A finished download's planned copies count toward the library for at most this long, so copies
+// the downloader lost stop holding room.
+export const PENDING_COPIES_MS = 7 * 24 * 60 * 60 * 1000
+
+// Why a re-download ends unavailable when its title no longer has a file to replace.
+export const STORED_FILE_GONE_ERROR = 'the stored file is gone'
+
+// Playing a library episode auto-queues this many aired episodes after it.
+export const AUTO_QUEUE_EPISODES_AHEAD = 3
+
+// Saving a series to My List auto-queues this many aired episodes from its start, and as many
+// again after the last episode the viewer watched.
+export const MY_LIST_EPISODES_QUEUED = 3
+
 // A viewer's Requests page keeps finished requests this long after their job ends.
 export const MY_FINISHED_REQUESTS_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -56,3 +75,10 @@ export const REQUEST_STATS_REFRESH_MS = 4_000
 // Titles one GetRequestStatuses call or WatchRequestStats stream may ask about. Well above the
 // longest season, since daily shows and long anime run past 100 episodes in one season.
 export const MAX_STATUS_TARGETS = 1000
+
+// Titles one status call looks up on TMDB at the same time, so a call about many titles outside
+// the library cannot use up TMDB's rate limit for everyone.
+export const ORIGINAL_LANGUAGE_LOOKUPS_AT_ONCE = 10
+
+// ISO 639 code for a language nobody knows, listed for a stored track that does not say its own.
+export const UNKNOWN_LANGUAGE = 'und'

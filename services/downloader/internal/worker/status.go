@@ -37,6 +37,7 @@ func (w *Worker) status() *cinemav1.DownloaderStatus {
 		SlotsInUse: uint32(w.slotsInUse()), SlotCount: uint32(w.cfg.Jobs),
 		ConversionsRunning: uint32(q.Running), ConversionsWaiting: uint32(q.Waiting),
 		OldestConversionWaitSeconds: uint32(min(q.OldestWait.Seconds(), math.MaxUint32)),
+		CopyQueue:                   w.copies.status(),
 	}
 	if d, err := w.disk.Status(); err == nil {
 		s.DiskTotalBytes, s.DiskFreeBytes, s.DiskUnwrittenBytes, s.DiskFloorBytes = d.Total, d.Free, d.Unwritten, d.Floor

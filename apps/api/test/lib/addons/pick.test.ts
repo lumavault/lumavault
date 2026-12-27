@@ -39,11 +39,10 @@ function candidate(
   }
 }
 
-// At 1080p the step-down to 720p and then the simple rule gives the old When ready order.
+// At 1080p the step-down to 720p and then the simple rule gives the old Download order.
 function at1080p(originalLanguage: string | null): CandidateContext {
   return {
     preset: '1080p',
-    relayFirst: false,
     originalLanguage,
     releaseYear: null,
     runtimeMinutes: null,
@@ -200,7 +199,6 @@ function torrent(
 function asap(overrides: Partial<CandidateContext> = {}): CandidateContext {
   return {
     preset: 'play_now',
-    relayFirst: false,
     originalLanguage: 'en',
     releaseYear: 2024,
     runtimeMinutes: 120,
@@ -360,7 +358,7 @@ describe('rankCandidates for Play now', () => {
     ])
   })
 
-  it('keeps the When ready language, 3D, and upscale rules', () => {
+  it('keeps the Download language, 3D, and upscale rules', () => {
     const ranked = rankCandidates(
       [
         torrent('french-dub', { languages: ['fr'] }),
@@ -381,7 +379,6 @@ function byPreset(
 ): CandidateContext {
   return {
     preset,
-    relayFirst: false,
     originalLanguage: 'en',
     releaseYear: 2024,
     runtimeMinutes: 120,
@@ -553,42 +550,72 @@ describe('rankCandidates by preset', () => {
     ).toEqual(['huge', 'unknown-size'])
   })
 
-  it('puts relay-servable candidates first within a preset for Wait for quality', () => {
-    const list = [
-      candidate('https-web', { videoCodec: 'h264', seeders: 40, ...sized(8) }),
-      torrent('torrent-bluray', { releaseType: 'bluray', ...sized(8) }),
-      torrent('torrent-720p', { resolution: '720p', ...sized(3) }),
-    ]
-    expect(
-      labels(rankCandidates(list, byPreset('1080p', { relayFirst: true }))),
-    ).toEqual(['torrent-bluray', 'https-web', 'torrent-720p'])
-    expect(labels(rankCandidates(list, byPreset('1080p')))).toEqual([
-      'https-web',
-      'torrent-bluray',
-      'torrent-720p',
-    ])
+  // Two 4K BluRay HEVC encodes in the strong seeder bucket: 5 and 12 GiB per hour.
+  const small4k = candidate('small-4k', {
+    resolution: '2160p',
+    releaseType: 'bluray',
+    videoCodec: 'hevc',
+    seeders: 576,
+    ...sized(10),
+  })
+  const full4k = candidate('full-4k', {
+    resolution: '2160p',
+    releaseType: 'bluray',
+    videoCodec: 'hevc',
+    seeders: 89,
+    ...sized(24),
   })
 
-  it('ranks HEVC after relay-servable codecs for Wait for quality', () => {
-    const list = [
-      torrent('hevc-web', {
-        releaseType: 'web',
-        videoCodec: 'hevc',
-        ...sized(6),
-      }),
-      torrent('h264-bluray', {
-        releaseType: 'bluray',
-        videoCodec: 'h264',
-        ...sized(8),
-      }),
-    ]
-    expect(
-      labels(rankCandidates(list, byPreset('1080p', { relayFirst: true }))),
-    ).toEqual(['h264-bluray', 'hevc-web'])
-    expect(labels(rankCandidates(list, byPreset('1080p')))).toEqual([
-      'hevc-web',
-      'h264-bluray',
-    ])
+  function belowFloor(ranking: CandidateRanking): string[] {
+    return ranking.candidates
+      .filter((r) => r.belowSizeFloor)
+      .map((r) => r.candidate.label)
+  }
+
+  it('ranks a 4K encode under the size floor after every tier, whatever its seeders', () => {
+    const ranked = rankCandidates(
+      [small4k, full4k, candidate('1080p', { seeders: 60, ...sized(6) })],
+      byPreset('4k'),
+    )
+    expect(labels(ranked)).toEqual(['full-4k', '1080p', 'small-4k'])
+    expect(belowFloor(ranked)).toEqual(['small-4k'])
+  })
+
+  it('keeps a small release in its tier when its size or the runtime is unknown', () => {
+    const noRuntime = rankCandidates(
+      [small4k, full4k],
+      byPreset('4k', { runtimeMinutes: null }),
+    )
+    expect(labels(noRuntime)).toEqual(['small-4k', 'full-4k'])
+    expect(belowFloor(noRuntime)).toEqual([])
+
+    const noSize = rankCandidates(
+      [
+        { ...small4k, label: 'no-size', sizeBytes: null },
+        { ...small4k, label: 'pack-size', sizeScope: 'pack', seeders: 400 },
+        full4k,
+      ],
+      byPreset('4k'),
+    )
+    expect(labels(noSize)).toEqual(['no-size', 'pack-size', 'full-4k'])
+    expect(belowFloor(noSize)).toEqual([])
+  })
+
+  it('marks only releases that a size floor keeps out of a tier', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('1080p-at-floor', sized(3)),
+        candidate('1080p-small', sized(2.5)),
+        candidate('720p-small', { resolution: '720p', ...sized(1.5) }),
+        candidate('1080p-huge', sized(80)),
+        candidate('480p', { resolution: '480p', ...sized(0.2) }),
+        // Above the preset, so no tier of this ranking would take it at any size.
+        candidate('4k-small', { resolution: '2160p', ...sized(4) }),
+      ],
+      byPreset('1080p'),
+    )
+    expect(labels(ranked)[0]).toBe('1080p-at-floor')
+    expect(belowFloor(ranked).sort()).toEqual(['1080p-small', '720p-small'])
   })
 })
 
@@ -600,6 +627,12 @@ describe('matchPreset', () => {
       [{ resolution: '1080p', ...sized(8) }, '1080p'],
       [{ resolution: '720p', ...sized(2) }, '720p'],
       [{ resolution: '720p', ...sized(20) }, null],
+      [{ resolution: '2160p', videoCodec: 'hevc', ...sized(12) }, '4k'],
+      [{ resolution: '2160p', videoCodec: 'hevc', ...sized(11) }, null],
+      [{ resolution: '1080p', ...sized(3) }, '1080p'],
+      [{ resolution: '1080p', ...sized(2.9) }, null],
+      [{ resolution: '720p', ...sized(1.6) }, '720p'],
+      [{ resolution: '720p', ...sized(1.5) }, null],
       [{ resolution: '480p' }, null],
       [{ resolution: '2160p', upscaled: true }, null],
       [{ resolution: '1080p', videoCodec: 'xvid' }, null],
@@ -607,6 +640,22 @@ describe('matchPreset', () => {
     ]
     for (const [overrides, expected] of cases) {
       expect(matchPreset(candidate('c', overrides), 120)).toBe(expected)
+    }
+  })
+
+  it('matches a release under full size only where small releases count, down to the minimum', () => {
+    const cases: Array<[Partial<AddonCandidate>, string | null]> = [
+      [{ resolution: '2160p', videoCodec: 'hevc', ...sized(11) }, '4k'],
+      [{ resolution: '2160p', videoCodec: 'hevc', ...sized(7.9) }, null],
+      [{ resolution: '1080p', ...sized(1.6) }, '1080p'],
+      [{ resolution: '1080p', ...sized(1.5) }, null],
+      [{ resolution: '720p', ...sized(0.8) }, '720p'],
+      [{ resolution: '720p', ...sized(0.7) }, null],
+    ]
+    for (const [overrides, expected] of cases) {
+      const small = candidate('c', overrides)
+      expect(matchPreset(small, 120, { smallCounts: true })).toBe(expected)
+      expect(matchPreset(small, 120)).toBeNull()
     }
   })
 })
@@ -724,7 +773,7 @@ describe('rankCandidates verdicts', () => {
     ])
   })
 
-  it('falls back to the When ready preset when nothing is watchable, keeping each floor reason', () => {
+  it('falls back to the Download preset when nothing is watchable, keeping each floor reason', () => {
     const ranking = rankCandidates(
       [
         torrent('hevc-mp4', {
@@ -758,6 +807,20 @@ describe('rankCandidates verdicts', () => {
       ['direct-720p', { kind: 'stored', rank: 3 }, 'few_seeders'],
       ['cam', { kind: 'dropped', reason: 'release_type' }, undefined],
     ])
+  })
+
+  it('keeps a small release in its tier in the fallback, and does not mark it', () => {
+    // 1.2 and 0.9 GiB per hour, and neither has the seeders to be watchable.
+    const ranking = rankCandidates(
+      [
+        torrent('720p', { resolution: '720p', seeders: 1, ...sized(1.8) }),
+        torrent('small-1080p', { seeders: 1, ...sized(2.4) }),
+      ],
+      asap(),
+    )
+    expect(ranking.usedFallback).toBe(true)
+    expect(labels(ranking)).toEqual(['small-1080p', '720p'])
+    expect(ranking.candidates.some((r) => r.belowSizeFloor)).toBe(false)
   })
 
   it('does not fall back when every candidate fails a rule for every preset', () => {
@@ -1076,17 +1139,6 @@ describe('rankCandidates with a chosen audio language', () => {
     expect(labels(ranked)).toEqual(['japanese', 'no-hint', 'english'])
   })
 
-  it('puts the chosen language ahead of relay-servable releases in Wait for quality', () => {
-    const ranked = rankCandidates(
-      [
-        torrent('english-torrent', { languages: ['en'] }),
-        candidate('japanese-url', { languages: ['ja'] }),
-      ],
-      japanese('ja', { relayFirst: true }),
-    )
-    expect(labels(ranked)).toEqual(['japanese-url', 'english-torrent'])
-  })
-
   it('accepts the chosen language even when it is not the original one', () => {
     const ranked = rankCandidates(
       [
@@ -1116,8 +1168,8 @@ describe('rankCandidates with a chosen audio language', () => {
       japanese('hi', { stopWhenAudioMissing: true }),
     )
     expect(labels(ranked)).toEqual([
-      'multi-audio-english',
       'hindi-and-english',
+      'multi-audio-english',
       'no-hint',
     ])
     expect(dropReasons(ranked)).toEqual({
@@ -1126,7 +1178,28 @@ describe('rankCandidates with a chosen audio language', () => {
     })
   })
 
-  it('ranks the same with the language set to English or unset', () => {
+  it('ranks English first on a foreign title set to English', () => {
+    const list = [
+      candidate('japanese', { languages: ['ja'], seeders: 900 }),
+      candidate('no-hint', { seeders: 900 }),
+      candidate('english', { languages: ['en'], seeders: 5 }),
+      candidate('dual-audio', { multiAudio: true, seeders: 5 }),
+    ]
+    const ranked = rankCandidates(list, japanese('EN'))
+    expect(labels(ranked)).toEqual([
+      'dual-audio',
+      'english',
+      'no-hint',
+      'japanese',
+    ])
+    const stop = rankCandidates(
+      list,
+      japanese('en', { stopWhenAudioMissing: true }),
+    )
+    expect(dropReasons(stop)).toEqual({ japanese: 'language' })
+  })
+
+  it('ignores language on an English title or with none set', () => {
     const list = [
       candidate('english', { languages: ['en'], seeders: 50 }),
       candidate('japanese', { languages: ['ja'], seeders: 40 }),
@@ -1135,7 +1208,7 @@ describe('rankCandidates with a chosen audio language', () => {
       candidate('japanese-720p', { languages: ['ja'], resolution: '720p' }),
       candidate('french', { languages: ['fr'] }),
     ]
-    const unset = rankCandidates(list, at1080p('ja'))
+    const unset = rankCandidates(list, japanese(null))
     expect(labels(unset)).toEqual([
       'no-hint',
       'english',
@@ -1143,14 +1216,11 @@ describe('rankCandidates with a chosen audio language', () => {
       'dual-audio',
       'japanese-720p',
     ])
-    for (const context of [
-      japanese(null),
-      japanese(''),
-      japanese('en'),
-      japanese('EN', { stopWhenAudioMissing: true }),
-    ]) {
-      expect(rankCandidates(list, context)).toEqual(unset)
-    }
+    expect(rankCandidates(list, japanese(''))).toEqual(unset)
+    const english = { ...at1080p('en'), bothLanguagesFirst: true }
+    expect(rankCandidates(list, { ...english, audioLanguage: 'en' })).toEqual(
+      rankCandidates(list, english),
+    )
   })
 
   it('in Play now, goes after playing directly and resolution', () => {
@@ -1213,6 +1283,193 @@ describe('rankCandidates with a chosen audio language', () => {
   })
 })
 
+describe('rankCandidates with both wanted languages', () => {
+  const show = (
+    audioLanguage: string,
+    overrides: Partial<CandidateContext> = {},
+  ) =>
+    japanese(audioLanguage, {
+      preset: '4k',
+      bothLanguagesFirst: true,
+      ...overrides,
+    })
+  const offers = [
+    candidate('4k-japanese', {
+      languages: ['ja'],
+      resolution: '2160p',
+      seeders: 900,
+    }),
+    candidate('720p-dual', {
+      multiAudio: true,
+      resolution: '720p',
+      seeders: 900,
+    }),
+    candidate('1080p-japanese', { languages: ['ja'], seeders: 900 }),
+    candidate('1080p-dual', { multiAudio: true, seeders: 5 }),
+  ]
+
+  it('for a show, beats a higher resolution but never goes below 1080p', () => {
+    expect(labels(rankCandidates(offers, show('ja')))).toEqual([
+      '1080p-dual',
+      '4k-japanese',
+      '1080p-japanese',
+      '720p-dual',
+    ])
+  })
+
+  it('counts a release that names both languages, and keeps quality order among them', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('1080p-both', { languages: ['ja', 'en'], seeders: 900 }),
+        candidate('4k-japanese', { languages: ['ja'], resolution: '2160p' }),
+        candidate('4k-both', {
+          languages: ['en', 'ja'],
+          resolution: '2160p',
+          seeders: 60,
+        }),
+      ],
+      show('ja'),
+    )
+    expect(labels(ranked)).toEqual(['4k-both', '1080p-both', '4k-japanese'])
+  })
+
+  it('at the 720p preset, only breaks a tie inside the tier', () => {
+    const ranked = rankCandidates(offers, show('ja', { preset: '720p' }))
+    expect(labels(ranked)[0]).toBe('720p-dual')
+  })
+
+  it('for a movie, only breaks a tie inside a quality tier', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('1080p-hindi', { languages: ['hi'], seeders: 900 }),
+        candidate('1080p-multi', { multiAudio: true, seeders: 5 }),
+        candidate('4k-hindi', {
+          languages: ['hi'],
+          resolution: '2160p',
+          seeders: 60,
+        }),
+      ],
+      { ...at1080p('hi'), preset: '4k', audioLanguage: 'hi' },
+    )
+    expect(labels(ranked)).toEqual(['4k-hindi', '1080p-multi', '1080p-hindi'])
+  })
+
+  it('trusts an unnamed dual for a Hindi dub only when the title is Indian', () => {
+    const list = [
+      candidate('dual', { multiAudio: true, seeders: 900 }),
+      candidate('no-hint', { seeders: 900 }),
+      candidate('hindi', { languages: ['hi'], seeders: 5 }),
+      candidate('hindi-english', { languages: ['hi', 'en'], seeders: 1 }),
+    ]
+    expect(labels(rankCandidates(list, show('hi')))).toEqual([
+      'hindi-english',
+      'hindi',
+      'dual',
+      'no-hint',
+    ])
+    expect(
+      labels(rankCandidates(list, show('hi', { originalLanguage: 'te' }))),
+    ).toEqual(['dual', 'hindi-english', 'hindi', 'no-hint'])
+  })
+
+  it('in Play now, goes ahead of playing directly for a show but not a movie', () => {
+    const list = [
+      torrent('japanese-direct', {
+        languages: ['ja'],
+        container: 'mp4',
+        audioCodec: 'aac',
+      }),
+      torrent('dual-1080p', { multiAudio: true, seeders: 5 }),
+      torrent('dual-720p', { multiAudio: true, resolution: '720p' }),
+    ]
+    expect(
+      labels(rankCandidates(list, show('ja', { preset: 'play_now' }))),
+    ).toEqual(['dual-1080p', 'japanese-direct', 'dual-720p'])
+    expect(
+      labels(rankCandidates(list, japanese('ja', { preset: 'play_now' }))),
+    ).toEqual(['japanese-direct', 'dual-1080p', 'dual-720p'])
+  })
+
+  it('gives no boost to a dual torrent with 0 seeders, but keeps it for direct links', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('dual-dead', { multiAudio: true, seeders: 0 }),
+        candidate('both-dead', { languages: ['ja', 'en'], seeders: 0 }),
+        candidate('720p-japanese', { languages: ['ja'], resolution: '720p' }),
+        candidate('1080p-japanese', { languages: ['ja'], seeders: 900 }),
+        candidate('dual-link', { multiAudio: true, seeders: null }),
+        candidate('dual-weak', { multiAudio: true, seeders: 1 }),
+      ],
+      show('ja'),
+    )
+    expect(labels(ranked)).toEqual([
+      'dual-weak',
+      'dual-link',
+      '1080p-japanese',
+      'both-dead',
+      'dual-dead',
+      '720p-japanese',
+    ])
+  })
+
+  it('trusts the names when a dual lists two languages without the main audio', () => {
+    const ranked = rankCandidates(
+      [
+        candidate('dual-hindi-english', {
+          multiAudio: true,
+          languages: ['hi', 'en'],
+          seeders: 900,
+        }),
+        candidate('no-hint', { seeders: 900 }),
+        candidate('japanese', { languages: ['ja'], seeders: 5 }),
+        candidate('multi-french', { multiAudio: true, languages: ['fr'] }),
+      ],
+      show('ja'),
+    )
+    expect(labels(ranked)).toEqual([
+      'multi-french',
+      'japanese',
+      'dual-hindi-english',
+      'no-hint',
+    ])
+  })
+
+  it('takes the flag of India on a Multi release of a Telugu title as maybe Telugu', () => {
+    const [flagged] = normalizeStreams(
+      {
+        streams: [
+          {
+            name: 'Torrentio',
+            title: 'RRR 2022 1080p WEB-DL Multi Audio\n👤 60\n🇬🇧 / 🇮🇳',
+            infoHash: GOOD_HASH,
+            fileIdx: 0,
+          },
+        ],
+      },
+      'RRR',
+      null,
+    )
+    expect(flagged).toMatchObject({ multiAudio: true, languages: ['en', 'hi'] })
+    const telugu = candidate('telugu', { languages: ['te'], seeders: 60 })
+    const ranked = rankCandidates(
+      [telugu, flagged!],
+      show('te', { originalLanguage: 'te' }),
+    )
+    expect(labels(ranked)).toEqual([flagged!.label, 'telugu'])
+  })
+
+  it('still puts a known-bad hash last', () => {
+    const ranked = rankCandidates(
+      [
+        hashedTorrent('dual-bad', OTHER_HASH_A, { multiAudio: true }),
+        candidate('720p-japanese', { languages: ['ja'], resolution: '720p' }),
+      ],
+      show('ja', { badInfoHashes: new Set([OTHER_HASH_A]) }),
+    )
+    expect(labels(ranked)).toEqual(['720p-japanese', 'dual-bad'])
+  })
+})
+
 describe('rankCandidates by seeder health', () => {
   it('puts a healthier bucket ahead of a better release type or codec in the same tier', () => {
     const ranked = rankCandidates(
@@ -1252,6 +1509,48 @@ describe('rankCandidates by seeder health', () => {
     expect(pair(0, 1)).toEqual(['bluray', 'web'])
     expect(pair(null, 0)).toEqual(['web', 'bluray'])
     expect(pair(null, 1)).toEqual(['bluray', 'web'])
+  })
+
+  it('puts a strong 1080p release ahead of 4K ones under 50 seeders', () => {
+    const order = (
+      seeders4k: number | null,
+      seeders1080p: number,
+      preset: CandidateContext['preset'] = '4k',
+    ) =>
+      labels(
+        rankCandidates(
+          [
+            candidate('4k', {
+              resolution: '2160p',
+              releaseType: preset === '4k_remux' ? 'remux' : 'web',
+              seeders: seeders4k,
+            }),
+            candidate('1080p', { seeders: seeders1080p }),
+          ],
+          byPreset(preset),
+        ),
+      )
+    expect(order(49, 50)).toEqual(['1080p', '4k'])
+    expect(order(49, 50, '4k_remux')).toEqual(['1080p', '4k'])
+    expect(order(50, 900)).toEqual(['4k', '1080p'])
+    // No strong 1080p release to step down to.
+    expect(order(1, 49)).toEqual(['4k', '1080p'])
+    // A direct link has no seeder count.
+    expect(order(null, 900)).toEqual(['4k', '1080p'])
+  })
+
+  it('keeps a thin 4K release first when the only strong 1080p hash is known bad', () => {
+    const ranked = rankCandidates(
+      [
+        hashedTorrent('1080p-bad', OTHER_HASH_A, { seeders: 900 }),
+        hashedTorrent('4k-thin', OTHER_HASH_B, {
+          resolution: '2160p',
+          seeders: 20,
+        }),
+      ],
+      byPreset('4k', { badInfoHashes: new Set([OTHER_HASH_A]) }),
+    )
+    expect(labels(ranked)).toEqual(['4k-thin', '1080p-bad'])
   })
 
   it('puts a healthy fresh torrent ahead of a known-good hash that is nearly dead', () => {

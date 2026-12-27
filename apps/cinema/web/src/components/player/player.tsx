@@ -2,13 +2,18 @@ import * as React from 'react'
 import type {
   AudioTrack,
   Episode,
-  SubtitleTrack,
+  QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { Spinner } from '@lumavault/ui/components/ui/spinner'
 import { cn } from '@lumavault/ui/lib/utils'
 import { useMediaQuery } from '#/lib/media-query'
 
+import type { PlaybackCapabilitiesInit } from './capabilities'
 import { CaptionOverlay } from './caption-overlay'
+import { CastButton } from './cast-button'
+import type { CastTitle } from './cast-media'
+import { CastPanel } from './cast-panel'
+import { preferredTracks } from './cast-tracks'
 import {
   MEDIA_ERR_DECODE,
   MEDIA_ERR_SRC_NOT_SUPPORTED,
@@ -17,10 +22,10 @@ import {
   TOUCH_ONLY_QUERY,
 } from './constants'
 import {
-  isAirPlaying,
   toggleFullscreen,
   togglePlay,
   usePlayerShortcuts,
+  videoTarget,
 } from './media-actions'
 import { NextEpisodeCard, useNextEpisodePrompt } from './next-episode-card'
 import {
@@ -31,11 +36,14 @@ import {
   type NowPlaying,
 } from './player-controls'
 import { PlayerBackButton, PlayerMessage } from './player-message'
+import { QualityMenu, type QualityChoice } from './quality-menu'
+import { loadQualityCap, saveQualityCap, tierOfSize } from './quality-prefs'
 import {
   fileAudioLanguage,
   isForeignAudio,
   useAudioTracks,
 } from './use-audio-tracks'
+import { useCastPlayback } from './use-cast-playback'
 import { useFileWatch } from './use-file-watch'
 import { useHls, type HlsFailure } from './use-hls'
 import { useHlsSubtitles } from './use-hls-subtitles'
@@ -52,36 +60,38 @@ export interface ProgressReport {
   durationMs: bigint
 }
 
-// A stream link: a file the browser plays with byte ranges, or an HLS playlist.
+// A link to an HLS master playlist.
 export interface PlayerSource {
   url: string
   // When the link stops working. A missing time counts as already expired.
   expiresAt?: Date
-  format: 'file' | 'hls'
+  // The playlist an Apple TV loads when AirPlay starts, if not the same one.
+  airplayUrl?: string
 }
 
 export interface RefreshedPlayback {
-  // Best source first; an HLS playlist may be followed by its file as a fallback.
+  // The player plays the first source.
   sources: PlayerSource[]
-  subtitles: SubtitleTrack[]
   // Audio tracks of the stored file, when the link points at one.
   audioTracks?: AudioTrack[]
+  // Qualities the viewer can pick from, highest first; unset while a title is still downloading.
+  qualityTiers?: QualityTier[]
   // The stored file the link points at; unset for a link to a title still downloading.
   fileId?: string
 }
 
 interface PlayerProps {
   initialSources: PlayerSource[]
-  initialSubtitles: SubtitleTrack[]
   initialAudioTracks?: AudioTrack[]
+  initialQualityTiers?: QualityTier[]
   // ISO 639-1 code of the title's original language, empty when unknown.
   originalLanguage?: string
   // Movie or series an audio switch is remembered for; empty remembers nothing.
   titleKey?: string
   resumePositionMs: bigint
   onReportProgress: (report: ProgressReport) => void
-  // Asks the server for fresh stream and subtitle links, rejecting when none is available.
-  onRefreshPlayback: () => Promise<RefreshedPlayback>
+  // Asks the server for fresh stream links up to a quality, rejecting when none is available.
+  onRefreshPlayback: (maxQuality: QualityTier) => Promise<RefreshedPlayback>
   nowPlaying?: NowPlaying
   nextEpisode?: Episode
   onPlayNext?: () => void
@@ -97,6 +107,13 @@ interface PlayerProps {
   // Resolves the stored file the title plays now, empty when none. While playing, the player
   // asks every minute and moves to a new file at the same position.
   onCheckFile?: () => Promise<string>
+  // Names the title to a TV, so a page loaded later can tell the TV already plays it. Only a
+  // title that can be cast has one.
+  castKey?: string
+  // Asks the server for the title in a form the TV plays, resolving null when it has none.
+  onCastPlayback?: (
+    capabilities: PlaybackCapabilitiesInit,
+  ) => Promise<CastTitle | null>
 }
 
 type PlayerFailure = 'unsupported' | 'failed'
@@ -121,8 +138,8 @@ function hasExpired(source: PlayerSource): boolean {
 
 export function Player({
   initialSources,
-  initialSubtitles,
   initialAudioTracks,
+  initialQualityTiers,
   originalLanguage = '',
   titleKey = '',
   resumePositionMs,
@@ -136,6 +153,8 @@ export function Player({
   timings,
   fileId = '',
   onCheckFile,
+  castKey,
+  onCastPlayback,
 }: PlayerProps) {
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
   const [video, setVideo] = React.useState<HTMLVideoElement | null>(null)
@@ -147,12 +166,7 @@ export function Player({
   const settingsRef = React.useRef<ViewerSettings | null>(null)
   const [sources, setSources] = React.useState(initialSources)
   const source = sources[0]!
-  // Frame previews seek a file, so an HLS source borrows its fallback file when there is one.
-  const previewSrc = relay
-    ? undefined
-    : source.format === 'hls'
-      ? sources.find((s) => s.format === 'file')?.url
-      : source.url
+  const previewUrl = relay ? undefined : source.url
   // Bumped on every reload so the video element starts over, even with the same link.
   const [attempt, setAttempt] = React.useState(0)
   const [failure, setFailure] = React.useState<PlayerFailure | null>(null)
@@ -161,17 +175,24 @@ export function Player({
     initialAudioTracks ?? [],
   )
   const fileIdRef = React.useRef(fileId)
-  const [upgraded, setUpgraded] = React.useState(false)
+  const [qualityTiers, setQualityTiers] = React.useState(
+    initialQualityTiers ?? [],
+  )
+  const [qualityCap, setQualityCap] = React.useState(loadQualityCap)
+  // The cap the current stream was asked for, which a failed change goes back to.
+  const playingCapRef = React.useRef(qualityCap)
+  // The cap remembered on this device, which follows only once a stream shows a frame. A quality
+  // that cannot play is then not asked for again on every visit.
+  const savedCapRef = React.useRef(qualityCap)
+  const qualityPickRef = React.useRef(0)
+  const [notice, setNotice] = React.useState<string | null>(null)
   React.useEffect(() => {
-    if (!upgraded) {
+    if (notice === null) {
       return
     }
-    const timeout = window.setTimeout(
-      () => setUpgraded(false),
-      QUALITY_NOTICE_MS,
-    )
+    const timeout = window.setTimeout(() => setNotice(null), QUALITY_NOTICE_MS)
     return () => window.clearTimeout(timeout)
-  }, [upgraded])
+  }, [notice])
 
   // Where playback continues once the current stream's metadata loads.
   const startAtSecondsRef = React.useRef(Number(resumePositionMs) / 1000)
@@ -180,6 +201,9 @@ export function Player({
   const readyRef = React.useRef(false)
   const refreshedRef = React.useRef(false)
   const positionRef = React.useRef<Position | null>(null)
+  // The position on screen is an old one from a TV, not the viewer's. Nothing is saved from this
+  // page until the viewer plays on from it.
+  const stalePositionRef = React.useRef(false)
   const onReportRef = React.useRef(onReportProgress)
   onReportRef.current = onReportProgress
 
@@ -195,7 +219,7 @@ export function Player({
 
   const report = React.useCallback(() => {
     const position = positionRef.current
-    if (!position) {
+    if (!position || stalePositionRef.current) {
       return
     }
     onReportRef.current({
@@ -227,63 +251,115 @@ export function Player({
   // Touch screens use the browser's controls, which handle taps and full screen natively.
   const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
-  const refreshSubtitleTracks = React.useCallback(async () => {
-    const fresh = await onRefreshPlayback()
-    return fresh.subtitles
-  }, [onRefreshPlayback])
   const fileLanguage = fileAudioLanguage(protoAudioTracks, originalLanguage)
   // Updated once the audio tracks load or the viewer switches, so subtitles can follow.
   const [audioLanguage, setAudioLanguage] = React.useState(fileLanguage)
   const subtitles = useSubtitles({
-    initialTracks: initialSubtitles,
-    nativeControls,
-    video,
-    currentTime: state.currentTime,
-    onRefreshSubtitles: refreshSubtitleTracks,
     foreignAudio: isForeignAudio(audioLanguage),
   })
+  const target = React.useMemo(
+    () => (video ? videoTarget(video) : null),
+    [video],
+  )
   usePlayerShortcuts(
-    video,
+    target,
     controls.poke,
     !nativeControls && subtitles.tracks.length > 0
       ? subtitles.toggle
       : undefined,
   )
-  const next = nextEpisode && onPlayNext ? nextEpisode : undefined
-  const nextPrompt = useNextEpisodePrompt(state, next !== undefined, () =>
-    onPlayNext?.(),
-  )
 
   // Keeps position and viewer settings so the next load picks up where this one stopped.
   const rememberPlayback = () => {
-    readyRef.current = false
     const current = videoRef.current
-    if (current) {
+    // A stream replaced before it loaded still has the browser's defaults, not these settings.
+    if (current && (readyRef.current || !settingsRef.current)) {
       settingsRef.current = {
         volume: current.volume,
         muted: current.muted,
         rate: current.playbackRate,
       }
     }
+    readyRef.current = false
     if (positionRef.current) {
       startAtSecondsRef.current = positionRef.current.positionMs / 1000
     }
   }
 
+  const cast = useCastPlayback({
+    castKey,
+    onCastPlayback,
+    qualityCap,
+    getPosition: () => {
+      if (videoRef.current) {
+        capture(videoRef.current)
+      }
+      return positionRef.current
+        ? positionRef.current.positionMs / 1000
+        : startAtSecondsRef.current
+    },
+    getStartingTracks: () =>
+      preferredTracks(protoAudioTracks, titleKey, originalLanguage),
+    onStart: () => {
+      rememberPlayback()
+      // The TV has the position from here on, so nothing stale is saved from this page.
+      positionRef.current = null
+    },
+    onStop: (seconds, paused, stale) => {
+      if (seconds !== null) {
+        startAtSecondsRef.current = seconds
+      }
+      stalePositionRef.current = stale
+      wantsPlayRef.current = !paused
+      // The panel may have changed the remembered subtitles.
+      subtitles.reloadPreference()
+      // The quality was changed on the TV, and the browser's stream is still the old one.
+      if (qualityCap !== playingCapRef.current) {
+        void loadQuality(qualityCap)
+      }
+    },
+  })
+  // The browser holds still while the title moves to a TV, and plays on if the TV does not take it.
+  React.useEffect(() => {
+    if (!cast.starting) {
+      return
+    }
+    const wasPlaying = wantsPlayRef.current
+    wantsPlayRef.current = false
+    videoRef.current?.pause()
+    return () => {
+      if (wasPlaying) {
+        wantsPlayRef.current = true
+        videoRef.current?.play().catch(() => {})
+      }
+    }
+  }, [cast.starting])
+  const next = nextEpisode && onPlayNext ? nextEpisode : undefined
+  // The video's last state stays behind while a TV plays, and must not count down to the next
+  // episode.
+  const nextPrompt = useNextEpisodePrompt(
+    state,
+    next !== undefined && !cast.casting,
+    () => onPlayNext?.(),
+  )
+
   // Loads fresh links. Moving from one stored file to another is a better copy swapped in.
-  const applyFresh = (fresh: RefreshedPlayback) => {
+  const applyFresh = (fresh: RefreshedPlayback, cap: QualityTier) => {
+    playingCapRef.current = cap
     const previous = fileIdRef.current
     if (fresh.fileId !== undefined) {
       fileIdRef.current = fresh.fileId
     }
     setSources(fresh.sources)
-    subtitles.replaceTracks(fresh.subtitles)
     if (fresh.audioTracks) {
       setProtoAudioTracks(fresh.audioTracks)
     }
+    if (fresh.qualityTiers) {
+      setQualityTiers(fresh.qualityTiers)
+    }
     setAttempt((value) => value + 1)
     if (previous !== '' && fresh.fileId && fresh.fileId !== previous) {
-      setUpgraded(true)
+      setNotice('Quality upgraded')
     }
   }
 
@@ -292,7 +368,7 @@ export function Player({
     setFailure(null)
     setRecovering(true)
     try {
-      applyFresh(await onRefreshPlayback())
+      applyFresh(await onRefreshPlayback(qualityCap), qualityCap)
     } catch {
       setFailure('failed')
     } finally {
@@ -304,7 +380,7 @@ export function Player({
   const switchFile = async () => {
     let fresh: RefreshedPlayback
     try {
-      fresh = await onRefreshPlayback()
+      fresh = await onRefreshPlayback(qualityCap)
     } catch {
       return
     }
@@ -312,7 +388,38 @@ export function Player({
       return
     }
     rememberPlayback()
-    applyFresh(fresh)
+    applyFresh(fresh, qualityCap)
+  }
+
+  // Reloads at the same position from a playlist for the new cap. The current stream plays on
+  // until the link arrives, and stays if none does. Only the latest pick counts.
+  const loadQuality = async (cap: QualityTier) => {
+    qualityPickRef.current += 1
+    const pick = qualityPickRef.current
+    setQualityCap(cap)
+    let fresh: RefreshedPlayback
+    try {
+      fresh = await onRefreshPlayback(cap)
+    } catch {
+      if (pick === qualityPickRef.current) {
+        setQualityCap(playingCapRef.current)
+        setNotice("Couldn't change the quality")
+      }
+      return
+    }
+    if (pick === qualityPickRef.current) {
+      rememberPlayback()
+      // The old stream may have failed for good while the link was on its way.
+      setFailure(null)
+      applyFresh(fresh, cap)
+    }
+  }
+  const changeQuality = async (cap: QualityTier) => {
+    // The menu also reports a click on the choice already made, and one left open during a
+    // reload still takes clicks.
+    if (cap !== qualityCap && !recovering) {
+      await loadQuality(cap)
+    }
   }
 
   useFileWatch({
@@ -326,17 +433,6 @@ export function Player({
     event: React.SyntheticEvent<HTMLVideoElement>,
   ) => {
     const video = event.currentTarget
-    // Some browsers play only the audio of a video track they cannot decode, such as HEVC.
-    // Skip this check for HLS (which emits loadedmetadata before decoding the first video
-    // frame) and while AirPlaying (Safari may report 0x0 locally during handoff).
-    if (
-      source.format !== 'hls' &&
-      video.videoWidth === 0 &&
-      !isAirPlaying(video)
-    ) {
-      setFailure('unsupported')
-      return
-    }
     if (startAtSecondsRef.current > 0) {
       video.currentTime = startAtSecondsRef.current
     }
@@ -355,16 +451,11 @@ export function Player({
     }
   }
 
-  // An HLS playlist that fails falls back to its file, if any, before showing an error.
-  const fallBackToFile = (): boolean => {
-    const files = sources.filter((s) => s.format === 'file')
-    if (source.format !== 'hls' || files.length === 0) {
-      return false
+  const handleLoadedData = () => {
+    if (savedCapRef.current !== playingCapRef.current) {
+      savedCapRef.current = playingCapRef.current
+      saveQualityCap(playingCapRef.current)
     }
-    rememberPlayback()
-    setSources(files)
-    setAttempt((value) => value + 1)
-    return true
   }
 
   // Fetches a new link once and resumes at the same time, if the link may be what failed.
@@ -374,10 +465,18 @@ export function Player({
       void reload()
       return
     }
-    if (fallBackToFile()) {
-      return
-    }
+    // The error screen removes the video, and a quality picked just before may still load.
+    rememberPlayback()
     setFailure(failure)
+  }
+
+  // Subtitle links expire with the stream, so a refused one refreshes the stream once it has
+  // expired. Refusing a link that has not expired would refresh again on every load.
+  const refreshExpiredSubtitles = () => {
+    if (!refreshedRef.current && hasExpired(source)) {
+      refreshedRef.current = true
+      void reload()
+    }
   }
 
   const handleError = (event: React.SyntheticEvent<HTMLVideoElement>) => {
@@ -389,16 +488,32 @@ export function Player({
 
   const { hls, useNative: useNativeHls } = useHls(
     video,
-    source.format === 'hls' ? source.url : undefined,
+    source.url,
+    source.airplayUrl,
     (hlsFailure: HlsFailure) => {
-      if (hlsFailure !== 'unsupported') {
-        handleStreamFailure('failed', hlsFailure === 'rejected')
-      } else if (!fallBackToFile()) {
+      if (hlsFailure === 'subtitles-rejected') {
+        refreshExpiredSubtitles()
+      } else if (hlsFailure === 'unsupported') {
+        rememberPlayback()
         setFailure('unsupported')
+      } else {
+        handleStreamFailure('failed', hlsFailure === 'rejected')
       }
     },
+    (instance) => hlsSubtitles.chooseBeforeLoad(instance),
+    () => hlsSubtitles.trackDropped(),
   )
-  const playWithHlsJs = source.format === 'hls' && !useNativeHls
+  const playWithHlsJs = !useNativeHls
+  // Starting AirPlay makes Safari play the native alternative source, and hls.js detaches itself.
+  // When AirPlay ends, a fresh video element and hls.js pick up at the same position.
+  const wasAirPlayingRef = React.useRef(false)
+  React.useEffect(() => {
+    if (wasAirPlayingRef.current && !state.airplaying && hls?.media === null) {
+      rememberPlayback()
+      setAttempt((value) => value + 1)
+    }
+    wasAirPlayingRef.current = state.airplaying
+  }, [state.airplaying, hls])
   const audioTracks = useAudioTracks({
     video,
     hls,
@@ -413,27 +528,43 @@ export function Player({
   React.useEffect(() => {
     setAudioLanguage(playingLanguage)
   }, [playingLanguage])
-  // A relay stream carries its subtitles while it downloads. Library tracks win once the
-  // relay reply has them.
-  const liveSubtitles = useHlsSubtitles({
-    enabled:
-      relay &&
-      source.format === 'hls' &&
-      !subtitles.tracks.some((track) => track.url),
+  const hlsSubtitles = useHlsSubtitles({
     video,
     hls,
     nativeHls: useNativeHls,
+    tracks: subtitles.tracks,
     activeTrackId: subtitles.activeTrackId,
     showNative: nativeControls,
+    airplaying: state.airplaying,
+    onTracks: subtitles.replaceTracks,
     onSelectTrack: subtitles.selectTrack,
   })
-  const { replaceTracks } = subtitles
-  React.useEffect(() => {
-    if (liveSubtitles.tracks.length > 0) {
-      replaceTracks(liveSubtitles.tracks)
-    }
-  }, [liveSubtitles.tracks, replaceTracks])
 
+  const heading = nowPlaying
+    ? [nowPlaying.title, nowPlaying.detail].filter(Boolean).join(' ')
+    : 'Player'
+
+  // The video element is gone while a TV plays, so the browser fetches nothing more of the stream.
+  if (cast.casting) {
+    return (
+      <CastPanel
+        deviceName={cast.deviceName}
+        heading={heading}
+        showHeading={nowPlaying !== undefined}
+        castKey={castKey ?? ''}
+        onReportProgress={onReportProgress}
+        onPlayNext={next ? onPlayNext : undefined}
+        titleKey={titleKey}
+        qualityTiers={qualityTiers}
+        qualityCap={qualityCap}
+        onCastPlayback={onCastPlayback}
+        onQualityChange={(cap) => {
+          setQualityCap(cap)
+          saveQualityCap(cap)
+        }}
+      />
+    )
+  }
   if (failure === 'unsupported') {
     return (
       <PlayerMessage
@@ -451,9 +582,13 @@ export function Player({
     )
   }
 
-  const heading = nowPlaying
-    ? [nowPlaying.title, nowPlaying.detail].filter(Boolean).join(' ')
-    : 'Player'
+  const quality: QualityChoice = {
+    tiers: qualityTiers,
+    cap: qualityCap,
+    playing: tierOfSize(state.videoWidth, state.videoHeight),
+    disabled: recovering,
+    onSelect: (cap) => void changeQuality(cap),
+  }
 
   return (
     <main
@@ -480,9 +615,11 @@ export function Player({
         }
         onDoubleClick={nativeControls ? undefined : toggleFullscreen}
         onLoadedMetadata={handleLoadedMetadata}
+        onLoadedData={handleLoadedData}
         onTimeUpdate={(event) => capture(event.currentTarget)}
         onPlay={() => {
           wantsPlayRef.current = true
+          stalePositionRef.current = false
         }}
         onPause={(event) => {
           wantsPlayRef.current = false
@@ -490,32 +627,14 @@ export function Player({
           report()
         }}
         onError={playWithHlsJs ? undefined : handleError}
-      >
-        {nativeControls
-          ? subtitles.nativeTracks.map((track) => (
-              <track
-                key={track.id}
-                data-track-id={track.id}
-                kind="subtitles"
-                src={track.src}
-                srcLang={track.srcLang}
-                label={track.label}
-                default={track.isDefault}
-              />
-            ))
-          : null}
-      </video>
+      ></video>
       {!nativeControls ? (
         <CaptionOverlay
-          cues={
-            liveSubtitles.activeCues.length > 0
-              ? liveSubtitles.activeCues
-              : subtitles.activeCues
-          }
+          cues={hlsSubtitles.activeCues}
           controlsVisible={controls.visible}
         />
       ) : null}
-      {recovering || waitingForData ? (
+      {recovering || waitingForData || cast.starting ? (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4">
           <Spinner className="size-10 text-white" />
           {stillPreparing ? (
@@ -525,12 +644,12 @@ export function Player({
           ) : null}
         </div>
       ) : null}
-      {upgraded ? (
+      {notice !== null ? (
         <p
           role="status"
           className="pointer-events-none absolute top-6 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-4 py-2 text-sm text-white"
         >
-          Quality upgraded
+          {notice}
         </p>
       ) : null}
       {nativeControls ? (
@@ -547,6 +666,12 @@ export function Player({
                 triggerClassName="size-9 bg-black/40 [&_svg:not([class*=size-])]:size-5"
               />
             ) : null}
+            <QualityMenu
+              quality={quality}
+              side="bottom"
+              align="start"
+              triggerClassName="size-9 bg-black/40 [&_svg:not([class*=size-])]:size-5"
+            />
           </div>
           {video && state.airplayAvailable ? (
             <AirPlayButton
@@ -555,12 +680,15 @@ export function Player({
               className="absolute top-4 right-4 bg-black/40"
             />
           ) : null}
+          {/* Safari offers AirPlay and Chrome offers Cast, so only one of the two shows. */}
+          <CastButton className="absolute top-4 right-4 bg-black/40" />
         </>
-      ) : video ? (
+      ) : video && target ? (
         <PlayerControls
           video={video}
+          target={target}
           state={state}
-          previewSrc={previewSrc}
+          previewUrl={previewUrl}
           audioTracks={audioTracks}
           nowPlaying={nowPlaying}
           visible={controls.visible}
@@ -570,6 +698,7 @@ export function Player({
           subtitleTracks={subtitles.tracks}
           activeSubtitleTrackId={subtitles.activeTrackId}
           onSelectSubtitleTrack={subtitles.selectTrack}
+          quality={quality}
         />
       ) : null}
       {next && nextPrompt.show ? (

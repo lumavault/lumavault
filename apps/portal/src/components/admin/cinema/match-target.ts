@@ -37,6 +37,18 @@ export function targetLabel(target: MatchTarget): string {
   return `${target.seriesTitle} ${episodeCode(target.seasonNumber, target.episodeNumber)}`
 }
 
+/** The movie or episode a file is matched to, null for an unmatched file. */
+export function matchedTitle(file: MediaFile): string | null {
+  switch (file.match.case) {
+    case 'movie':
+      return targetLabel({ case: 'movie', ...file.match.value })
+    case 'episode':
+      return targetLabel({ case: 'episode', ...file.match.value })
+    default:
+      return null
+  }
+}
+
 export function matchRequestTarget(target: MatchTarget) {
   if (target.case === 'movie') {
     return { case: 'tmdbMovieId' as const, value: target.tmdbId }

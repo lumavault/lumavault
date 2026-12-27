@@ -2,6 +2,12 @@
 // their priorities, using TMDB for episode lists and the library for what is already playable.
 import { Code, ConnectError } from '@connectrpc/connect'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
+import {
+  isMovieReleased,
+  isReleased,
+  isWaitingForRelease,
+  releaseTimeForAirDate,
+} from '#/data/cinema/download-job/release.js'
 import type {
   DownloadTarget,
   NewDownloadJob,
@@ -24,10 +30,16 @@ import {
 } from '#/services/cinema-library/index.js'
 
 import {
+  episodeNoAirDateError,
+  movieNotReleasedError,
   seasonRelayModeError,
   titleInLibraryError,
+  unreleasedPlayNowError,
   type RequestTargetValue,
 } from './convert.js'
+
+/** A job to queue, and whether the viewer's request on it is auto-queued rather than their own. */
+export type PlannedJob = NewDownloadJob & { autoQueued: boolean }
 
 /** A stable key for one movie or episode, for set lookups. */
 export function targetKey(target: DownloadTarget): string {
@@ -80,18 +92,14 @@ function notFound(what: string): ConnectError {
   return new ConnectError(`catalog ${what} not found`, Code.NotFound)
 }
 
-// An episode with an air date today or earlier, in UTC. Unknown dates count as not aired.
-function hasAired(episode: TmdbEpisodeDetails, today: string): boolean {
-  return episode.airDate !== null && episode.airDate <= today
-}
-
-function episodeJob(
+export function episodeJob(
   series: TmdbSeriesDetails,
   seasonNumber: number,
   episode: TmdbEpisodeDetails,
   priority: NewDownloadJob['priority'],
   mode: RequestModeValue = 'when_ready',
-): NewDownloadJob {
+  autoQueued = false,
+): PlannedJob {
   return {
     target: {
       kind: 'episode',
@@ -107,12 +115,14 @@ function episodeJob(
     episodeTitle: episode.title,
     posterPath: series.posterPath,
     stillPath: episode.stillPath,
+    releaseAt: releaseTimeForAirDate(episode.airDate),
     priority,
     mode,
+    autoQueued,
   }
 }
 
-async function getSeasonEpisodes(
+export async function getSeasonEpisodes(
   tmdb: TmdbClient,
   tmdbSeriesId: number,
   seasonNumber: number,
@@ -136,6 +146,14 @@ async function getSeriesOrThrow(
   return series
 }
 
+// An episode found in its season's sorted episode list.
+export interface EpisodeAt {
+  seasonNumber: number
+  episodes: TmdbEpisodeDetails[]
+  index: number
+  episode: TmdbEpisodeDetails
+}
+
 // The episode after the given one: the next in its season, else the first episode of the next
 // numbered season. Specials (season 0) never cross into another season.
 async function nextEpisode(
@@ -144,10 +162,10 @@ async function nextEpisode(
   seasonNumber: number,
   episodes: TmdbEpisodeDetails[],
   index: number,
-): Promise<{ seasonNumber: number; episode: TmdbEpisodeDetails } | null> {
+): Promise<EpisodeAt | null> {
   const sameSeason = episodes[index + 1]
   if (sameSeason) {
-    return { seasonNumber, episode: sameSeason }
+    return { seasonNumber, episodes, index: index + 1, episode: sameSeason }
   }
   if (seasonNumber === 0) {
     return null
@@ -161,68 +179,60 @@ async function nextEpisode(
   }
   const nextEpisodes = await getSeasonEpisodes(tmdb, series.tmdbId, nextSeason)
   const first = nextEpisodes?.[0]
-  return first ? { seasonNumber: nextSeason, episode: first } : null
-}
-
-// The episode after episodes[index] as a medium When ready job, or null when it has not aired.
-async function nextAiredEpisodeJob(
-  tmdb: TmdbClient,
-  series: TmdbSeriesDetails,
-  seasonNumber: number,
-  episodes: TmdbEpisodeDetails[],
-  index: number,
-  today: string,
-): Promise<NewDownloadJob | null> {
-  const next = await nextEpisode(tmdb, series, seasonNumber, episodes, index)
-  return next && hasAired(next.episode, today)
-    ? episodeJob(series, next.seasonNumber, next.episode, 'medium')
+  return first
+    ? {
+        seasonNumber: nextSeason,
+        episodes: nextEpisodes,
+        index: 0,
+        episode: first,
+      }
     : null
 }
 
-/**
- * The job that keeps a series going once a viewer plays an episode: the next aired episode,
- * medium and When ready, the same one a request for the played episode would queue. Null when
- * TMDB does not know the played episode, nothing after it has aired, or the next episode is
- * already in the library. Earlier missing episodes are left alone.
- */
-export async function planNextEpisode(
-  ctx: ModuleContext,
-  played: { tmdbSeriesId: number; seasonNumber: number; episodeNumber: number },
-  userId: string,
-  now = new Date(),
-): Promise<NewDownloadJob | null> {
-  const tmdb = resolveTmdb(ctx)
-  const [series, episodes] = await Promise.all([
-    withCatalogErrors(() => tmdb.getSeries(played.tmdbSeriesId)),
-    getSeasonEpisodes(tmdb, played.tmdbSeriesId, played.seasonNumber),
-  ])
-  const index =
-    episodes?.findIndex((e) => e.episodeNumber === played.episodeNumber) ?? -1
-  if (!series || !episodes || index < 0) {
-    return null
+// Up to count episodes after the given one, crossing into later seasons. It stops at the first
+// one that is not out yet, keeping that one only when asked to and it has an air date.
+export async function followingEpisodes(
+  tmdb: TmdbClient,
+  series: TmdbSeriesDetails,
+  from: Omit<EpisodeAt, 'episode'>,
+  now: Date,
+  count: number,
+  { includeUnaired = false } = {},
+): Promise<EpisodeAt[]> {
+  const found: EpisodeAt[] = []
+  let at = from
+  while (found.length < count) {
+    const next = await nextEpisode(
+      tmdb,
+      series,
+      at.seasonNumber,
+      at.episodes,
+      at.index,
+    )
+    if (!next) {
+      break
+    }
+    if (!isReleased(next.episode.airDate, now)) {
+      if (includeUnaired && next.episode.airDate !== null) {
+        found.push(next)
+      }
+      break
+    }
+    found.push(next)
+    at = next
   }
-  const job = await nextAiredEpisodeJob(
-    tmdb,
-    series,
-    played.seasonNumber,
-    episodes,
-    index,
-    now.toISOString().slice(0, 10),
-  )
-  if (!job) {
-    return null
-  }
-  const library = await inLibraryKeys(ctx.db, [job.target], userId)
-  return library.has(targetKey(job.target)) ? null : job
+  return found
 }
 
 /**
- * The jobs a request needs, in title order. A movie or episode is high; an episode also queues
- * the next aired episode at medium. A season queues its aired episodes low, with the first two
- * high and medium. Titles already in the library are left out, and a request for nothing but
- * in-library titles fails with AlreadyExists. Play now and Wait for quality apply to the movie
- * or episode asked for only; a next episode queued alongside it stays When ready, and a season
- * fails with InvalidArgument.
+ * The jobs a request needs, in title order. A movie or episode is high; an episode also
+ * auto-queues the next aired episode at medium. A season queues its aired episodes low, with the
+ * first two high and medium. Aired means the release time has passed. Titles already in the
+ * library are left out, and a request for nothing but in-library titles fails with
+ * AlreadyExists. Play now applies to the movie or episode asked for only; a next episode queued
+ * alongside it stays Download, and a season fails with InvalidArgument. An episode not out yet
+ * is queued to wait for its release; Play now on it, an episode with no air date, and a movie
+ * not out yet fail with FailedPrecondition.
  */
 export async function planRequest(
   ctx: ModuleContext,
@@ -230,12 +240,11 @@ export async function planRequest(
   userId: string,
   mode: RequestModeValue,
   now = new Date(),
-): Promise<NewDownloadJob[]> {
+): Promise<PlannedJob[]> {
   if (isRelayMode(mode) && target.kind === 'season') {
     throw seasonRelayModeError()
   }
   const tmdb = resolveTmdb(ctx)
-  const today = now.toISOString().slice(0, 10)
 
   if (target.kind === 'movie') {
     const movie = await withCatalogErrors(() =>
@@ -248,6 +257,10 @@ export async function planRequest(
     if (library.has(targetKey(target))) {
       throw titleInLibraryError()
     }
+    // A movie cannot wait for its release yet, so one not out, or with no date, is refused.
+    if (!isMovieReleased(movie.releaseDate, now)) {
+      throw movieNotReleasedError()
+    }
     return [
       {
         target,
@@ -255,6 +268,7 @@ export async function planRequest(
         posterPath: movie.posterPath,
         priority: 'high',
         mode,
+        autoQueued: false,
       },
     ]
   }
@@ -281,15 +295,26 @@ export async function planRequest(
       'high',
       mode,
     )
-    const following = await nextAiredEpisodeJob(
+    const [next] = await followingEpisodes(
       tmdb,
       series,
-      target.seasonNumber,
-      episodes,
-      index,
-      today,
+      { seasonNumber: target.seasonNumber, episodes, index },
+      now,
+      1,
     )
-    const jobs = following ? [requested, following] : [requested]
+    const jobs = next
+      ? [
+          requested,
+          episodeJob(
+            series,
+            next.seasonNumber,
+            next.episode,
+            'medium',
+            'when_ready',
+            true,
+          ),
+        ]
+      : [requested]
     const library = await inLibraryKeys(
       ctx.db,
       jobs.map((j) => j.target),
@@ -298,11 +323,19 @@ export async function planRequest(
     if (library.has(targetKey(requested.target))) {
       throw titleInLibraryError()
     }
+    // An episode not out yet waits for its release, which needs a known date and Download.
+    const releaseAt = requested.releaseAt ?? null
+    if (releaseAt === null) {
+      throw episodeNoAirDateError()
+    }
+    if (isRelayMode(mode) && isWaitingForRelease({ releaseAt }, now)) {
+      throw unreleasedPlayNowError()
+    }
     return jobs.filter((j) => !library.has(targetKey(j.target)))
   }
 
   const aired = episodes
-    .filter((e) => hasAired(e, today))
+    .filter((e) => isReleased(e.airDate, now))
     .map((e) => episodeJob(series, target.seasonNumber, e, 'low'))
   const library = await inLibraryKeys(
     ctx.db,

@@ -1,10 +1,14 @@
 import { create } from '@bufbuild/protobuf'
 import { EpisodeSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { TOUCH_ONLY_QUERY } from '#/components/player/constants'
+import {
+  CAST_SENDER_SCRIPT_URL,
+  TOUCH_ONLY_QUERY,
+} from '#/components/player/constants'
+import { cinemaConfig } from '#/config'
 import { makeMovie, makeSeries } from '#test/support/cinema-catalog'
 import {
-  findVideo,
+  findNativeVideo,
   playbackResponse,
   renderPlayer,
 } from '#test/support/render-player'
@@ -44,7 +48,7 @@ async function openMovie() {
   const rendered = renderPlayer(() =>
     playbackResponse({ movie: makeMovie({ id: 'm1', title: 'Dune' }) }),
   )
-  const video = await findVideo()
+  const video = await findNativeVideo()
   loadVideo(video)
   return { ...rendered, video }
 }
@@ -63,6 +67,39 @@ afterEach(() => {
 })
 
 describe('Player controls', () => {
+  it("shows no Cast button and loads nothing of Google's without a Cast application ID", async () => {
+    Object.defineProperty(navigator, 'presentation', {
+      configurable: true,
+      value: {},
+    })
+    try {
+      await openMovie()
+
+      expect(screen.getByRole('button', { name: 'Full screen' })).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Cast' })).toBeNull()
+      expect(
+        document.head.querySelector(`script[src="${CAST_SENDER_SCRIPT_URL}"]`),
+      ).toBeNull()
+    } finally {
+      Reflect.deleteProperty(navigator, 'presentation')
+    }
+  })
+
+  it("shows no Cast button and loads nothing of Google's in a browser that cannot cast", async () => {
+    cinemaConfig.castAppId = 'CAFE1234'
+    try {
+      await openMovie()
+
+      expect(screen.getByRole('button', { name: 'Full screen' })).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Cast' })).toBeNull()
+      expect(
+        document.head.querySelector(`script[src="${CAST_SENDER_SCRIPT_URL}"]`),
+      ).toBeNull()
+    } finally {
+      cinemaConfig.castAppId = ''
+    }
+  })
+
   it('names the movie being watched', async () => {
     await openMovie()
 
@@ -72,7 +109,7 @@ describe('Player controls', () => {
 
   it('names the series and episode being watched', async () => {
     renderPlayer(episodePlayback, '/watch/episode/e2')
-    await findVideo()
+    await findNativeVideo()
 
     expect(
       screen.getByRole('heading', { name: 'Andor S1 E2 That Would Be Me' }),
@@ -177,7 +214,7 @@ describe('Player controls', () => {
       episodePlayback,
       '/watch/episode/e2',
     )
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video, { durationSeconds: 2700 })
 
     playTo(video, 2600)
@@ -201,7 +238,7 @@ describe('Player controls', () => {
 
   it('counts down to the next episode while playing, unless dismissed', async () => {
     const { router } = renderPlayer(episodePlayback, '/watch/episode/e2')
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video, { durationSeconds: 2700 })
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     setPlaying(video, true)
@@ -225,7 +262,7 @@ describe('Player controls', () => {
 
   it('has a next episode button only for episodes with one after them', async () => {
     const { router } = renderPlayer(episodePlayback, '/watch/episode/e2')
-    await findVideo()
+    await findNativeVideo()
 
     fireEvent.click(screen.getByRole('button', { name: 'Next episode' }))
     await waitFor(() =>
@@ -341,7 +378,7 @@ describe('Player controls on touch screens', () => {
 
   it('keeps Back and the next episode card', async () => {
     const { router } = renderPlayer(episodePlayback, '/watch/episode/e2')
-    const video = await findVideo()
+    const video = await findNativeVideo()
     loadVideo(video, { durationSeconds: 2700 })
 
     expect(screen.getByRole('button', { name: 'Back' })).toBeVisible()

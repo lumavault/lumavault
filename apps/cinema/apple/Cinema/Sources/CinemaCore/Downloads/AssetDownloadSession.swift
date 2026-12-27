@@ -20,6 +20,8 @@ public enum DownloadSource: Equatable, Sendable {
 public enum DownloadFailure: Equatable, Sendable {
     case cancelled
     case diskFull
+    // HTTP 404: an object or playlist the link names is gone, as after a file swap.
+    case notFound
     // Anything else: the server can't be reached, a server error, a timeout.
     case other
 
@@ -29,6 +31,8 @@ public enum DownloadFailure: Equatable, Sendable {
             self = .cancelled
         } else if Self.isDiskFull(error) {
             self = .diskFull
+        } else if Self.isNotFound(error) {
+            self = .notFound
         } else {
             self = .other
         }
@@ -45,6 +49,18 @@ public enum DownloadFailure: Equatable, Sendable {
             return isDiskFull(underlying)
         }
     }
+
+    // HLS downloads report an HTTP 404 as CoreMedia error -12938, often under an AVFoundation error.
+    private static func isNotFound(_ error: NSError) -> Bool {
+        if error.domain == coreMediaErrorDomain, error.code == httpNotFoundCode {
+            return true
+        }
+        guard let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+        return isNotFound(underlying)
+    }
+
+    static let coreMediaErrorDomain = "CoreMediaErrorDomain"
+    static let httpNotFoundCode = -12938
 }
 
 public struct RunningDownloadTask: Equatable, Sendable {

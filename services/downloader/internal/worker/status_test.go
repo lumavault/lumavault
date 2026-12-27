@@ -17,14 +17,14 @@ type heldConverter struct {
 	release chan struct{}
 }
 
-func (h heldConverter) Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error) {
+func (h heldConverter) Convert(ctx context.Context, src, dir, language string) (convert.HLS, error) {
 	h.entered <- struct{}{}
 	select {
 	case <-h.release:
 	case <-ctx.Done():
 		return convert.HLS{}, context.Cause(ctx)
 	}
-	return h.copyConverter.Convert(ctx, src, dst, hlsDir, language)
+	return h.copyConverter.Convert(ctx, src, dir, language)
 }
 
 // lastStatus returns the downloader status the latest progress report carried.

@@ -6,8 +6,14 @@ import {
   type DownloadJob,
   type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@lumavault/ui/components/ui/accordion'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
-import { Separator } from '@lumavault/ui/components/ui/separator'
+import { Progress } from '@lumavault/ui/components/ui/progress'
 import {
   Sheet,
   SheetContent,
@@ -27,6 +33,7 @@ import {
 import {
   MODE_LABELS,
   PRIORITY_LABELS,
+  rankingClassOf,
   STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import { DownloadJobLive } from '#/components/admin/cinema/sources/download-job-live'
@@ -37,9 +44,13 @@ import {
   JobStatusBadge,
 } from '#/components/admin/cinema/sources/download-jobs-columns'
 import { isDownloadingJob } from '#/components/admin/cinema/sources/download-queue-model'
+import { JobRequestDetails } from '#/components/admin/cinema/sources/job-request-details'
+import { runningJobProgress } from '#/components/admin/cinema/sources/running-job-progress'
 import { rpcErrorMessage } from '#/lib/format'
 
 const EVENTS_REFRESH_MS = 5000
+// The one section open when the sheet opens.
+const TIMINGS_SECTION = 'timings'
 
 function Section({
   title,
@@ -53,6 +64,27 @@ function Section({
       <h3 className="text-sm font-medium">{title}</h3>
       {children}
     </section>
+  )
+}
+
+// A running job's bar: its download, conversion, or saving, with speed and time left.
+function RunningProgress({
+  job,
+  live,
+}: {
+  job: DownloadJob
+  live: LiveDownloadJob | undefined
+}) {
+  const { percent, label, detail } = runningJobProgress(job, live)
+  return (
+    <div className="flex flex-col gap-1">
+      {percent === null ? null : (
+        <Progress value={percent} aria-label={`${job.displayTitle} progress`} />
+      )}
+      <span className="lv-num text-xs text-muted-foreground">
+        {detail ? `${label} · ${detail}` : label}
+      </span>
+    </div>
   )
 }
 
@@ -72,7 +104,7 @@ export function DownloadJobSheet({
 }: DownloadJobSheetProps) {
   return (
     <Sheet open={job !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto data-[side=right]:sm:max-w-3xl">
+      <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-3xl">
         {job ? <JobDetail job={job} live={live} /> : null}
       </SheetContent>
     </Sheet>
@@ -97,6 +129,7 @@ function JobDetail({
   )
   const events = eventsQuery.data?.events ?? []
   const mode = jobMode(events)
+  const ownClass = rankingClassOf(job.kind, mode)
   // Spans still running end at the time of the latest fetch.
   const now = eventsQuery.dataUpdatedAt || Date.now()
 
@@ -116,12 +149,20 @@ function JobDetail({
             <span>{STEP_LABELS[job.step]}</span>
           )}
           <div className="min-w-48 flex-1">
-            <JobProgress job={job} />
+            {isDownloadingJob(job) ? (
+              <RunningProgress job={job} live={live} />
+            ) : (
+              <JobProgress job={job} />
+            )}
           </div>
         </div>
         {job.error ? (
           <StatusAlert variant="destructive" description={job.error} />
         ) : null}
+        <div className="flex flex-col gap-2">
+          <h3 className="text-sm font-medium">Request</h3>
+          <JobRequestDetails job={job} />
+        </div>
         {showLive ? (
           <Section title="Live">
             <DownloadJobLive live={live} />
@@ -141,26 +182,41 @@ function JobDetail({
               'Could not load this job’s history.',
             )}
           />
-        ) : (
-          <>
-            <Section title="Timings">
-              <DownloadJobTimings timings={jobTimings(job, events, now)} />
-            </Section>
-            <Separator />
-            <Section title="Timeline">
-              <DownloadJobTimeline events={events} />
-            </Section>
-          </>
-        )}
-        <Separator />
-        <Section title="Check sources">
-          {/* Starts over at the job's mode once its log says what that is. */}
-          <CheckSourcesPanel
-            key={mode}
-            target={job.target}
-            initialMode={mode}
-          />
-        </Section>
+        ) : null}
+        <Accordion multiple defaultValue={[TIMINGS_SECTION]}>
+          {eventsQuery.data ? (
+            <>
+              <AccordionItem value={TIMINGS_SECTION}>
+                <AccordionTrigger className="text-sm">Timings</AccordionTrigger>
+                <AccordionContent>
+                  <DownloadJobTimings timings={jobTimings(job, events, now)} />
+                </AccordionContent>
+              </AccordionItem>
+              <AccordionItem value="timeline">
+                <AccordionTrigger className="text-sm">
+                  Timeline
+                </AccordionTrigger>
+                <AccordionContent>
+                  <DownloadJobTimeline events={events} />
+                </AccordionContent>
+              </AccordionItem>
+            </>
+          ) : null}
+          <AccordionItem value="sources">
+            <AccordionTrigger className="text-sm">
+              Check sources
+            </AccordionTrigger>
+            {/* Stays mounted, so closing the section keeps the last check's results. */}
+            <AccordionContent keepMounted>
+              {/* Starts over at the job's class once its log says what its mode is. */}
+              <CheckSourcesPanel
+                key={ownClass.key}
+                jobId={job.id}
+                initialClass={ownClass}
+              />
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
       </div>
     </>
   )

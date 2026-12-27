@@ -50,6 +50,23 @@ func New(storage lumavaultv1connect.StorageServiceClient, httpClient *http.Clien
 	}
 }
 
+// progressKey carries the function of a context made by WithProgress.
+type progressKey struct{}
+
+// WithProgress returns a context whose uploads tell stored the bytes of each chunk once the
+// Gateway has it: at once for chunks it already holds, and as each missing one lands.
+func WithProgress(ctx context.Context, stored func(bytes int64)) context.Context {
+	return context.WithValue(ctx, progressKey{}, stored)
+}
+
+// storedFrom returns the context's progress function, or one that does nothing.
+func storedFrom(ctx context.Context) func(bytes int64) {
+	if f, _ := ctx.Value(progressKey{}).(func(int64)); f != nil {
+		return f
+	}
+	return func(int64) {}
+}
+
 // Upload sends only the chunks the Gateway lacks and commits the file to the Cinema namespace.
 // plan comes from PlanFile, and ticket must be bound to plan.ManifestHash. It returns the new
 // object ID. CommitObject is never retried, since a lost reply would leave a duplicate object.
@@ -96,12 +113,16 @@ func (u *Uploader) putMissing(ctx context.Context, path, ticket string, plan Pla
 	}
 	// A file can repeat a chunk, such as runs of zeros, so send each distinct hash once.
 	var indexes []int
+	sending := int64(0)
 	for i, h := range plan.ChunkHashes {
 		if want[h] {
 			indexes = append(indexes, i)
+			sending += plan.ChunkLength(i)
 			delete(want, h)
 		}
 	}
+	stored := storedFrom(ctx)
+	stored(plan.SizeBytes - sending)
 	if len(indexes) == 0 {
 		return nil
 	}
@@ -126,6 +147,7 @@ func (u *Uploader) putMissing(ctx context.Context, path, ticket string, plan Pla
 					cancel()
 					return
 				}
+				stored(body.Size())
 			}
 		})
 	}

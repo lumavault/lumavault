@@ -10,6 +10,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:nas": "vite --mode nas",
     "routes:generate": "tsr generate",
     "build": "tsr generate && vite build",
     "typecheck": "tsr generate && tsc --noEmit",

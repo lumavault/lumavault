@@ -248,9 +248,11 @@ export const module: ApiModule = {
     router.rpc(IamService.method.listHouseholds, async (req, call) => {
       await requireSuperAdmin(call, ctx)
       const now = new Date()
+      const query = req.query.trim() || undefined
       const { rows, nextPageToken } = await paged(
         req,
-        (after, limit) => getHouseholdSummaries(ctx.db, { after, limit, now }),
+        (after, limit) =>
+          getHouseholdSummaries(ctx.db, { query, after, limit, now }),
         (s) => ({ createdAt: s.organization.createdAt, id: s.organization.id }),
       )
       return { households: rows.map(householdSummaryToWire), nextPageToken }

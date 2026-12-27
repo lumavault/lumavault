@@ -1,14 +1,17 @@
-import * as React from 'react'
 import {
   ViewerStep,
   type MyRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { cn } from '@lumavault/ui/lib/utils'
-import { AudioLanguageDialog } from '#/components/sources/audio-language-dialog'
 import {
+  useAudioQuestion,
+  type TitleAudio,
+} from '#/components/sources/audio-language-dialog'
+import {
+  cancelledLabel,
   isActiveStep,
-  isUnavailableStep,
+  isEndedStep,
   stepLabel,
 } from '#/components/sources/my-requests'
 import { ReadyLink } from '#/components/sources/ready-link'
@@ -43,13 +46,17 @@ export function StepText({
           className={cn('text-primary', compact ? 'size-3.5' : 'size-4')}
         />
       ) : null}
-      {stepLabel(step)}
+      {step === ViewerStep.CANCELLED
+        ? cancelledLabel(request.cancelledBy)
+        : stepLabel(step)}
     </span>
   )
 }
 
 export interface RowActionsProps {
   request: MyRequest
+  // The title's audio languages. Until they load, Request again stays disabled.
+  audio: TitleAudio | undefined
   label: string
   busy: boolean
   compact?: boolean
@@ -59,6 +66,7 @@ export interface RowActionsProps {
 
 export function RowActions({
   request,
+  audio,
   label,
   busy,
   compact = false,
@@ -66,8 +74,11 @@ export function RowActions({
   onDismiss,
 }: RowActionsProps) {
   const { request: requestTitle, isPending } = useRequestTitle()
-  const [choosingAudio, setChoosingAudio] = React.useState(false)
   const target = request.target?.target
+  const { ask, dialog } = useAudioQuestion(
+    target?.case === 'tmdbMovieId' ? 'movie' : 'series',
+    audio,
+  )
   const actionClass = compact ? COMPACT_ACTION_CLASS : ACTION_CLASS
   const iconClass = compact ? 'size-3.5' : 'size-4'
 
@@ -90,25 +101,24 @@ export function RowActions({
       {request.step === ViewerStep.READY ? (
         <ReadyLink request={request} label={label} className={actionClass} />
       ) : null}
-      {isUnavailableStep(request.step) && target ? (
+      {isEndedStep(request.step) && target ? (
         <>
           <Button
             variant="secondary"
-            disabled={busy || isPending}
+            disabled={busy || isPending || !audio}
             aria-label={`Request ${label} again`}
-            onClick={() => setChoosingAudio(true)}
+            // The new request replaces this one, so the list keeps one row per title.
+            onClick={() =>
+              ask((audioLanguage) =>
+                requestTitle(target, audioLanguage, onDismiss),
+              )
+            }
             className={actionClass}
           >
             <RotateCcwIcon aria-hidden className={iconClass} />
             Request again
           </Button>
-          <AudioLanguageDialog
-            open={choosingAudio}
-            label={label}
-            onClose={() => setChoosingAudio(false)}
-            // The new request replaces this one, so the list keeps one row per title.
-            onConfirm={(audio) => requestTitle(target, audio, onDismiss)}
-          />
+          {dialog}
         </>
       ) : null}
       <Button

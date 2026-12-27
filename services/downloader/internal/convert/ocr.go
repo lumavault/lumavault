@@ -41,13 +41,14 @@ func ocrStreams(streams []Stream) []Stream {
 }
 
 // readPictures reads each picture stream of src into its subtitle's path as WebVTT, reporting
-// which worked. OCR keeps every core busy, so it waits for a conversion slot like a re-encode.
+// which worked. OCR keeps every core busy, so it waits for a conversion slot. It takes a light
+// one, so a title whose video was copied never waits behind an encode for its subtitles.
 func (c *Converter) readPictures(ctx context.Context, src string, streams []Stream, subs []Subtitle) ([]bool, error) {
 	done := make([]bool, len(streams))
-	if err := c.acquire(ctx); err != nil {
+	if err := c.light.acquire(ctx); err != nil {
 		return done, fmt.Errorf("subtitle ocr: %w", err)
 	}
-	defer func() { <-c.slots }()
+	defer c.light.release()
 	var errs []error
 	for i, s := range streams {
 		if err := c.readPicture(ctx, src, s, subs[i]); err != nil {
@@ -83,7 +84,7 @@ func (c *Converter) readPicture(ctx context.Context, src string, s Stream, sub S
 	if info, err := os.Stat(srt); err != nil || info.Size() == 0 {
 		return errors.New("ocr found no text")
 	}
-	return c.writeVTT(ctx, srt, []string{"0:s:0"}, []Subtitle{sub})
+	return c.writeVTT(ctx, srt, []string{"0:s:0"}, []Subtitle{sub}, nil)
 }
 
 // extractPictures writes one picture stream of src into tmp in the form subtile-ocr reads, and

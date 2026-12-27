@@ -11,12 +11,15 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router'
 import { portalConfig } from '#/config'
+import { parseSearch, stringifySearch } from '#/lib/search'
 import { routeTree } from '#/routeTree.gen'
 
 export function createPortalRouter(history?: RouterHistory) {
   return createRouter({
     routeTree,
     history,
+    parseSearch,
+    stringifySearch,
   })
 }
 

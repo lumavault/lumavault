@@ -6,6 +6,7 @@ import {
   DownloadJobKind,
   DownloadJobSchema,
   DownloadJobStatus,
+  LiveDownloadJobSchema,
   RequestMode,
   RequestPriority,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'

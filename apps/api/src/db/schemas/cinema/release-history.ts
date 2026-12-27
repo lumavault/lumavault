@@ -13,11 +13,10 @@ import {
 
 import { cinemaQualityPreset } from '../cinema.js'
 import { cinemaSchema } from '../namespaces.js'
-import { cinemaRelayStreamFormat } from './requests.js'
 import { cinemaSources } from './sources.js'
 
 // Tables in the cinema Postgres schema for torrent release history: which info hashes
-// succeeded or failed for a movie, season, or multi-season pack. Rows keep no foreign key
+// succeeded, failed, or lacked a language for a movie, season, or multi-season pack. Rows keep no foreign key
 // to media_files so history survives eviction and upgrades.
 
 export const cinemaReleaseHistoryStatus = cinemaSchema.enum(
@@ -36,7 +35,14 @@ export const cinemaReleaseHistory = cinemaSchema.table(
     tmdbSeriesId: integer('tmdb_series_id'),
     seasonNumber: integer('season_number'),
     infoHash: text('info_hash').notNull(),
-    status: cinemaReleaseHistoryStatus('status').notNull(),
+    // Null when all that is known is a language the release lacks.
+    status: cinemaReleaseHistoryStatus('status'),
+    // Audio languages the release was found to lack, in the form a track's tag is compared in.
+    // One episode of a pack speaks for the whole pack.
+    missingAudio: text('missing_audio')
+      .array()
+      .notNull()
+      .$defaultFn(() => []),
     successCount: integer('success_count').notNull().default(0),
     failureCount: integer('failure_count').notNull().default(0),
     stallCount: integer('stall_count').notNull().default(0),
@@ -54,7 +60,6 @@ export const cinemaReleaseHistory = cinemaSchema.table(
     releaseType: text('release_type').$type<AddonReleaseType>(),
     releaseGroup: text('release_group'),
     bingeGroup: text('binge_group'),
-    servingFormat: cinemaRelayStreamFormat('serving_format'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

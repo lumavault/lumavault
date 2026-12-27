@@ -344,6 +344,7 @@ struct AccountSheetView: View {
                 .listRowBackground(CinemaTheme.card)
 
                 #if os(iOS)
+                StreamingSettingsSection(quality: .shared)
                 DownloadSettingsSection(engine: .shared)
                 #endif
 
@@ -390,6 +391,25 @@ struct AccountSheetView: View {
 }
 
 #if os(iOS)
+private struct StreamingSettingsSection: View {
+    @Bindable var quality: QualityCapSetting
+
+    var body: some View {
+        Section {
+            Picker("Streaming quality", selection: $quality.cap) {
+                ForEach(QualityCap.allCases, id: \.self) { cap in
+                    Text(cap.label).tag(cap)
+                }
+            }
+        } header: {
+            Text("Streaming")
+        } footer: {
+            Text("The highest quality to stream on this device. Auto adjusts to your connection. Downloads are not affected.")
+        }
+        .listRowBackground(CinemaTheme.card)
+    }
+}
+
 // Download over cellular, kept per device. Flipping it moves running downloads over.
 private struct DownloadSettingsSection: View {
     let engine: DownloadEngine

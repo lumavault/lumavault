@@ -2,6 +2,7 @@ import * as React from 'react'
 import type { TitleLiveStats } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
 import { SpeedGraph } from '@lumavault/ui/components/ui/custom/speed-graph'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import {
   Dialog,
   DialogContent,
@@ -51,11 +52,14 @@ export function DownloadStats({
   live,
   className,
   buttonClassName,
+  truncate = false,
 }: {
   placeInLine?: number
   live?: TitleLiveStats
   className?: string
   buttonClassName?: string
+  // Keeps the stats on one line, cut off with an ellipsis that opens them in full.
+  truncate?: boolean
 }) {
   const [open, setOpen] = React.useState(false)
   const parts = statsParts(placeInLine, live)
@@ -73,7 +77,13 @@ export function DownloadStats({
       data-testid="download-stats"
       className={cn('inline-flex flex-wrap items-center gap-x-2', className)}
     >
-      <span>{parts.join(' · ')}</span>
+      {truncate ? (
+        <TruncatedText className="tabular-nums">
+          {parts.join(' · ')}
+        </TruncatedText>
+      ) : (
+        <span>{parts.join(' · ')}</span>
+      )}
       {history && hasHistory ? (
         <>
           <Button

@@ -1,18 +1,13 @@
 import { getCreditedPeopleByName } from '#/data/cinema/person/get-person.js'
 import { cinemaMovies } from '#/db/schemas/cinema.js'
 import { cinemaCredits, cinemaPeople } from '#/db/schemas/cinema/discovery.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

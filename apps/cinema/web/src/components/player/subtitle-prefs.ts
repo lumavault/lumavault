@@ -58,6 +58,21 @@ export function withEnabled(
     : { ...pref, language, enabled }
 }
 
+// The preference once the viewer picks a track, or Off with null. A full track turns subtitles on
+// for the audio playing and anything else turns them off, and the language follows the track.
+export function withPick(
+  pref: SubtitlePreference,
+  track: { language: string; isForced: boolean } | null,
+  foreignAudio: boolean,
+): SubtitlePreference {
+  return withEnabled(
+    pref,
+    track !== null && !track.isForced,
+    track?.language || pref.language,
+    foreignAudio,
+  )
+}
+
 export function loadSubtitlePreference(): SubtitlePreference {
   try {
     const raw = window.localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY)
@@ -126,6 +141,30 @@ function findMatchingTrack(
     return byBase.find((track) => track.isDefault) ?? byBase[0]
   }
   return undefined
+}
+
+// Compares tags like eng and en as one language.
+function sameLanguage(a: string, b: string): boolean {
+  const canonical = canonicalLanguage(a)
+  return canonical
+    ? canonical === canonicalLanguage(b)
+    : a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
+// The track of a new stream that is the one playing: same name, else same language and kind.
+// Relay and library playlists name tracks by different rules, so the name alone may miss.
+export function findSameTrack(
+  track: SubtitleTrack,
+  tracks: readonly SubtitleTrack[],
+): SubtitleTrack | undefined {
+  return (
+    tracks.find((item) => item.label === track.label) ??
+    tracks.find(
+      (item) =>
+        item.isForced === track.isForced &&
+        sameLanguage(item.language, track.language),
+    )
+  )
 }
 
 export function resolveRegularTrack(

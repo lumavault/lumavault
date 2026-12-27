@@ -33,6 +33,7 @@ import {
   createUnmatchedFilesColumns,
   type MediaFileActions,
 } from '#/components/admin/cinema/media-files-columns'
+import { StorageBreakdownSheet } from '#/components/admin/cinema/storage-breakdown-sheet'
 import { SubtitlesDialog } from '#/components/admin/cinema/subtitles-dialog'
 import { FilmIcon, SearchIcon, Trash2Icon } from 'lucide-react'
 
@@ -69,12 +70,14 @@ export function LibraryFilesCard({
   const [subtitlesFile, setSubtitlesFile] = React.useState<MediaFile | null>(
     null,
   )
+  const [storageFile, setStorageFile] = React.useState<MediaFile | null>(null)
   const [deleteFiles, setDeleteFiles] = React.useState<MediaFile[]>([])
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
   const actions = React.useMemo<MediaFileActions>(
     () => ({
       onMatch: setMatchFile,
       onSubtitles: setSubtitlesFile,
+      onStorage: setStorageFile,
       onDelete: (file) => setDeleteFiles([file]),
     }),
     [],
@@ -269,6 +272,10 @@ export function LibraryFilesCard({
           onClose={() => setSubtitlesFile(null)}
         />
       ) : null}
+      <StorageBreakdownSheet
+        file={storageFile}
+        onClose={() => setStorageFile(null)}
+      />
       <DeleteFileDialog
         files={deleteFiles}
         onDeleted={handleDeleted}

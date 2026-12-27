@@ -7,6 +7,18 @@ import { log } from '#/lib/logger.js'
 const HIDDEN_CODES = new Set([Code.Internal, Code.Unknown])
 
 /**
+ * The words a caller may read for err: a deliberate Connect error's own message, otherwise a
+ * generic one. For an RPC that reports a failed item in its response instead of throwing.
+ */
+export function callerMessage(err: unknown): string {
+  const connectErr = ConnectError.from(err, Code.Internal)
+  if (!HIDDEN_CODES.has(connectErr.code)) {
+    return connectErr.rawMessage
+  }
+  return isQueryCanceled(err) ? RPC_TIMEOUT_MESSAGE : RPC_INTERNAL_MESSAGE
+}
+
+/**
  * Logs every unexpected RPC error and sends the caller a generic one instead, so database and
  * network details stay on the server. Deliberate Connect errors with any other code pass unchanged.
  */

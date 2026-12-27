@@ -104,6 +104,7 @@ struct DownloadEngineTests {
 
         await h.engine.launch()
         #expect(h.wifi.started.isEmpty)
+        h.wifi.send(41, id, .location(try h.makeAsset()))
         h.wifi.send(41, id, .finished(nil))
         #expect(h.engine.entry(id)?.state == .downloaded)
     }
@@ -374,6 +375,35 @@ struct DownloadEngineTests {
         #expect(DownloadStopReason.missingObject.message == "This title is no longer in the library.")
         #expect(DownloadStopReason.fileChanged.message == "This title was updated. Download it again.")
         #expect(DownloadStopReason.removedFromDevice.message == "Removed from this device. Download it again.")
+        #expect(DownloadStopReason.notSaved.message == "This download couldn't be saved. Download it again.")
+    }
+
+    @Test func aFinishWithNoLocationStopsInsteadOfShowingDownloaded() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie())
+
+        h.wifi.send(1, id, .location(URL(fileURLWithPath: "/elsewhere/movie.movpkg")))
+        h.wifi.send(1, id, .finished(nil))
+        let entry = try #require(try h.saved().first)
+        #expect(entry.state == .stopped)
+        #expect(entry.stopReason == .notSaved)
+        #expect(h.keptAssets.isEmpty)
+    }
+
+    @Test func anUnknownLocationReplacesAnEarlierKnownOne() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        await h.engine.activate(h.store)
+        try await h.engine.start(DownloadEngineHarness.movie())
+
+        // Keeping the old path would call the video known, and the next sweep would delete it.
+        h.wifi.send(1, id, .location(try h.makeAsset("partial.movpkg")))
+        h.wifi.send(1, id, .location(URL(fileURLWithPath: "/elsewhere/movie.movpkg")))
+        #expect(try h.saved().first?.assetPath == "")
+        h.wifi.send(1, id, .finished(nil))
+        #expect(h.engine.entry(id)?.stopReason == .notSaved)
     }
 
     @Test func failuresMapFromSystemErrors() {
@@ -417,6 +447,45 @@ struct DownloadEngineTests {
         await h.engine.launch()
         #expect(FileManager.default.fileExists(atPath: listed.path))
         #expect(!FileManager.default.fileExists(atPath: orphan.path))
+    }
+
+    @Test(arguments: [DownloadState.waiting, .downloading, .paused, .stopped])
+    func theSweepLeavesEverythingWhileADownloadHasNoKnownLocation(state: DownloadState) async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let unaccounted = try h.makeAsset("unaccounted.movpkg")
+        try h.makeAsset("listed.movpkg")
+        try h.store.save([
+            DownloadEngineHarness.movie("m1", state: state),
+            DownloadEngineHarness.movie("m2", state: .downloaded, assetPath: h.assetPath("listed.movpkg")),
+        ])
+
+        await h.engine.launch()
+        #expect(FileManager.default.fileExists(atPath: unaccounted.path))
+    }
+
+    @Test func aDownloadSavedWithNoLocationKeepsItsVideoUntilDownloadedAgain() async throws {
+        let h = DownloadEngineHarness()
+        defer { h.cleanUp() }
+        let old = try h.makeAsset("old.movpkg")
+        try h.store.save([DownloadEngineHarness.movie(state: .downloaded)])
+
+        // The first launch after the update, and any later one, only change what the list says.
+        for _ in 1...2 {
+            await h.makeEngine().launch()
+            #expect(try h.saved().first?.state == .stopped)
+            #expect(try h.saved().first?.stopReason == .notSaved)
+            #expect(FileManager.default.fileExists(atPath: old.path))
+        }
+
+        try await h.engine.start(DownloadEngineHarness.movie())
+        let new = try h.makeAsset("new.movpkg")
+        h.wifi.send(1, id, .location(new))
+        h.wifi.send(1, id, .finished(nil))
+        await h.makeEngine().launch()
+        #expect(h.engine.entry(id)?.state == .downloaded)
+        #expect(FileManager.default.fileExists(atPath: new.path))
+        #expect(!FileManager.default.fileExists(atPath: old.path))
     }
 
     @Test func theSweepLeavesEverythingWhenAnIndexCannotBeRead() async throws {

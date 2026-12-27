@@ -1,6 +1,5 @@
-// Package subtitles attaches WebVTT tracks to a finished job's media file, the same way the
-// Cinema ingest tool does: reserve a shared-library upload, store the file on the Gateway, then
-// AddSubtitleTrack. It mirrors addSubtitle in apps/cinema/ingest/src/library.ts.
+// Package subtitles attaches WebVTT tracks to a finished job's media file: reserve a
+// shared-library upload, store the file on the Gateway, then AddSubtitleTrack.
 package subtitles
 
 import (
@@ -38,7 +37,7 @@ func New(iam iamv1connect.IamServiceClient, cinema cinemav1connect.CinemaService
 // Attach stores one WebVTT track and adds it to the media file. It hashes the file first so the
 // ticket is bound to it, and cancels the reservation if any later step fails.
 func (a *Attacher) Attach(ctx context.Context, mediaFileID string, sub convert.Subtitle) error {
-	plan, err := upload.PlanFile(sub.Path)
+	plan, err := upload.PlanFile(sub.Path, nil)
 	if err != nil {
 		return fmt.Errorf("subtitle file: %w", err)
 	}
@@ -77,6 +76,7 @@ func (a *Attacher) store(ctx context.Context, mediaFileID string, sub convert.Su
 		Label:         sub.Label,
 		IsDefault:     sub.Default,
 		IsForced:      sub.Forced,
+		FromDownload:  true,
 	})
 	if err != nil {
 		return fmt.Errorf("add subtitle track: %w", err)

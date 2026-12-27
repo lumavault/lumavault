@@ -9,11 +9,7 @@ import type { DiskUsage, StorageGateway } from '#/lib/storage-gateway.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import { createTestContext, signUp } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -51,7 +47,6 @@ const gateway = {
 // Setup closes for good once it runs, so each scenario gets its own fresh database.
 async function freshServer(env: Record<string, string> = {}): Promise<Server> {
   const database = await createTestDatabase()
-  await pushAllSchemas(database)
   const ctx = createTestContext(database, { env, gateway })
   const server = { database, ctx, app: createApp(ctx, await loadModules()) }
   servers.push(server)

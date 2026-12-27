@@ -16,6 +16,10 @@ export interface WorkerRunHealth {
 /** Which worker runs a page holds. Unset fields match every run. */
 export interface WorkerRunFilter {
   workerId?: string
+  /** Matches part of the worker id or the run's summary, ignoring case. */
+  query?: string
+  /** Workers whose display name matched the query. Names live in code, not in Postgres. */
+  queryWorkerIds?: string[]
   status?: WorkerRunRow['status']
   /** Runs started at or after this time. */
   since?: Date

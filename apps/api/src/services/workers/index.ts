@@ -72,6 +72,8 @@ export interface WorkerRunResult {
 export interface WorkerRegistry {
   /** Every registered worker with its latest saved run and failure streak. */
   list(ctx: Pick<ModuleContext, 'db'>): Promise<WorkerSnapshot[]>
+  /** Each registered worker's display name, keyed by worker id, without reading Postgres. */
+  names(): ReadonlyMap<string, string>
   run(
     ctx: ModuleContext,
     workerId: string,
@@ -128,6 +130,8 @@ export function createWorkerRegistry(
     ordered.push(entry)
     byId.set(def.id, entry)
   }
+
+  const names = new Map(ordered.map((e) => [e.def.id, e.def.name]))
 
   async function list(ctx: Pick<ModuleContext, 'db'>) {
     const [latest, health] = await Promise.all([
@@ -273,6 +277,7 @@ export function createWorkerRegistry(
 
   return {
     list,
+    names: () => names,
     run,
     async runScheduled(ctx, workerId) {
       if (byId.get(workerId)?.running) {

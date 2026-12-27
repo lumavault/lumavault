@@ -7,6 +7,7 @@ import {
   SourceTransport,
   type DownloaderStatus,
   type DownloadJob,
+  type LiveDownloadJob,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
@@ -29,12 +30,12 @@ import {
   MODE_LABELS,
   PRIORITY_LABELS,
   STEP_LABELS,
+  WAITING_FOR_TORRENT_LABEL,
 } from '#/components/admin/cinema/sources/download-job-labels'
 import { JobStatusBadge } from '#/components/admin/cinema/sources/download-jobs-columns'
 import {
   classifyQueueTier,
   isAutomaticJob,
-  jobProgressPercent,
   targetBadgeLabel,
   tierMetaFor,
   type EnrichedJob,
@@ -42,6 +43,8 @@ import {
   type WorkerSlot,
 } from '#/components/admin/cinema/sources/download-queue-model'
 import { JobPoster } from '#/components/admin/cinema/sources/job-poster'
+import { JobRequestDetails } from '#/components/admin/cinema/sources/job-request-details'
+import { runningJobProgress } from '#/components/admin/cinema/sources/running-job-progress'
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
@@ -49,7 +52,6 @@ import {
   ExternalLinkIcon,
   HardDriveDownloadIcon,
   RadioIcon,
-  UsersIcon,
   XCircleIcon,
 } from 'lucide-react'
 
@@ -58,7 +60,10 @@ const PIPELINE_STEPS: readonly DownloadStep[] = [
   DownloadStep.CONNECTING,
   DownloadStep.DOWNLOADING,
   DownloadStep.PREPARING_PLAYBACK,
+  DownloadStep.WAITING_FOR_CONVERSION,
   DownloadStep.CONVERTING,
+  DownloadStep.CONVERTING_AUDIO,
+  DownloadStep.EXTRACTING_SUBTITLES,
   DownloadStep.SAVING,
 ]
 
@@ -85,6 +90,7 @@ export interface InspectedJob {
 
 interface WorkerSlotDialogProps {
   inspected: InspectedJob | null
+  live: LiveDownloadJob | undefined
   onClose: () => void
   onOpenTimeline: (job: DownloadJob) => void
   onCancel: (job: DownloadJob) => void
@@ -92,6 +98,7 @@ interface WorkerSlotDialogProps {
 
 export function WorkerSlotDialog({
   inspected,
+  live,
   onClose,
   onOpenTimeline,
   onCancel,
@@ -102,7 +109,7 @@ export function WorkerSlotDialog({
   const tier =
     job && enrichment ? tierMetaFor(classifyQueueTier(job, enrichment)) : null
   const activeCandidate = job ? job.candidates[job.attempts] : undefined
-  const percent = job ? jobProgressPercent(job) : null
+  const progress = job ? runningJobProgress(job, live) : null
   const currentStepIdx = job ? stepRank(job.step) : -1
   const targetLabel = job ? targetBadgeLabel(job) : null
 
@@ -131,6 +138,11 @@ export function WorkerSlotDialog({
                     {inspected?.queuePosition !== undefined ? (
                       <Badge variant="secondary" className="font-mono text-xs">
                         Queue #{inspected.queuePosition}
+                      </Badge>
+                    ) : null}
+                    {job.waitingForTorrent ? (
+                      <Badge variant="outline" className="text-xs">
+                        {WAITING_FOR_TORRENT_LABEL}
                       </Badge>
                     ) : null}
                     <Badge
@@ -185,7 +197,7 @@ export function WorkerSlotDialog({
                         : STEP_LABELS[job.step]}
                     </span>
                   </div>
-                  <ol className="grid grid-cols-6 gap-1.5">
+                  <ol className="grid grid-cols-3 gap-1.5">
                     {PIPELINE_STEPS.map((step, idx) => {
                       const done = currentStepIdx > idx
                       const current = currentStepIdx === idx
@@ -225,18 +237,18 @@ export function WorkerSlotDialog({
                   <div className="mt-1 flex flex-col gap-1">
                     <div className="flex items-center justify-between text-xs lv-num">
                       <span className="text-muted-foreground">
-                        {job.totalBytes && job.totalBytes > 0n
-                          ? `${formatBytes(job.downloadedBytes)} of ${formatBytes(job.totalBytes)}`
-                          : job.downloadedBytes > 0n
-                            ? `${formatBytes(job.downloadedBytes)} downloaded`
-                            : 'Waiting for transfer size'}
+                        {progress?.detail
+                          ? `${progress.label} · ${progress.detail}`
+                          : progress?.label}
                       </span>
                       <span className="font-medium">
-                        {percent === null ? '—' : `${percent.toFixed(1)}%`}
+                        {progress?.percent == null
+                          ? '—'
+                          : `${progress.percent.toFixed(1)}%`}
                       </span>
                     </div>
                     <Progress
-                      value={percent ?? 0}
+                      value={progress?.percent ?? 0}
                       aria-label={`${job.displayTitle} slot progress`}
                     />
                   </div>
@@ -246,6 +258,13 @@ export function WorkerSlotDialog({
               {job.error ? (
                 <StatusAlert variant="destructive" description={job.error} />
               ) : null}
+
+              <div className="flex flex-col gap-1.5 rounded-lg border p-3">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Request
+                </span>
+                <JobRequestDetails job={job} />
+              </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="flex flex-col gap-1 rounded-lg border p-3">
@@ -298,21 +317,6 @@ export function WorkerSlotDialog({
                     <span className="text-muted-foreground">Candidates</span>
                     <span className="font-medium lv-num">
                       {job.candidates.length} ranked · {job.attempts} failed
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">Requested by</span>
-                    <span className="inline-flex items-center gap-1 truncate font-medium">
-                      {enrichment.requesters.length > 0 ? (
-                        <>
-                          <UsersIcon className="size-3 text-muted-foreground" />
-                          {enrichment.requesters.join(', ')}
-                        </>
-                      ) : isAutomaticJob(job) ? (
-                        AUTOMATIC_JOB_LABELS[job.kind]
-                      ) : (
-                        '—'
-                      )}
                     </span>
                   </div>
                   {job.createdAt ? (

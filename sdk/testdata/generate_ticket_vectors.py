@@ -38,8 +38,7 @@ def token(claims, **kwargs):
     return sign(payload(claims), **kwargs)
 
 
-upload = {"k": "up", "exp": NOW + 86400, "ns": 1, "max": 5 * 1024 * 1024 * 1024}
-upload_bound = {"k": "up", "exp": NOW + 86400, "ns": 3, "max": 2**53 + 1, "man": MANIFEST}
+upload = {"k": "up", "exp": NOW + 86400, "ns": 3, "max": 2**53 + 1, "man": MANIFEST}
 read_obj = {"k": "rd", "exp": NOW + 21600, "obj": "obj-123"}
 read_chk = {"k": "rd", "exp": NOW + 21600, "chk": CHUNK}
 
@@ -57,7 +56,6 @@ valid = [
         "token": sign(b64(json.dumps({"k": "rd", "exp": NOW + 60, "obj": "o", "future": 1}, separators=(",", ":")).encode())),
         "claims": {"k": "rd", "exp": NOW + 60, "obj": "o"},
     },
-    {"name": "upload bound to a manifest", "token": token(upload_bound), "claims": upload_bound},
 ]
 
 good = token(read_obj)
@@ -79,8 +77,9 @@ invalid = [
     {"name": "read with object and chunk", "token": token({"k": "rd", "exp": NOW + 60, "obj": "o", "chk": CHUNK}), "error": "claims"},
     {"name": "read with neither", "token": token({"k": "rd", "exp": NOW + 60}), "error": "claims"},
     {"name": "read chunk not a SHA-256", "token": token({"k": "rd", "exp": NOW + 60, "chk": "ABC"}), "error": "claims"},
-    {"name": "upload without namespace", "token": token({"k": "up", "exp": NOW + 60, "max": 1}), "error": "claims"},
-    {"name": "upload without max size", "token": token({"k": "up", "exp": NOW + 60, "ns": 1}), "error": "claims"},
+    {"name": "upload without namespace", "token": token({"k": "up", "exp": NOW + 60, "max": 1, "man": MANIFEST}), "error": "claims"},
+    {"name": "upload without max size", "token": token({"k": "up", "exp": NOW + 60, "ns": 1, "man": MANIFEST}), "error": "claims"},
+    {"name": "upload without a manifest hash", "token": token({"k": "up", "exp": NOW + 60, "ns": 1, "max": 1}), "error": "claims"},
     {"name": "upload manifest hash not a SHA-256", "token": token({"k": "up", "exp": NOW + 60, "ns": 1, "max": 1, "man": "B" * 64}), "error": "claims"},
 ]
 

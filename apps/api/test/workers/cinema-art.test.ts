@@ -49,11 +49,7 @@ import {
   TEST_ENV,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -305,7 +301,6 @@ describe('cinema-art worker with fake Gateway', () => {
     imageHandler = defaultImageHandler
     imageServer = await startFakeImageServer(() => imageHandler)
     database = await createTestDatabase()
-    await pushAllSchemas(database)
     gateway = new FakeGateway()
     ctx = createTestContext(database, { gateway })
   })
@@ -1119,7 +1114,6 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
       startTestGateway(),
       startFakeImageServer(() => imageHandler),
     ])
-    await pushAllSchemas(database)
 
     const gateway = createStorageGateway({
       baseUrl: gw.baseUrl,

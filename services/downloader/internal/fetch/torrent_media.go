@@ -9,7 +9,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/bittorrent"
 )
 
-// torrentMedia is a Play now or Wait for quality job's torrent file as the relay serves it.
+// torrentMedia is a Play now job's torrent file as the relay serves it.
 type torrentMedia struct {
 	t       *bittorrent.Torrent
 	f       *torrent.File

@@ -4,6 +4,7 @@ import {
   recordReleaseSuccess,
 } from '#/data/cinema/release-history/upsert-release-history.js'
 import { createSource } from '#/data/cinema/source/create-source.js'
+import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
 import { cinemaMediaFiles, cinemaMovies } from '#/db/schemas/cinema.js'
 import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
@@ -26,14 +27,11 @@ import { SYSTEM_ACTOR } from '#/services/audit/index.js'
 import { setCinemaLibraryCap } from '#/services/quotas/index.js'
 import {
   CINEMA_SOURCES_UPGRADE_WORKER_ID,
+  UPGRADE_CHECK_INTERVAL_MS,
   upgradeLowCopies,
 } from '#/workers/cinema-sources-upgrade/index.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq, isNull } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -44,6 +42,8 @@ const MANIFEST_URL = 'https://alpha.example/manifest.json'
 // Two hours, so sizes below land inside the 4K and 1080p bands.
 const DURATION_MS = 2n * BigInt(HOUR_MS)
 const GIB = 1024 ** 3
+// 5 GiB per hour of the stored copy, under the 4K floor.
+const SMALL_4K_BYTES = 10 * GIB
 
 let database: TestDatabase
 let ctx: ModuleContext
@@ -103,6 +103,8 @@ interface FileOptions {
   downloaded?: boolean
   addedDaysAgo?: number
   checkedAt?: Date | null
+  /** The title's saved main audio language. */
+  audioLanguage?: string
 }
 
 /** Stores a movie with one file, by default a 1080p download added a day ago. */
@@ -143,7 +145,16 @@ async function addMovieFile(options: FileOptions = {}) {
       priority: 'medium',
       status: 'ready',
       mediaFileId: file!.id,
+      // The job's own language is not what an upgrade asks for.
+      requestedAudioLanguage: 'fr',
     })
+  }
+  if (options.audioLanguage) {
+    await createTitleAudioIfNone(
+      ctx.db,
+      { kind: 'movie', tmdbId },
+      options.audioLanguage,
+    )
   }
   return { tmdbId, fileId: file!.id }
 }
@@ -166,7 +177,6 @@ async function checkedAt(fileId: string): Promise<Date | null> {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const gateway = {
     async delete(objectId: string) {
       deletedObjects.push(objectId)
@@ -183,6 +193,7 @@ beforeAll(async () => {
         title: `Movie ${id}`,
         overview: '',
         releaseYear: 2020,
+        releaseDate: '2020-03-31',
         runtimeMinutes: 120,
         posterPath: null,
         backdropPath: null,
@@ -256,6 +267,39 @@ describe('upgradeLowCopies', () => {
     })
     expect(again.queued).toBe(0)
     expect(await activeJobsFor(tmdbId)).toHaveLength(1)
+  })
+
+  it("asks for the title's saved language and never falls back", async () => {
+    offered = [candidate('movie-4k-hindi', { languages: ['hi'] })]
+    const { tmdbId } = await addMovieFile({ audioLanguage: 'hi' })
+
+    await upgradeLowCopies(ctx, { now: () => NOW })
+
+    const [job] = await activeJobsFor(tmdbId)
+    expect(job).toMatchObject({
+      kind: 'upgrade',
+      audioLanguage: 'hi',
+      requestedAudioLanguage: 'hi',
+      whenAudioMissing: 'stop',
+      originalLanguage: 'en',
+      audioCheck: true,
+    })
+  })
+
+  it('stores the original language for a file in its original language', async () => {
+    offered = [candidate('movie-4k-web')]
+    const { tmdbId } = await addMovieFile()
+
+    await upgradeLowCopies(ctx, { now: () => NOW })
+
+    const [job] = await activeJobsFor(tmdbId)
+    expect(job).toMatchObject({
+      audioLanguage: null,
+      requestedAudioLanguage: null,
+      whenAudioMissing: 'stop',
+      originalLanguage: 'en',
+      audioCheck: true,
+    })
   })
 
   it('records the check and queues nothing when no copy is better', async () => {
@@ -336,6 +380,42 @@ describe('upgradeLowCopies', () => {
     expect(active.map((c) => c.objectId)).toEqual([later])
   })
 
+  it('waits for a 4K torrent to reach the strong seeder bucket', async () => {
+    const { tmdbId } = await addMovieFile({ preset: '1080p' })
+    offered = [candidate('thin-4k', { seeders: 49 })]
+
+    const thin = await upgradeLowCopies(ctx, { now: () => NOW })
+    expect(thin).toMatchObject({ checked: 1, queued: 0, failed: 0 })
+    expect(await activeJobsFor(tmdbId)).toHaveLength(0)
+
+    offered = [candidate('strong-4k', { seeders: 50 })]
+    const later = new Date(NOW.getTime() + UPGRADE_CHECK_INTERVAL_MS + 1)
+    const strong = await upgradeLowCopies(ctx, { now: () => later })
+    expect(strong).toMatchObject({ checked: 1, queued: 1, failed: 0 })
+    expect(await activeJobsFor(tmdbId)).toHaveLength(1)
+  })
+
+  it('never upgrades to a 4K release too small for its tier', async () => {
+    const { tmdbId } = await addMovieFile({ preset: '1080p' })
+    const small = candidate('small-4k', {
+      seeders: 576,
+      sizeBytes: SMALL_4K_BYTES,
+    })
+    offered = [small]
+
+    const alone = await upgradeLowCopies(ctx, { now: () => NOW })
+    expect(alone).toMatchObject({ checked: 1, queued: 0, failed: 0 })
+    expect(await activeJobsFor(tmdbId)).toHaveLength(0)
+
+    // A larger one with fewer seeders in the same seeder bucket is the only one taken.
+    offered = [small, candidate('full-4k', { seeders: 89 })]
+    const later = new Date(NOW.getTime() + UPGRADE_CHECK_INTERVAL_MS + 1)
+    const both = await upgradeLowCopies(ctx, { now: () => later })
+    expect(both).toMatchObject({ checked: 1, queued: 1, failed: 0 })
+    const [job] = await activeJobsFor(tmdbId)
+    expect(job!.candidates!.map((c) => c.streamTitle)).toEqual(['full-4k'])
+  })
+
   it('still upgrades to a higher quality tier over a remembered lower-tier torrent and demotes bad 4K hashes', async () => {
     const remembered1080pHash = '1'.repeat(40)
     const bad4kHash = '2'.repeat(40)
@@ -381,7 +461,7 @@ describe('upgradeLowCopies', () => {
         },
         resolution: '2160p',
         sizeBytes: 20 * GIB,
-        seeders: 20,
+        seeders: 60,
       }),
     ]
 

@@ -36,7 +36,7 @@ import { clientIpKey } from '#/server/request.js'
 
 import { required } from './convert.js'
 
-/** A random code from the lookalike-free alphabet. */
+/** A random code of digits, which may start with zeros. */
 export function newPairingCode(): string {
   let code = ''
   for (let i = 0; i < PAIRING_CODE_LENGTH; i++) {
@@ -45,9 +45,9 @@ export function newPairingCode(): string {
   return code
 }
 
-// People type codes with spaces, dashes, or lowercase letters; none of those change the code.
+// People type codes with spaces or dashes; neither changes the code.
 function normalizeCode(code: string): string {
-  return code.toUpperCase().replace(/[\s-]/g, '')
+  return code.replace(/[\s-]/g, '')
 }
 
 function tooMany(): ConnectError {

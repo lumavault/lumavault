@@ -4,6 +4,7 @@ import {
   AudioTrackSchema,
   EpisodeSchema,
   PlaybackSourceSchema,
+  QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import {
@@ -48,17 +49,29 @@ class FakeHls {
   static isSupported() {
     return FakeHls.supported
   }
+  static getMediaSource() {
+    return undefined
+  }
 
   listeners = new Map<string, Set<(...args: unknown[]) => void>>()
   loadedUrl: string | null = null
   attachedVideo: HTMLVideoElement | null = null
+  media: HTMLVideoElement | null = null
   destroyed = false
   audioTracks: FakeHlsTrack[] = []
   levels: Array<{ audioGroups?: string[] }> = []
+  allSubtitleTracks = []
+  subtitleTrack = -1
+  subtitleDisplay = true
   loadStarted = false
   private _audioTrack = 0
 
-  constructor(public config: { autoStartLoad?: boolean } = {}) {
+  constructor(
+    public config: {
+      autoStartLoad?: boolean
+      preferManagedMediaSource?: boolean
+    } = {},
+  ) {
     FakeHls.instances.push(this)
   }
 
@@ -102,8 +115,15 @@ class FakeHls {
     this.loadedUrl = url
   }
 
+  // Like hls.js, which clears every source child while it attaches.
   attachMedia(video: HTMLVideoElement) {
     this.attachedVideo = video
+    this.media = video
+    // Like hls.js, a ManagedMediaSource attach turns remote playback off.
+    if (this.config.preferManagedMediaSource) {
+      video.disableRemotePlayback = true
+    }
+    video.querySelectorAll('source').forEach((source) => source.remove())
   }
 
   destroy() {
@@ -132,14 +152,6 @@ function hlsSource(url = 'http://localhost:8080/v1/objects/o1/master.m3u8') {
   })
 }
 
-function mp4Source(url = 'http://localhost:8080/v1/objects/o1/stream?token=a') {
-  return create(PlaybackSourceSchema, {
-    url,
-    mimeType: 'video/mp4',
-    expiresAt: timestampFromDate(new Date(Date.now() + 6 * 60 * 60 * 1000)),
-  })
-}
-
 const twoAudioTracks = [
   { id: 0, name: 'English', lang: 'en', default: true },
   { id: 1, name: 'Japanese', lang: 'ja', default: false },
@@ -160,11 +172,12 @@ beforeEach(() => {
       }) as unknown as MediaQueryList,
   )
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
-    (type) => (type === 'video/mp4' ? 'probably' : ''),
+    () => '',
   )
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   window.localStorage.clear()
 })
@@ -180,7 +193,7 @@ describe('HLS playback and audio track selection', () => {
   it('attaches hls.js for HLS sources without native support and destroys on unmount', async () => {
     const { router } = renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         movie: makeMovie({ id: 'm1', title: 'Spirited Away' }),
       }),
     )
@@ -202,7 +215,7 @@ describe('HLS playback and audio track selection', () => {
   it('does not treat HLS loadedmetadata with videoWidth 0 as an unsupported stream', async () => {
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         resumeMs: 45_000n,
         movie: makeMovie({ id: 'm-hls-0', title: 'Silicon Valley' }),
       }),
@@ -277,18 +290,13 @@ describe('HLS playback and audio track selection', () => {
     expect(getPlayback).toHaveBeenCalledTimes(2)
   })
 
-  it('falls back to the progressive MP4 when hls.js hits a fatal media error', async () => {
-    renderPlayer(() =>
-      playbackResponse({
-        sources: [
-          hlsSource('http://gw/master.m3u8'),
-          mp4Source('http://gw/fallback.mp4'),
-        ],
-      }),
+  it('shows an error with Retry when hls.js hits a fatal media error', async () => {
+    const { getPlayback } = renderPlayer(() =>
+      playbackResponse({ sources: [hlsSource('http://gw/master.m3u8')] }),
     )
-    const hlsVideo = await findVideo()
-    loadVideo(hlsVideo)
-    playTo(hlsVideo, 90)
+    const video = await findVideo()
+    loadVideo(video)
+    playTo(video, 90)
 
     act(() => {
       FakeHls.instances[0]!.emit(Hls.Events.ERROR, {
@@ -297,34 +305,44 @@ describe('HLS playback and audio track selection', () => {
       })
     })
 
-    await waitFor(() => expect(FakeHls.instances[0]!.destroyed).toBe(true))
-    const mp4Video = await findVideo()
-    await waitFor(() => expect(mp4Video.src).toBe('http://gw/fallback.mp4'))
-    loadVideo(mp4Video)
-    expect(mp4Video.currentTime).toBe(90)
-    expect(screen.queryByText("Your browser can't play this file.")).toBeNull()
+    expect(
+      await screen.findByRole('button', { name: 'Retry' }),
+    ).toBeInTheDocument()
+    expect(getPlayback).toHaveBeenCalledTimes(1)
   })
 
-  it('uses progressive MP4 fallback URL for SeekBar frame previews instead of .m3u8', async () => {
-    const createdVideos: HTMLVideoElement[] = []
-    const origCreateElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation(
-      (tagName: string) => {
-        const el = origCreateElement(tagName)
-        if (tagName === 'video') {
-          createdVideos.push(el as HTMLVideoElement)
-        }
-        return el
-      },
+  it("says the browser can't play a title whose codecs hls.js refuses", async () => {
+    const { getPlayback } = renderPlayer(() =>
+      playbackResponse({ sources: [hlsSource()] }),
     )
+    await findVideo()
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+
+    act(() => {
+      FakeHls.instances[0]!.emit(Hls.Events.ERROR, {
+        fatal: true,
+        type: Hls.ErrorTypes.MEDIA_ERROR,
+        details: 'manifestIncompatibleCodecsError',
+      })
+    })
+
+    expect(
+      await screen.findByRole('heading', {
+        name: "Your browser can't play this file.",
+      }),
+    ).toBeInTheDocument()
+    expect(getPlayback).toHaveBeenCalledTimes(1)
+  })
+
+  it('previews an HLS title from its I-frame playlist', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(new Response(null, { status: 404 })),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('VideoDecoder', class {})
 
     renderPlayer(() =>
-      playbackResponse({
-        sources: [
-          hlsSource('http://gw/master.m3u8'),
-          mp4Source('http://gw/fallback.mp4'),
-        ],
-      }),
+      playbackResponse({ sources: [hlsSource('http://gw/master.m3u8')] }),
     )
 
     const video = await findVideo()
@@ -338,9 +356,11 @@ describe('HLS playback and audio track selection', () => {
 
     fireEvent.pointerMove(seek, { clientX: 250 })
 
-    const previewVideo = createdVideos.find((v) => v !== video && v.src !== '')
-    expect(previewVideo).toBeDefined()
-    expect(previewVideo!.src).toBe('http://gw/fallback.mp4')
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('http://gw/master.m3u8', {
+        signal: expect.any(AbortSignal),
+      }),
+    )
   })
 
   it('shows audio selector only when 2+ tracks exist and switches without remounting video', async () => {
@@ -543,6 +563,43 @@ describe('HLS playback and audio track selection', () => {
     expect(hls2.audioTrack).toBe(1)
   })
 
+  it('keeps a second track of the same language when the quality changes', async () => {
+    renderPlayer((req) =>
+      playbackResponse({
+        sources: [hlsSource(`http://gw/${req.capabilities?.maxQuality}.m3u8`)],
+        qualityTiers: [
+          QualityTier.QUALITY_TIER_1080P,
+          QualityTier.QUALITY_TIER_720P,
+        ],
+      }),
+    )
+    const tracks = [
+      { id: 0, name: 'English', lang: 'en', default: true },
+      { id: 1, name: 'Commentary', lang: 'en', default: false },
+    ]
+    const listTracks = (hls: FakeHls) => {
+      hls.audioTracks = tracks
+      act(() => {
+        hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, { audioTracks: tracks })
+      })
+    }
+    loadVideo(await findVideo())
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+    const first = FakeHls.instances[0]!
+    listTracks(first)
+    act(() => {
+      first.audioTrack = 1
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Quality' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: '720p' }))
+    await waitFor(() => expect(FakeHls.instances).toHaveLength(2))
+    const second = FakeHls.instances[1]!
+    listTracks(second)
+
+    expect(second.audioTrack).toBe(1)
+  })
+
   it('renders floating audio selector on touch-only non-Safari browsers when hls.js is active', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation(
       (query) =>
@@ -579,45 +636,10 @@ describe('HLS playback and audio track selection', () => {
     expect(hls.audioTrack).toBe(1)
   })
 
-  it('disables SeekBar frame previewing when no progressive MP4 fallback is available', async () => {
-    const createdVideos: HTMLVideoElement[] = []
-    const origCreateElement = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation(
-      (tagName: string) => {
-        const el = origCreateElement(tagName)
-        if (tagName === 'video') {
-          createdVideos.push(el as HTMLVideoElement)
-        }
-        return el
-      },
-    )
-
-    renderPlayer(() =>
-      playbackResponse({
-        sources: [hlsSource('http://gw/master.m3u8')],
-      }),
-    )
-
-    const video = await findVideo()
-    loadVideo(video)
-
-    const seek = screen.getByRole('slider', { name: 'Seek' })
-    vi.spyOn(seek, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      width: 1000,
-    } as DOMRect)
-
-    fireEvent.pointerMove(seek, { clientX: 250 })
-    const previewVideos = createdVideos.filter(
-      (v) => v !== video && v.getAttribute('src') !== null,
-    )
-    expect(previewVideos).toHaveLength(0)
-  })
-
   it('enriches hls.js tracks with AudioTrack metadata and Intl.DisplayNames', async () => {
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         audioTracks: [
           create(AudioTrackSchema, {
             id: 'a0',
@@ -734,7 +756,7 @@ describe('HLS playback and audio track selection', () => {
 
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         audioTracks: [
           create(AudioTrackSchema, {
             id: 'a-tr',
@@ -788,7 +810,7 @@ describe('HLS playback and audio track selection', () => {
   it('falls back to ffprobe default when neither saved language nor English is present, then first track', async () => {
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         audioTracks: [
           create(AudioTrackSchema, {
             id: 'a-fr',
@@ -836,7 +858,7 @@ describe('HLS playback and audio track selection', () => {
   it('starts in the original language before English and the default track', async () => {
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         originalLanguage: 'ja',
       }),
     )
@@ -865,7 +887,7 @@ describe('HLS playback and audio track selection', () => {
     )
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         movie: makeMovie({ id: 'm1', title: 'Spirited Away' }),
         originalLanguage: 'ja',
       }),
@@ -892,7 +914,7 @@ describe('HLS playback and audio track selection', () => {
     window.localStorage.setItem(AUDIO_LANGUAGE_STORAGE_KEY, 'de')
     renderPlayer(() =>
       playbackResponse({
-        sources: [hlsSource(), mp4Source()],
+        sources: [hlsSource()],
         audioTracks: [
           create(AudioTrackSchema, {
             id: 'a-fr',
@@ -931,5 +953,174 @@ describe('HLS playback and audio track selection', () => {
     })
 
     expect(hls.audioTrack).toBe(0)
+  })
+
+  describe('Safari AirPlay', () => {
+    const masterUrl = 'http://localhost:8080/v1/objects/o1/master.m3u8'
+
+    function playSafari() {
+      vi.stubGlobal('ManagedMediaSource', class {})
+      vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+        (type) => (type === 'application/vnd.apple.mpegurl' ? 'maybe' : ''),
+      )
+    }
+
+    function renderHlsTitle() {
+      return renderPlayer(() =>
+        playbackResponse({
+          sources: [hlsSource(masterUrl)],
+          movie: makeMovie({ id: 'm-air', title: 'Perfect Blue' }),
+        }),
+      )
+    }
+
+    function stubAirPlay(isWireless: () => boolean) {
+      Object.defineProperty(
+        HTMLMediaElement.prototype,
+        'webkitShowPlaybackTargetPicker',
+        { configurable: true, value: vi.fn() },
+      )
+      Object.defineProperty(
+        HTMLMediaElement.prototype,
+        'webkitCurrentPlaybackTargetIsWireless',
+        { configurable: true, get: isWireless },
+      )
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      Reflect.deleteProperty(
+        HTMLMediaElement.prototype,
+        'webkitShowPlaybackTargetPicker',
+      )
+      Reflect.deleteProperty(
+        HTMLMediaElement.prototype,
+        'webkitCurrentPlaybackTargetIsWireless',
+      )
+    })
+
+    it('prefers ManagedMediaSource and offers the master as a native alternative source', async () => {
+      playSafari()
+      const { router } = renderHlsTitle()
+
+      const video = await findVideo()
+      const hls = FakeHls.instances[0]!
+      expect(hls.config.preferManagedMediaSource).toBe(true)
+      expect(hls.attachedVideo).toBe(video)
+      expect(video).not.toHaveAttribute('src')
+      const source = video.querySelector('source')!
+      expect(source.getAttribute('src')).toBe(masterUrl)
+      expect(source).toHaveAttribute('type', 'application/vnd.apple.mpegurl')
+      expect(video.disableRemotePlayback).toBe(false)
+
+      await router.navigate({ to: '/' })
+      expect(hls.destroyed).toBe(true)
+      expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('offers AirPlay the playlist the server signed for an Apple TV', async () => {
+      playSafari()
+      const airplayUrl = `${masterUrl}?player=apple-tv`
+      renderPlayer(() =>
+        playbackResponse({
+          sources: [hlsSource(masterUrl)],
+          airplaySource: hlsSource(airplayUrl),
+          movie: makeMovie({ id: 'm-air-tv', title: 'Perfect Blue' }),
+        }),
+      )
+
+      const video = await findVideo()
+      expect(FakeHls.instances[0]!.loadedUrl).toBe(masterUrl)
+      expect(video.querySelector('source')!.getAttribute('src')).toBe(
+        airplayUrl,
+      )
+    })
+
+    it('adds no alternative source where hls.js is the only way to play, even if the browser reports maybe for HLS', async () => {
+      vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+        (type) => (type === 'application/vnd.apple.mpegurl' ? 'maybe' : ''),
+      )
+      renderHlsTitle()
+
+      const video = await findVideo()
+      expect(FakeHls.instances[0]!.config.preferManagedMediaSource).toBe(false)
+      expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('adds no alternative source where the browser cannot play HLS itself', async () => {
+      vi.stubGlobal('ManagedMediaSource', class {})
+      renderHlsTitle()
+
+      const video = await findVideo()
+      expect(FakeHls.instances[0]!.config.preferManagedMediaSource).toBe(false)
+      expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('plays natively and skips hls.js where MSE is missing', async () => {
+      FakeHls.supported = false
+      vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+        (type) => (type === 'application/vnd.apple.mpegurl' ? 'probably' : ''),
+      )
+      renderHlsTitle()
+
+      const video = await findVideo()
+      await waitFor(() => expect(video).toHaveAttribute('src', masterUrl))
+      expect(FakeHls.instances).toHaveLength(0)
+      expect(video.querySelector('source')).toBeNull()
+    })
+
+    it('starts over with a fresh hls.js when AirPlay ends after hls.js detached', async () => {
+      playSafari()
+      let wireless = false
+      stubAirPlay(() => wireless)
+      renderHlsTitle()
+
+      const video = await findVideo()
+      const hls = FakeHls.instances[0]!
+      const changed = () =>
+        act(() => {
+          video.dispatchEvent(
+            new Event('webkitcurrentplaybacktargetiswirelesschanged'),
+          )
+        })
+
+      wireless = true
+      changed()
+      // hls.js detaches itself once Safari moves to the alternative source.
+      hls.media = null
+      wireless = false
+      changed()
+
+      await waitFor(() => expect(FakeHls.instances).toHaveLength(2))
+      expect(hls.destroyed).toBe(true)
+      const next = FakeHls.instances[1]!
+      expect(next.loadedUrl).toBe(masterUrl)
+      expect(next.attachedVideo).not.toBe(video)
+      expect(next.attachedVideo?.querySelector('source')).toHaveAttribute(
+        'src',
+        masterUrl,
+      )
+    })
+
+    it('keeps the stream when AirPlay ends and hls.js is still attached', async () => {
+      playSafari()
+      let wireless = true
+      stubAirPlay(() => wireless)
+      renderHlsTitle()
+
+      const video = await findVideo()
+      const changed = () =>
+        act(() => {
+          video.dispatchEvent(
+            new Event('webkitcurrentplaybacktargetiswirelesschanged'),
+          )
+        })
+      changed()
+      wireless = false
+      changed()
+
+      expect(FakeHls.instances).toHaveLength(1)
+      expect(FakeHls.instances[0]!.destroyed).toBe(false)
+    })
   })
 })

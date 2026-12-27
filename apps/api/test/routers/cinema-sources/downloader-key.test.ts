@@ -12,8 +12,10 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  CopyKind,
   QualityPreset,
   VideoCodec,
+  VideoRange,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { generateApiKey } from '#/auth/api-keys.js'
@@ -35,11 +37,7 @@ import {
 } from '#/server/modules.js'
 import { newApiKeyRow } from '#test/support/api-keys.js'
 import { createTestContext, signUp, TEST_ENV } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -88,7 +86,6 @@ beforeAll(async () => {
     createTestDatabase(),
     startTestGateway({ LUMAVAULT_LOG_LEVEL: 'debug' }),
   ])
-  await pushAllSchemas(database)
   const tmdb = {
     ...createTmdbClient({ apiKey: 'unused' }),
     async getMovie(id: number) {
@@ -97,6 +94,7 @@ beforeAll(async () => {
         title: 'The Matrix',
         overview: '',
         releaseYear: 1999,
+        releaseDate: '1999-03-31',
         runtimeMinutes: 136,
         posterPath: null,
         backdropPath: null,
@@ -209,6 +207,21 @@ describe('a downloader signed in with a Downloader key', () => {
       downloadedBytes: 500n,
       totalBytes: 1000n,
     })
+
+    const { copies } = await sources.planCopies({
+      ...lease,
+      video: {
+        width: 1920,
+        height: 1080,
+        codec: VideoCodec.H264,
+        range: VideoRange.SDR,
+        bitrate: 8_000_000n,
+      },
+    })
+    expect(copies.map((copy) => copy.kind)).toEqual([
+      CopyKind.H264_720P,
+      CopyKind.H264_480P,
+    ])
 
     const video = mp4Bytes()
     const preparedVideo = await sdk.prepareUpload(video)

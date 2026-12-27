@@ -18,7 +18,6 @@ type PresetsInit = MessageInitShape<typeof QualityPresetsSchema>
 
 const DEFAULTS: PresetsInit = {
   whenReady: QualityPreset.QUALITY_PRESET_4K,
-  waitForQuality: QualityPreset.QUALITY_PRESET_1080P,
   upgrade: QualityPreset.QUALITY_PRESET_4K,
 }
 
@@ -52,7 +51,7 @@ async function qualityCard() {
   })
   const card = title.closest<HTMLElement>('[data-slot="card"]')
   if (!card) throw new Error('Quality card not found')
-  await within(card).findByLabelText('When ready')
+  await within(card).findByLabelText('Download')
   return within(card)
 }
 
@@ -70,21 +69,20 @@ describe('Cinema quality card', () => {
     renderQuality()
     const card = await qualityCard()
 
-    expect(card.getByLabelText('When ready')).toHaveTextContent('4K')
-    expect(card.getByLabelText('Wait for quality')).toHaveTextContent('1080p')
+    expect(card.getByLabelText('Download')).toHaveTextContent('4K')
     expect(card.getByLabelText('Upgrades')).toHaveTextContent('4K')
     expect(card.getByLabelText('Play now')).toHaveValue('Watchable floor')
     expect(card.getByLabelText('Play now')).toHaveAttribute('readonly')
     expect(
-      card.getByText('Full HD, preferring H.264 so it plays in every browser.'),
+      card.getByText('The quickest copy that can play right away. Fixed.'),
     ).toBeInTheDocument()
   })
 
-  it('saves a new When ready preset', async () => {
+  it('saves a new Download preset', async () => {
     const calls = renderQuality()
     const card = await qualityCard()
 
-    await pick(card.getByLabelText('When ready'), '720p')
+    await pick(card.getByLabelText('Download'), '720p')
     fireEvent.click(card.getByRole('button', { name: 'Save presets' }))
 
     await waitFor(() => expect(calls.set).toHaveLength(1))

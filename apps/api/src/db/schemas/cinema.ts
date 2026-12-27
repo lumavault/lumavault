@@ -56,6 +56,43 @@ export const cinemaVideoRange = cinemaSchema.enum('video_range', [
   'hlg',
 ])
 
+// Where a subtitle track came from: extracted by the downloader from the file it fetched, or
+// added by hand. Hand-added tracks move to the new file when a re-download replaces the old one.
+export const cinemaSubtitleSource = cinemaSchema.enum('subtitle_source', [
+  'download',
+  'manual',
+])
+
+// A quality copy a file can hold besides its original: an H.264 copy at one quality tier, or an
+// HEVC 10-bit copy that keeps the range of a 4K HEVC original. An HEVC or AV1 original's own-size
+// H.264 copy is the H.264 kind of its own tier. Stored as checked text, since drizzle-kit keeps
+// re-altering enum arrays and array defaults.
+export const COPY_KINDS = [
+  'h264_1080p',
+  'h264_720p',
+  'h264_480p',
+  'hevc_4k',
+  'hevc_1080p',
+  'hevc_720p',
+] as const
+export type CopyKind = (typeof COPY_KINDS)[number]
+
+// Where a file stands in the re-download backfill: its re-download is queued, it ended with no
+// replacement, or the file is itself a re-download. Null until the sweep first queues it.
+export const cinemaBackfillState = cinemaSchema.enum('backfill_state', [
+  'queued',
+  'failed',
+  'done',
+])
+
+// Which sweep last queued the file's re-download: it was made by an older conversion rule, or it
+// lacked quality copies. A re-download takes over the reason of the file it replaces, so a title
+// is downloaded again for its copies only once under each conversion rule, whatever came of it.
+export const cinemaBackfillReason = cinemaSchema.enum('backfill_reason', [
+  'old_rule',
+  'missing_copies',
+])
+
 // One fragment of a stored fMP4: byte offset, byte length, duration in seconds, and the
 // length from its start through its first sample, which the I-frame playlist names.
 export type StoredFragment = [
@@ -348,8 +385,8 @@ export const cinemaMediaFiles = cinemaSchema.table(
   'media_files',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    // The whole MP4, null for a file stored only as HLS pieces.
     objectId: text('object_id')
-      .notNull()
       .unique()
       .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
     filename: text('filename').notNull(),
@@ -368,6 +405,28 @@ export const cinemaMediaFiles = cinemaSchema.table(
     matchedPreset: cinemaQualityPreset('matched_preset'),
     // When the upgrade worker last looked for a better copy, null until it first does.
     upgradeCheckedAt: timestamp('upgrade_checked_at', { withTimezone: true }),
+    // The conversion rule the downloader made the file with, null for files from before it was
+    // reported. The backfill re-downloads files below the current one.
+    conversionRuleVersion: integer('conversion_rule_version'),
+    backfillState: cinemaBackfillState('backfill_state'),
+    backfillReason: cinemaBackfillReason('backfill_reason'),
+    // Copy kinds that failed for this file and are not wanted again. A copy rule change clears
+    // it in its own migration, so those copies are tried again.
+    failedCopyKinds: text('failed_copy_kinds')
+      .array()
+      .$type<CopyKind[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    // Copies a finished download will still add, counted toward the library at their estimated
+    // size until each is added or skipped, or until pendingCopiesUntil passes.
+    pendingCopyKinds: text('pending_copy_kinds')
+      .array()
+      .$type<CopyKind[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    pendingCopiesUntil: timestamp('pending_copies_until', {
+      withTimezone: true,
+    }),
     // Failed match tries in a row for an unmatched file, and when the matcher may try it again.
     matchFailures: integer('match_failures').notNull().default(0),
     nextMatchAt: timestamp('next_match_at', { withTimezone: true }),
@@ -397,6 +456,22 @@ export const cinemaMediaFiles = cinemaSchema.table(
     check(
       'media_files_duration_ms_positive',
       sql`${t.durationMs} is null or ${t.durationMs} > 0`,
+    ),
+    check(
+      'media_files_failed_copy_kinds_known',
+      sql`${t.failedCopyKinds} <@ ${sql.raw(
+        `array[${COPY_KINDS.map((kind) => `'${kind}'`).join(', ')}]::text[]`,
+      )}`,
+    ),
+    check(
+      'media_files_pending_copy_kinds_known',
+      sql`${t.pendingCopyKinds} <@ ${sql.raw(
+        `array[${COPY_KINDS.map((kind) => `'${kind}'`).join(', ')}]::text[]`,
+      )}`,
+    ),
+    check(
+      'media_files_conversion_rule_version_positive',
+      sql`${t.conversionRuleVersion} is null or ${t.conversionRuleVersion} > 0`,
     ),
     uniqueIndex('media_files_one_original_per_movie')
       .on(t.movieId)
@@ -451,6 +526,10 @@ export const cinemaObjectLayouts = cinemaSchema.table('object_layouts', {
   width: integer('width'),
   height: integer('height'),
   videoRange: cinemaVideoRange('video_range'),
+  // Average frames per second. Null for audio and for video read before this was saved.
+  frameRate: real('frame_rate'),
+  // E-AC-3 audio whose dec3 header marks Dolby Atmos.
+  atmos: boolean('atmos').notNull().default(false),
   fragments: jsonb('fragments').$type<StoredFragment[]>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
@@ -476,6 +555,7 @@ export const cinemaSubtitleTracks = cinemaSchema.table(
     label: text('label').notNull().default(''),
     isDefault: boolean('is_default').notNull().default(false),
     isForced: boolean('is_forced').notNull().default(false),
+    source: cinemaSubtitleSource('source').notNull().default('manual'),
     addedAt: timestamp('added_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

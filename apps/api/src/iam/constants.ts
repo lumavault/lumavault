@@ -40,8 +40,8 @@ export const INSTANCE_SETTINGS_ID = 1
 // A member invite can be used for this long.
 export const MEMBER_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
-// Apple TV pairing codes: 6 characters from 32 with no lookalikes (no 0, 1, I, or O).
-export const PAIRING_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+// Apple TV pairing codes: 6 digits, so a phone can type them on its number pad.
+export const PAIRING_CODE_ALPHABET = '0123456789'
 export const PAIRING_CODE_LENGTH = 6
 export const PAIRING_TTL_MS = 10 * 60 * 1000
 export const PAIRING_POLL_INTERVAL_SECONDS = 5

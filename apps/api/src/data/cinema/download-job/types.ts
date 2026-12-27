@@ -4,6 +4,7 @@ import type {
   cinemaDownloadJobStatus,
   cinemaDownloadStep,
   cinemaMissingAudio,
+  cinemaRedownloadReason,
   cinemaRequestMode,
   cinemaRequestPriority,
   StoredCandidate,
@@ -16,7 +17,7 @@ export type DownloadJobRow = typeof cinemaDownloadJobs.$inferSelect
 export type RequestPriorityValue =
   (typeof cinemaRequestPriority.enumValues)[number]
 
-/** when_ready, asap (Play now), or wait_for_quality. */
+/** when_ready (Download) or asap (Play now). */
 export type RequestModeValue = (typeof cinemaRequestMode.enumValues)[number]
 
 /** What a job does when no release has its audio language. */
@@ -25,6 +26,10 @@ export type MissingAudioValue = (typeof cinemaMissingAudio.enumValues)[number]
 /** request, upgrade, or redownload, in claim order. */
 export type DownloadJobKindValue =
   (typeof cinemaDownloadJobKind.enumValues)[number]
+
+/** conversion_rule, missing_audio, or missing_copies. */
+export type RedownloadReasonValue =
+  (typeof cinemaRedownloadReason.enumValues)[number]
 
 export type DownloadJobStatusValue =
   (typeof cinemaDownloadJobStatus.enumValues)[number]
@@ -54,14 +59,22 @@ export interface NewDownloadJob {
   stillPath?: string | null
   /** Omitted for a viewer's request. */
   kind?: DownloadJobKindValue
+  /** Set for a re-download only. */
+  redownloadReason?: RedownloadReasonValue
   priority: RequestPriorityValue
   mode: RequestModeValue
   /** ISO 639-1 audio language the viewer asked for; omitted for the title's original language. */
   audioLanguage?: string | null
+  /** The title's original language, when the job comes with candidates already ranked. */
+  originalLanguage?: string | null
   /** Omitted to fall back to English. */
   whenAudioMissing?: MissingAudioValue
+  /** When sources may first be asked, from the episode's air date; omitted for a movie or no date. */
+  releaseAt?: Date | null
   /** Already ranked candidates, as an upgrade job has; omitted for the candidate worker to choose. */
   candidates?: StoredCandidate[]
+  /** The quality preset the job was ranked for; omitted for the candidate worker to set. */
+  targetPreset?: DownloadJobRow['targetPreset']
 }
 
 /** Identifies a job held by one downloader. */
@@ -80,13 +93,14 @@ export type LeasedDownloadJobChanges = Partial<
     | 'error'
     | 'downloadedBytes'
     | 'totalBytes'
+    | 'copyTicketBytes'
     | 'leaseExpiresAt'
     | 'mediaFileId'
     | 'candidates'
+    | 'targetPreset'
     | 'raceWinner'
     | 'audioLanguage'
     | 'audioCheck'
-    | 'servingFormat'
     | 'servingStartedAt'
     | 'stalledAt'
     | 'downloaderStep'
@@ -94,4 +108,10 @@ export type LeasedDownloadJobChanges = Partial<
     | 'waitingSince'
     | 'notBefore'
   >
+>
+
+/** What a change of the title's main audio needs to know about a job. */
+export type RequestedTitleJob = Pick<
+  DownloadJobRow,
+  'status' | 'originalLanguage' | 'audioLanguage' | 'requestedAudioLanguage'
 >

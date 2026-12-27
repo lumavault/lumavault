@@ -59,6 +59,7 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
     public let detailRoute: CinemaDetailRoute?
     // False when the title's file was removed from the library; metadata and progress stay.
     public let isAvailable: Bool
+    public let menu: CardMenuSubject
 
     public init(
         id: String,
@@ -68,7 +69,8 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
         progressFraction: Double,
         target: PlaybackTarget,
         detailRoute: CinemaDetailRoute? = nil,
-        isAvailable: Bool = true
+        isAvailable: Bool = true,
+        menu: CardMenuSubject
     ) {
         self.id = id
         self.title = title
@@ -78,6 +80,7 @@ public struct ContinueWatchingCard: Identifiable, Equatable, Sendable {
         self.target = target
         self.detailRoute = detailRoute
         self.isAvailable = isAvailable
+        self.menu = menu
     }
 
     // A not available title opens its details page, which shows it as not available.
@@ -98,19 +101,22 @@ public struct HomePosterCard: Identifiable, Equatable, Sendable {
     public let subtitle: String
     public let posterURL: String
     public let route: CinemaDetailRoute
+    public let menu: CardMenuSubject
 
     public init(
         id: String,
         title: String,
         subtitle: String,
         posterURL: String,
-        route: CinemaDetailRoute
+        route: CinemaDetailRoute,
+        menu: CardMenuSubject
     ) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.posterURL = posterURL
         self.route = route
+        self.menu = menu
     }
 }
 
@@ -318,7 +324,8 @@ public final class CinemaHomeViewModel {
                 progressFraction: fraction,
                 target: .movie(id: movie.id),
                 detailRoute: .movie(id: movie.id),
-                isAvailable: movie.available
+                isAvailable: movie.available,
+                menu: .movie(movie, progress: progress)
             )
 
         case .episode(let cwEpisode):
@@ -342,7 +349,13 @@ public final class CinemaHomeViewModel {
                 progressFraction: fraction,
                 target: .episode(id: episode.id),
                 detailRoute: cwEpisode.seriesID.isEmpty ? nil : .series(id: cwEpisode.seriesID),
-                isAvailable: episode.available
+                isAvailable: episode.available,
+                menu: .episode(
+                    id: episode.id,
+                    seriesID: cwEpisode.seriesID.isEmpty ? nil : cwEpisode.seriesID,
+                    watchState: WatchState(progress),
+                    isAvailable: episode.available
+                )
             )
 
         case nil:
@@ -374,7 +387,8 @@ public final class CinemaHomeViewModel {
             title: movie.title,
             subtitle: movie.releaseYear > 0 ? String(movie.releaseYear) : "",
             posterURL: movie.posterURL.isEmpty ? movie.backdropURL : movie.posterURL,
-            route: .movie(id: movie.id)
+            route: .movie(id: movie.id),
+            menu: .movie(movie)
         )
     }
 
@@ -387,7 +401,8 @@ public final class CinemaHomeViewModel {
             title: series.title,
             subtitle: series.firstAirYear > 0 ? String(series.firstAirYear) : "",
             posterURL: series.posterURL.isEmpty ? series.backdropURL : series.posterURL,
-            route: .series(id: series.id)
+            route: .series(id: series.id),
+            menu: .series(series)
         )
     }
 

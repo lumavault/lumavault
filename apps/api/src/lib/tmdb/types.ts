@@ -39,6 +39,8 @@ export interface TmdbMovieDetails {
   title: string
   overview: string
   releaseYear: number | null
+  /** ISO-8601 date (YYYY-MM-DD) of the primary release, or null when unknown. */
+  releaseDate: string | null
   runtimeMinutes: number | null
   posterPath: string | null
   backdropPath: string | null

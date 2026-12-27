@@ -7,7 +7,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@lumavault/ui/components/ui/select'
-import { useDebouncedSearch } from '@lumavault/ui/hooks/use-debounced-search'
 import { AUDIT_ACTION_OPTIONS } from '#/components/admin/activity/audit-action-labels'
 
 /** The select value meaning no filter. */
@@ -20,13 +19,16 @@ export interface TimeRange {
 }
 
 export interface AuditFilterValues extends TimeRange {
-  actorEmail: string
+  /** Search text the server matches against the actor email and household name. */
+  query: string
   householdId: string
   /** An AuditAction number as text, or ANY. */
   action: string
 }
 
 export interface WorkerRunFilterValues extends TimeRange {
+  /** Search text the server matches against the worker and the run's result. */
+  query: string
   workerId: string
   /** A WorkerRunStatus number as text, or ANY. */
   status: string
@@ -112,19 +114,8 @@ export function AuditFilters({
   onChange: (value: AuditFilterValues) => void
   households: readonly Option[]
 }) {
-  const search = useDebouncedSearch(value.actorEmail, (actorEmail) =>
-    onChange({ ...value, actorEmail }),
-  )
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Input
-        type="search"
-        value={search.draft}
-        onChange={(e) => search.setDraft(e.target.value)}
-        placeholder="Actor email"
-        aria-label="Filter by actor email"
-        className="max-w-60"
-      />
       <FilterSelect
         label="Filter by household"
         anyLabel="All households"

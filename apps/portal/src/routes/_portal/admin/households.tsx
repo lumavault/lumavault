@@ -48,10 +48,15 @@ function AdminHouseholdsPage() {
   const queryClient = useQueryClient()
   const pagination = useCursorPagination()
   const refreshOwnHousehold = useRefreshHousehold()
+  const [submittedQuery, setSubmittedQuery] = React.useState('')
 
   const householdsQuery = useQuery(
     IamService.method.listHouseholds,
-    { pageSize: PAGE_SIZE, pageToken: pagination.pageToken },
+    {
+      query: submittedQuery,
+      pageSize: PAGE_SIZE,
+      pageToken: pagination.pageToken,
+    },
     // Keeps the table, and its open full view, mounted while the next page loads.
     { placeholderData: (previous) => previous },
   )
@@ -131,7 +136,11 @@ function AdminHouseholdsPage() {
       {householdsQuery.isSuccess ? (
         <HouseholdsStats
           households={households}
-          partial={pagination.hasPrevious || nextPageToken !== ''}
+          partial={
+            pagination.hasPrevious ||
+            nextPageToken !== '' ||
+            submittedQuery !== ''
+          }
         />
       ) : null}
 
@@ -144,40 +153,59 @@ function AdminHouseholdsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          {householdsQuery.isPending ? (
-            <TableSkeleton columns={5} />
-          ) : householdsQuery.error ? (
-            <StatusAlert
-              variant="destructive"
-              description={rpcErrorMessage(
-                householdsQuery.error,
-                'Could not load households.',
-              )}
-            />
-          ) : (
-            <DataTable
-              title="Households"
-              rowNoun={{ singular: 'household', plural: 'households' }}
-              columns={columns}
-              data={households}
-              getRowId={(row, index) => row.household?.id ?? String(index)}
-              initialColumnVisibility={HOUSEHOLDS_INITIAL_VISIBILITY}
-              onRowOpen={openEditor}
-              emptyState={
+          {/* Loading and errors render inside the table, so its search box never remounts mid-typing. */}
+          <DataTable
+            title="Households"
+            rowNoun={{ singular: 'household', plural: 'households' }}
+            columns={columns}
+            data={households}
+            getRowId={(row, index) => row.household?.id ?? String(index)}
+            initialColumnVisibility={HOUSEHOLDS_INITIAL_VISIBILITY}
+            onRowOpen={openEditor}
+            serverSearch={{
+              query: submittedQuery,
+              onQueryChange: (query) => {
+                setSubmittedQuery(query)
+                pagination.reset()
+              },
+              placeholder: 'Search households or owners',
+              shortcut: {
+                id: 'admin.households.search',
+                label: 'Search households',
+              },
+            }}
+            emptyState={
+              householdsQuery.isPending ? (
+                <TableSkeleton columns={5} />
+              ) : householdsQuery.error ? (
+                <StatusAlert
+                  variant="destructive"
+                  description={rpcErrorMessage(
+                    householdsQuery.error,
+                    'Could not load households.',
+                  )}
+                />
+              ) : submittedQuery ? (
+                <EmptyState
+                  icon={<Building2Icon />}
+                  title="No matching households"
+                  description={`No household or Owner matched "${submittedQuery}".`}
+                />
+              ) : (
                 <EmptyState
                   icon={<Building2Icon />}
                   title="No households"
                   description="Households appear here once someone redeems a household invite."
                 />
-              }
-              cursorPagination={{
-                hasPrevious: pagination.hasPrevious,
-                nextPageToken,
-                onPrevious: pagination.goPrevious,
-                onNext: pagination.goNext,
-              }}
-            />
-          )}
+              )
+            }
+            cursorPagination={{
+              hasPrevious: pagination.hasPrevious,
+              nextPageToken,
+              onPrevious: pagination.goPrevious,
+              onNext: pagination.goNext,
+            }}
+          />
         </CardContent>
       </Card>
 

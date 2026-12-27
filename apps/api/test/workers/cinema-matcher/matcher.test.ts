@@ -27,11 +27,7 @@ import {
   matchUnmatchedMediaFiles,
 } from '#/workers/cinema-matcher/index.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -309,7 +305,6 @@ describe('cinema-matcher worker', () => {
     tmdbBaseUrl = `http://127.0.0.1:${address.port}/3`
 
     database = await createTestDatabase()
-    await pushAllSchemas(database)
     gateway = new FakeGateway()
     const tmdb = createTmdbClient({
       apiKey: 'worker-test-key',

@@ -17,6 +17,7 @@ export async function createSubtitleTrack(
       label: input.label,
       isDefault: input.isDefault,
       isForced: input.isForced,
+      source: input.source,
     })
     .returning()
   return row!

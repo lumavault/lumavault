@@ -1,13 +1,17 @@
 import type * as React from 'react'
-import type { Movie } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
-import { MovieRequest } from '#/components/sources/movie-request'
+import type {
+  Movie,
+  TitleState,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { AutoQueuedNote } from '#/components/sources/auto-queued-note'
+import { TitleAudioLine } from '#/components/sources/title-audio-line'
 import {
   CastAndCrew,
   type TitleCredits,
 } from '#/components/title/cast-and-crew'
 import { ProgressBar } from '#/components/title/progress-bar'
 import { SimilarTitles } from '#/components/title/similar-titles'
-import { PlayButton, WatchedButton } from '#/components/title/title-buttons'
+import { MovieActions } from '#/components/title/title-actions'
 import { TitleHeader } from '#/components/title/title-header'
 import { TrailerButton } from '#/components/title/trailer-button'
 import { formatRuntime } from '#/lib/format'
@@ -16,14 +20,15 @@ import { canResume } from '#/lib/progress'
 // extraAction renders at the end of the button row, for actions other features add.
 export function MovieDetails({
   movie,
+  state,
   details,
   extraAction,
 }: {
   movie: Movie
+  state: TitleState
   details: TitleCredits
   extraAction?: React.ReactNode
 }) {
-  const playable = { case: 'movieId', value: movie.id } as const
   const resume = canResume(movie.progress)
 
   return (
@@ -43,19 +48,13 @@ export function MovieDetails({
         backdropFullUrl={movie.backdropFullUrl}
         actions={
           <>
-            {movie.available ? (
-              <PlayButton playable={playable}>
-                {resume ? 'Resume' : 'Play'}
-              </PlayButton>
-            ) : (
-              <MovieRequest tmdbId={movie.tmdbId} showNotAvailable />
-            )}
-            <WatchedButton
-              playable={playable}
-              watched={Boolean(movie.progress?.finished)}
-            />
+            <MovieActions tmdbId={movie.tmdbId} state={state} movie={movie} />
             <TrailerButton trailers={details.trailers} />
             {extraAction}
+            {/* A movie still on its way shows its note with the request actions instead. */}
+            {movie.available && movie.autoQueued ? (
+              <AutoQueuedNote className="basis-full" />
+            ) : null}
             {resume ? (
               <ProgressBar
                 progress={movie.progress}
@@ -63,6 +62,13 @@ export function MovieDetails({
               />
             ) : null}
           </>
+        }
+        audio={
+          <TitleAudioLine
+            kind="movie"
+            tmdbId={movie.tmdbId}
+            stored={movie.available}
+          />
         }
       />
       <CastAndCrew cast={details.cast} crew={details.crew} />

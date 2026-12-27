@@ -3,6 +3,19 @@
 import Foundation
 import Observation
 
+// A movie on its own, or a series' episodes under one header.
+public enum DownloadGroup: Equatable, Identifiable, Sendable {
+    case movie(DownloadEntry)
+    case series(DownloadedSeries, episodes: [DownloadEntry])
+
+    public var id: String {
+        switch self {
+        case .movie(let entry): return entry.id
+        case .series(let series, _): return "series:\(series.id)"
+        }
+    }
+}
+
 @Observable
 @MainActor
 public final class DownloadsViewModel {
@@ -43,6 +56,52 @@ public final class DownloadsViewModel {
         isOpen && engine.isIndexUnreadable
     }
 
+    // Groups keep the list's order by each group's first download; a series' episodes follow
+    // the app's season and episode order, with specials last.
+    public var groups: [DownloadGroup] {
+        var groups: [DownloadGroup] = []
+        var seriesIndex: [String: Int] = [:]
+        for entry in entries {
+            guard let (series, _) = entry.downloadedEpisode else {
+                groups.append(.movie(entry))
+                continue
+            }
+            if let index = seriesIndex[series.id], case .series(let first, let episodes) = groups[index] {
+                groups[index] = .series(first, episodes: episodes + [entry])
+            } else {
+                seriesIndex[series.id] = groups.count
+                groups.append(.series(series, episodes: [entry]))
+            }
+        }
+        return groups.map { group in
+            guard case .series(let series, let episodes) = group else { return group }
+            return .series(series, episodes: episodes.sorted { Self.episodeOrder($0) < Self.episodeOrder($1) })
+        }
+    }
+
+    // The series poster saved with any of its downloads.
+    public func posterURL(for episodes: [DownloadEntry]) -> URL? {
+        episodes.lazy.compactMap { self.store.posterURL(for: $0) }.first
+    }
+
+    // The saved season view's rows, read from the saved seasons and the device's positions.
+    public func savedSeasonSections(seriesID: String) -> [SavedSeasonSection] {
+        let saved = SavedSeasonStore(store: store)
+        return SavedSeasonRows.sections(
+            seriesID: seriesID,
+            saved: saved.load(seriesID: seriesID),
+            entries: entries,
+            savedStore: saved,
+            positions: LocalPositionStore(store: store)
+        )
+    }
+
+    private static func episodeOrder(_ entry: DownloadEntry) -> (UInt32, UInt32) {
+        guard let episode = entry.downloadedEpisode?.episode else { return (0, 0) }
+        return (SeriesOrdering.seasonOrder(episode.seasonNumber), episode.episodeNumber)
+    }
+
+    // Saved art is not counted: only the downloads themselves.
     public var totalBytes: Int64 {
         entries.reduce(0) { $0 + $1.bytesDownloaded }
     }
@@ -52,9 +111,6 @@ public final class DownloadsViewModel {
         guard !hasLoaded else { return }
         hasLoaded = true
         await engine.activate(store)
-        #if DEBUG
-        seedSampleIfRequested()
-        #endif
     }
 
     public func refreshFreeSpace() {
@@ -83,42 +139,39 @@ public final class DownloadsViewModel {
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage
     }
+}
 
-    #if DEBUG
-    // Launch argument that adds a sample entry so the tab can be checked before real
-    // downloads exist. LUM-516 removes it.
-    public static let seedLaunchArgument = "-SeedSampleDownload"
-
-    public func seedSampleIfRequested(arguments: [String] = ProcessInfo.processInfo.arguments) {
-        guard arguments.contains(Self.seedLaunchArgument), isOpen else { return }
-        engine.seed(DownloadEntry(
-            target: .movie(id: "sample-movie"),
-            mediaFileID: "sample-media-file",
-            state: .downloading,
-            progress: 0.42,
-            bytesDownloaded: 1_850_000_000,
-            details: OfflineDetails(
-                title: .movie(DownloadedMovie(
-                    id: "sample-movie",
-                    title: "Sample Movie",
-                    releaseYear: 2024,
-                    runtimeMinutes: 118,
-                    overview: "A sample download for checking the Downloads tab."
-                )),
-                audioTracks: [
-                    DownloadedAudioTrack(
-                        id: "audio-1",
-                        language: "en",
-                        label: "English",
-                        codec: "eac3",
-                        channels: 6,
-                        isDefault: true
-                    ),
-                ],
-                originalLanguage: "en"
-            )
-        ))
+extension CardMenuSubject {
+    // A row on the Downloads tab. Its title's page is offered only online.
+    public static func download(_ entry: DownloadEntry, isOnline: Bool) -> CardMenuSubject {
+        let route: CinemaDetailRoute
+        switch entry.details.title {
+        case .movie(let movie):
+            route = .movie(id: movie.id)
+        case .episode(let series, _):
+            route = .series(id: series.id)
+        }
+        return .download(
+            target: entry.target,
+            route: isOnline ? route : nil,
+            isPlayable: entry.state == .downloaded,
+            isOnDevice: true
+        )
     }
-    #endif
+
+    // A saved season's episode. entry is nil when it was never downloaded.
+    public static func savedEpisode(
+        id: String,
+        seriesID: String,
+        entry: DownloadEntry?,
+        isOnline: Bool
+    ) -> CardMenuSubject {
+        .download(
+            target: .episode(id: id),
+            route: isOnline ? .series(id: seriesID) : nil,
+            isPlayable: entry?.state == .downloaded,
+            isOnDevice: entry != nil
+        )
+    }
 }
 #endif

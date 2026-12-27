@@ -46,7 +46,7 @@ export type TicketClaims =
       exp: number
       namespace: number
       maxSizeBytes: bigint
-      manifestHash?: string
+      manifestHash: string
     }
   | { kind: 'rd'; exp: number; objectId: string }
   | { kind: 'rd'; exp: number; chunkSha256: string }
@@ -208,10 +208,7 @@ function toClaims(p: Record<string, unknown>): TicketClaims {
     ) {
       throw new TicketError('claims', 'upload ticket needs ns and max')
     }
-    const man = p.man === undefined || p.man === '' ? undefined : p.man
-    if (man === undefined) {
-      return { kind: 'up', exp, namespace: p.ns, maxSizeBytes: max }
-    }
+    const man = p.man
     if (typeof man !== 'string' || !SHA256_HEX.test(man)) {
       throw new TicketError('claims', 'man is not a SHA-256')
     }

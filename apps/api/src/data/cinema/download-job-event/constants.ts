@@ -4,6 +4,7 @@ import {
   BufferingEventSchema,
   CancelledEventSchema,
   ClaimedEventSchema,
+  CopyStartedEventSchema,
   FileChosenEventSchema,
   FinishedEventSchema,
   FirstFrameEventSchema,
@@ -42,4 +43,5 @@ export const DOWNLOAD_JOB_EVENT_SCHEMAS = {
   first_frame: FirstFrameEventSchema,
   buffering: BufferingEventSchema,
   storage_wait: StorageWaitEventSchema,
+  copy_started: CopyStartedEventSchema,
 } as const

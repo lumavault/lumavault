@@ -8,6 +8,9 @@ import {
   TvIcon,
 } from 'lucide-react'
 
+/** Most IDs one delete request may carry. The API rejects more. */
+export const DELETE_BATCH_MAX_IDS = 500
+
 export type LibraryTabKey = 'movies' | 'series' | 'unmatched'
 
 /** Single-key shortcuts on the Cinema admin page. Each must stay unique on the page. */

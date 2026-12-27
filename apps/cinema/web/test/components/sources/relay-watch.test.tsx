@@ -8,10 +8,13 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CatalogKind,
   CatalogSearchResultSchema,
+  CatalogSeasonSummarySchema,
   GetPlaybackFileResponseSchema,
   GetPlaybackResponseSchema,
+  GetTitleSeasonResponseSchema,
+  QualityTier,
   ReportProgressResponseSchema,
-  SearchCatalogResponseSchema,
+  TitleState,
   type ReportProgressRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
@@ -19,11 +22,9 @@ import {
   CheckRequestableResponseSchema,
   GetRelayPlaybackResponseSchema,
   GetRequestStatusesResponseSchema,
-  ListCatalogSeasonsResponseSchema,
   ListMyRequestsResponseSchema,
   MyRequestSchema,
   RelayPlaybackState,
-  RelayStreamFormat,
   ReportPlayNowPlaybackRequestSchema,
   RequestMode,
   RequestStatus,
@@ -39,15 +40,21 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import {
+  CAST_SENDER_SCRIPT_URL,
   FILE_CHECK_INTERVAL_MS,
+  HLS_MIME_TYPE,
   PLAY_NOW_REPORT_DELAY_MS,
+  QUALITY_CAP_STORAGE_KEY,
 } from '#/components/player/constants'
 import {
   RELAY_PLAYBACK_REFRESH_MS,
   REQUEST_STATUS_REFRESH_MS,
 } from '#/components/sources/constants'
 import type { JobProgress } from '#/components/sources/request-progress'
+import { cinemaConfig } from '#/config'
 import { confirmAudio } from '#test/support/audio-language'
+import { makeEpisode } from '#test/support/cinema-series'
+import { outsideTitle } from '#test/support/cinema-title'
 import { renderCinema } from '#test/support/render-cinema'
 import {
   failVideo,
@@ -72,9 +79,14 @@ const SERIES = create(CatalogSearchResultSchema, {
   title: 'Dune: Prophecy',
   releaseYear: 2024,
 })
+const SERIES_SEASONS = {
+  seasons: [create(CatalogSeasonSummarySchema, { seasonNumber: 1 })],
+}
+const MOVIE_PATH = `/title/movie/${MOVIE.tmdbId}`
+const SERIES_PATH = `/title/series/${SERIES.tmdbId}`
 
 const HOUR_MS = 60 * 60 * 1000
-const RELAY_URL = 'https://relay.example.test/v1/jobs/j1/stream?token=a'
+const RELAY_URL = 'https://relay.example.test/v1/jobs/j1/index.m3u8?token=a'
 const LIBRARY_URL = 'http://localhost:8080/v1/objects/o1/stream?token=b'
 const FORBIDDEN_WORDS =
   /torrent|magnet|add-?on|source|seeder|relay|stream link|https?:\/\//i
@@ -105,6 +117,8 @@ function renderPlayNow(
   const jobs = new Map<string, JobProgress>()
   const requests: RequestTitleRequest[] = []
   const relayCalls: GetRelayPlaybackRequest[] = []
+  // The quality cap of each library link asked for.
+  const playbackCaps: Array<QualityTier | undefined> = []
   const reports: ReportProgressRequest[] = []
   const cancels: CancelMyRequestRequest[] = []
   const relay = { answer }
@@ -125,8 +139,35 @@ function renderPlayNow(
   const rendered = renderCinema({
     initialPath,
     cinemaHandlers: {
-      searchCatalog: () =>
-        create(SearchCatalogResponseSchema, { results: [MOVIE, SERIES] }),
+      getTitleSeason: (req) =>
+        create(GetTitleSeasonResponseSchema, {
+          seasonNumber: req.seasonNumber,
+          episodes: [1, 2].map((episodeNumber) =>
+            makeEpisode(1, episodeNumber, {
+              id: '',
+              available: false,
+              state: TitleState.NOT_IN_LIBRARY,
+              title: `Chapter 1.${episodeNumber}`,
+            }),
+          ),
+          checked: true,
+        }),
+      getTitle: (req) => {
+        const title = [MOVIE, SERIES].find(
+          (result) =>
+            req.title.case === 'tmdb' &&
+            result.tmdbId === req.title.value.tmdbId,
+        )
+        if (!title) {
+          throw new ConnectError('no such title', Code.NotFound)
+        }
+        return outsideTitle(
+          title.kind,
+          title.tmdbId,
+          { title: title.title },
+          title.kind === CatalogKind.SERIES ? SERIES_SEASONS : {},
+        )
+      },
       reportProgress: (req) => {
         reports.push(req)
         return create(ReportProgressResponseSchema)
@@ -135,33 +176,26 @@ function renderPlayNow(
         create(GetPlaybackFileResponseSchema, { mediaFileId: library.fileId }),
       getPlayback: (req) => {
         expect(req.target?.target).toEqual({ case: 'movieId', value: 'm-9' })
+        playbackCaps.push(req.capabilities?.maxQuality)
         return create(GetPlaybackResponseSchema, {
           sources: [
             {
               url: LIBRARY_URL,
-              mimeType: 'video/mp4',
+              mimeType: 'application/vnd.apple.mpegurl',
               expiresAt: timestampFromDate(new Date(Date.now() + 6 * HOUR_MS)),
             },
           ],
           mediaFileId: library.fileId,
+          qualityTiers: [
+            QualityTier.QUALITY_TIER_1080P,
+            QualityTier.QUALITY_TIER_720P,
+          ],
         })
       },
     },
     sourcesHandlers: {
       checkRequestable: () =>
         create(CheckRequestableResponseSchema, { requestable: true }),
-      listCatalogSeasons: () =>
-        create(ListCatalogSeasonsResponseSchema, {
-          seasons: [
-            {
-              summary: { seasonNumber: 1, episodeCount: 2 },
-              episodes: [1, 2].map((episodeNumber) => ({
-                episodeNumber,
-                title: `Chapter 1.${episodeNumber}`,
-              })),
-            },
-          ],
-        }),
       getRequestStatuses: (req) =>
         create(GetRequestStatusesResponseSchema, {
           titles: req.targets.flatMap((target) => {
@@ -176,12 +210,8 @@ function renderPlayNow(
         // A season never reaches these tests, so the request target reads as a single title.
         const key = keyOf(req.target as SourceTarget | undefined)
         statuses.set(key, RequestStatus.REQUESTED)
-        // The first relay mode a title's job gets keeps it.
-        const running = jobs.get(key)?.mode
-        if (
-          running !== RequestMode.ASAP &&
-          running !== RequestMode.WAIT_FOR_QUALITY
-        ) {
+        // A Play now job stays Play now.
+        if (jobs.get(key)?.mode !== RequestMode.ASAP) {
           jobs.set(key, { mode: req.mode, step: ViewerStep.WAITING_IN_LINE })
         }
         return create(RequestTitleResponseSchema)
@@ -212,7 +242,6 @@ function renderPlayNow(
               state: RelayPlaybackState.READY,
               stream: {
                 url: answer.url,
-                format: RelayStreamFormat.FILE,
                 expiresAt: timestampFromDate(
                   new Date(Date.now() + (answer.expiresInMs ?? 6 * HOUR_MS)),
                 ),
@@ -250,6 +279,7 @@ function renderPlayNow(
     jobs,
     requests,
     relayCalls,
+    playbackCaps,
     reports,
     relay,
     mine,
@@ -260,7 +290,6 @@ function renderPlayNow(
 }
 
 async function openTitle(name: string) {
-  fireEvent.click(await screen.findByRole('link', { name }))
   await screen.findByRole('heading', { level: 1, name })
 }
 
@@ -323,18 +352,23 @@ beforeEach(() => {
   })
   stubMediaPlayback()
   stubReportFetch()
+  // jsdom has no MediaSource for hls.js, so the relay playlist plays as native HLS.
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+    (type) => (type === HLS_MIME_TYPE ? 'maybe' : ''),
+  )
 })
 
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  window.localStorage.clear()
 })
 
 describe('Play now', () => {
   it('requests a movie, shows Preparing, then plays it and saves progress to its library title', async () => {
     const { requests, relayCalls, reports, relay, history, router } =
-      renderPlayNow('/discover?q=dune')
+      renderPlayNow(MOVIE_PATH)
     await openTitle('Dune: Part Two')
 
     const playNow = await screen.findByRole('button', { name: 'Play now' })
@@ -343,7 +377,7 @@ describe('Play now', () => {
     await confirmAudio()
 
     await waitFor(() =>
-      expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
+      expect(history.location.pathname).toBe('/title/watch/movie/693134'),
     )
     expect(requests[0]?.mode).toBe(RequestMode.ASAP)
     expect(requests[0]?.target?.target).toEqual({
@@ -387,7 +421,7 @@ describe('Play now', () => {
   ])(
     'shows step %i as %s with overall progress and loading steps',
     async (step, label, activeId) => {
-      renderPlayNow('/discover/watch/movie/693134', {
+      renderPlayNow('/title/watch/movie/693134', {
         state: 'preparing',
         step,
       })
@@ -410,7 +444,7 @@ describe('Play now', () => {
   )
 
   it('shows Downloading with progress bars and no written percent, then the next copy', async () => {
-    const { relay } = renderPlayNow('/discover/watch/movie/693134', {
+    const { relay } = renderPlayNow('/title/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.DOWNLOADING,
       percent: 42,
@@ -438,7 +472,7 @@ describe('Play now', () => {
   })
 
   it('shows Downloading without a download bar while the size is unknown', async () => {
-    renderPlayNow('/discover/watch/movie/693134', {
+    renderPlayNow('/title/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.DOWNLOADING,
     })
@@ -453,7 +487,7 @@ describe('Play now', () => {
   })
 
   it('shows live speed and the place in line on the Preparing screen', async () => {
-    const { live } = renderPlayNow('/discover/watch/movie/693134', {
+    const { live } = renderPlayNow('/title/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.WAITING_IN_LINE,
     })
@@ -485,7 +519,7 @@ describe('Play now', () => {
   })
 
   it('shows the step while a title that started playing is held up', async () => {
-    renderPlayNow('/discover/watch/movie/693134', {
+    renderPlayNow('/title/watch/movie/693134', {
       state: 'still',
       step: ViewerStep.DOWNLOADING,
       percent: 7,
@@ -502,7 +536,7 @@ describe('Play now', () => {
 
   it('cancels the viewer request after they confirm, then leaves', async () => {
     const { mine, cancels, history } = renderPlayNow(
-      '/discover/watch/movie/693134',
+      '/title/watch/movie/693134',
       { state: 'preparing', step: ViewerStep.CONNECTING },
     )
     mine.requests = [
@@ -535,7 +569,7 @@ describe('Play now', () => {
 
   it('keeps waiting when the viewer backs out of Cancel', async () => {
     const { mine, cancels, history } = renderPlayNow(
-      '/discover/watch/movie/693134',
+      '/title/watch/movie/693134',
     )
     mine.requests = [
       {
@@ -550,11 +584,11 @@ describe('Play now', () => {
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(cancels).toHaveLength(0)
-    expect(history.location.pathname).toBe('/discover/watch/movie/693134')
+    expect(history.location.pathname).toBe('/title/watch/movie/693134')
   })
 
   it('offers no Cancel for a title only someone else asked for', async () => {
-    const { relayCalls } = renderPlayNow('/discover/watch/movie/693134', {
+    const { relayCalls } = renderPlayNow('/title/watch/movie/693134', {
       state: 'preparing',
       step: ViewerStep.CONNECTING,
     })
@@ -565,11 +599,37 @@ describe('Play now', () => {
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
   })
 
+  it('offers no Cast button, even where the library player has one', async () => {
+    cinemaConfig.castAppId = 'CAFE1234'
+    Object.defineProperty(navigator, 'presentation', {
+      configurable: true,
+      value: {},
+    })
+    try {
+      renderPlayNow('/title/watch/movie/693134', {
+        state: 'ready',
+        url: RELAY_URL,
+      })
+      loadVideo(await findVideo())
+
+      expect(
+        await screen.findByRole('button', { name: 'Full screen' }),
+      ).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Cast' })).toBeNull()
+      expect(
+        document.head.querySelector(`script[src="${CAST_SENDER_SCRIPT_URL}"]`),
+      ).toBeNull()
+    } finally {
+      cinemaConfig.castAppId = ''
+      Reflect.deleteProperty(navigator, 'presentation')
+    }
+  })
+
   it('gets a fresh link and carries on when the link stops working', async () => {
-    const { relay, relayCalls } = renderPlayNow(
-      '/discover/watch/movie/693134',
-      { state: 'ready', url: 'https://relay.example.test/old' },
-    )
+    const { relay, relayCalls } = renderPlayNow('/title/watch/movie/693134', {
+      state: 'ready',
+      url: 'https://relay.example.test/old',
+    })
 
     const stale = await findVideo()
     loadVideo(stale)
@@ -589,7 +649,7 @@ describe('Play now', () => {
 
   it('moves to the stored copy at the same position once the download is stored', async () => {
     const { library, reports, router } = renderPlayNow(
-      '/discover/watch/movie/693134',
+      '/title/watch/movie/693134',
       { state: 'ready', url: RELAY_URL },
     )
 
@@ -622,8 +682,39 @@ describe('Play now', () => {
     })
   })
 
+  it('offers the quality menu once the stored copy plays, at the saved cap', async () => {
+    window.localStorage.setItem(
+      QUALITY_CAP_STORAGE_KEY,
+      String(QualityTier.QUALITY_TIER_720P),
+    )
+    const { library, playbackCaps } = renderPlayNow(
+      '/title/watch/movie/693134',
+      { state: 'ready', url: RELAY_URL },
+    )
+
+    const relayed = await findVideo()
+    loadVideo(relayed)
+    setPlaying(relayed, true)
+    expect(screen.queryByRole('button', { name: 'Quality' })).toBeNull()
+
+    library.fileId = 'f1'
+    await advance(FILE_CHECK_INTERVAL_MS)
+    fireEvent.click(await screen.findByRole('button', { name: 'Quality' }))
+    expect(
+      await screen.findByRole('menuitemradio', { name: '720p' }),
+    ).toBeChecked()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Auto' }))
+
+    await waitFor(() =>
+      expect(playbackCaps).toEqual([
+        QualityTier.QUALITY_TIER_720P,
+        QualityTier.QUALITY_TIER_UNSPECIFIED,
+      ]),
+    )
+  })
+
   it('plays the stored copy when the link fails after the download is stored', async () => {
-    const { relay, library } = renderPlayNow('/discover/watch/movie/693134', {
+    const { relay, library } = renderPlayNow('/title/watch/movie/693134', {
       state: 'ready',
       url: RELAY_URL,
     })
@@ -645,7 +736,7 @@ describe('Play now', () => {
   })
 
   it('says the title is not ready when there is nothing to play', async () => {
-    renderPlayNow('/discover/watch/movie/693134', { state: 'none' })
+    renderPlayNow('/title/watch/movie/693134', { state: 'none' })
 
     expect(
       await screen.findByRole('heading', {
@@ -654,11 +745,11 @@ describe('Play now', () => {
     ).toBeInTheDocument()
   })
 
-  it('opens an episode the same way, and seasons offer only When ready', async () => {
-    const { requests, history } = renderPlayNow('/discover?q=prophecy')
+  it('opens an episode the same way, and seasons offer only Request', async () => {
+    const { requests, history } = renderPlayNow(SERIES_PATH)
     await openTitle('Dune: Prophecy')
 
-    await screen.findByRole('button', { name: 'Request Season 1 when ready' })
+    await screen.findByRole('button', { name: 'Request Season 1' })
     expect(
       screen.queryByRole('button', { name: 'Play Season 1 now' }),
     ).not.toBeInTheDocument()
@@ -670,9 +761,7 @@ describe('Play now', () => {
     await confirmAudio()
 
     await waitFor(() =>
-      expect(history.location.pathname).toBe(
-        '/discover/watch/episode/90228/1/2',
-      ),
+      expect(history.location.pathname).toBe('/title/watch/episode/90228/1/2'),
     )
     expect(requests[0]?.mode).toBe(RequestMode.ASAP)
     expect(requests[0]?.target?.target).toEqual({
@@ -687,7 +776,7 @@ describe('Play now', () => {
   })
 
   it('shows Play and Downloading to library for a title already requested', async () => {
-    const { statuses, requests, history } = renderPlayNow('/discover?q=dune')
+    const { statuses, requests, history } = renderPlayNow(MOVIE_PATH)
     statuses.set(`movie:${MOVIE.tmdbId}`, RequestStatus.PREPARING)
     await openTitle('Dune: Part Two')
 
@@ -697,64 +786,19 @@ describe('Play now', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Play' }))
 
     await waitFor(() =>
-      expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
+      expect(history.location.pathname).toBe('/title/watch/movie/693134'),
     )
     expect(requests[0]?.mode).toBe(RequestMode.ASAP)
   })
 })
 
-describe('Wait for quality', () => {
-  it('requests a movie, shows Preparing with its mode and step, then plays it', async () => {
-    const { requests, relay, history } = renderPlayNow('/discover?q=dune')
-    await openTitle('Dune: Part Two')
-
-    const button = await screen.findByRole('button', {
-      name: 'Wait for quality',
-    })
-    await waitFor(() => expect(button).toBeEnabled())
-    fireEvent.click(button)
-    await confirmAudio()
-
-    await waitFor(() =>
-      expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
-    )
-    expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(await screen.findByRole('status')).toHaveTextContent('Preparing')
-    expect(await screen.findByTestId('relay-mode')).toHaveTextContent(
-      'Wait for quality',
-    )
-
-    // The page asks again on its own and shows how far the download is.
-    relay.answer = {
-      state: 'preparing',
-      step: ViewerStep.DOWNLOADING,
-      percent: 42,
-    }
-    await waitForRefresh()
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(/^Downloading$/),
-    )
-    expect(
-      screen.getByRole('progressbar', { name: 'Downloaded' }),
-    ).toHaveAttribute('aria-valuenow', '42')
-    expect(screen.getByTestId('relay-mode')).toHaveTextContent(
-      'Wait for quality',
-    )
-    expect(document.body.textContent).not.toMatch(FORBIDDEN_WORDS)
-
-    relay.answer = { state: 'ready', url: RELAY_URL }
-    await waitForRefresh()
-    const video = await findVideo()
-    expect(video).toHaveAttribute('src', RELAY_URL)
-  })
-
+describe('Joining a running job', () => {
   it('shows Play and Downloading to library with progress, joining the running mode', async () => {
-    const { statuses, jobs, requests, history } =
-      renderPlayNow('/discover?q=dune')
+    const { statuses, jobs, requests, history } = renderPlayNow(MOVIE_PATH)
     const key = `movie:${MOVIE.tmdbId}`
     statuses.set(key, RequestStatus.PREPARING)
     jobs.set(key, {
-      mode: RequestMode.WAIT_FOR_QUALITY,
+      mode: RequestMode.ASAP,
       step: ViewerStep.DOWNLOADING,
       percent: 10,
     })
@@ -762,9 +806,6 @@ describe('Wait for quality', () => {
 
     const join = await screen.findByRole('button', { name: 'Play' })
     expect(screen.queryByRole('button', { name: 'Play now' })).toBeNull()
-    expect(
-      screen.queryByRole('button', { name: 'Wait for quality' }),
-    ).toBeNull()
     expect(screen.getByTestId('request-progress')).toHaveTextContent(
       'Downloading to library',
     )
@@ -773,7 +814,7 @@ describe('Wait for quality', () => {
     ).toHaveAttribute('aria-valuenow', '40')
 
     jobs.set(key, {
-      mode: RequestMode.WAIT_FOR_QUALITY,
+      mode: RequestMode.ASAP,
       step: ViewerStep.FINISHING_UP,
     })
     await act(() => vi.advanceTimersByTimeAsync(REQUEST_STATUS_REFRESH_MS))
@@ -786,56 +827,29 @@ describe('Wait for quality', () => {
 
     fireEvent.click(join)
     await waitFor(() =>
-      expect(history.location.pathname).toBe('/discover/watch/movie/693134'),
+      expect(history.location.pathname).toBe('/title/watch/movie/693134'),
     )
-    expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
+    expect(requests[0]?.mode).toBe(RequestMode.ASAP)
   })
 
   it('shows Play and the active step while a Play now job runs', async () => {
-    const { statuses, jobs } = renderPlayNow('/discover?q=dune')
+    const { statuses, jobs } = renderPlayNow(MOVIE_PATH)
     const key = `movie:${MOVIE.tmdbId}`
     statuses.set(key, RequestStatus.REQUESTED)
     jobs.set(key, { mode: RequestMode.ASAP, step: ViewerStep.CONNECTING })
     await openTitle('Dune: Part Two')
 
     expect(await screen.findByRole('button', { name: 'Play' })).toBeEnabled()
-    expect(
-      screen.queryByRole('button', { name: 'Wait for quality' }),
-    ).toBeNull()
     expect(screen.getByTestId('request-progress')).toHaveTextContent(
       'Downloading to library · Connecting',
     )
-  })
-
-  it('offers an episode but not a season', async () => {
-    const { requests, history } = renderPlayNow('/discover?q=prophecy')
-    await openTitle('Dune: Prophecy')
-
-    await screen.findByRole('button', { name: 'Request Season 1 when ready' })
-    expect(
-      screen.queryByRole('button', { name: 'Wait for quality for Season 1' }),
-    ).toBeNull()
-    const button = await screen.findByRole('button', {
-      name: 'Wait for quality for episode 1',
-    })
-    await waitFor(() => expect(button).toBeEnabled())
-    fireEvent.click(button)
-    await confirmAudio()
-
-    await waitFor(() =>
-      expect(history.location.pathname).toBe(
-        '/discover/watch/episode/90228/1/1',
-      ),
-    )
-    expect(requests[0]?.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    expect(await screen.findByRole('status')).toHaveTextContent('Preparing')
   })
 })
 
 describe('Play now viewing reports', () => {
   it('sends the first frame time at once and buffering spells in a batch', async () => {
     const { fetch, sent } = stubReportFetch()
-    renderPlayNow('/discover/watch/movie/693134', {
+    renderPlayNow('/title/watch/movie/693134', {
       state: 'ready',
       url: RELAY_URL,
     })
@@ -888,7 +902,7 @@ describe('Play now viewing reports', () => {
 
   it('sends a wait the viewer leaves during, with its length so far', async () => {
     const { sent } = stubReportFetch()
-    const { router } = renderPlayNow('/discover/watch/movie/693134', {
+    const { router } = renderPlayNow('/title/watch/movie/693134', {
       state: 'ready',
       url: RELAY_URL,
     })
@@ -911,7 +925,7 @@ describe('Play now viewing reports', () => {
 
   it('keeps playing when the report call fails', async () => {
     const { fetch } = stubReportFetch({ fail: true })
-    const { reports, router } = renderPlayNow('/discover/watch/movie/693134', {
+    const { reports, router } = renderPlayNow('/title/watch/movie/693134', {
       state: 'ready',
       url: RELAY_URL,
     })

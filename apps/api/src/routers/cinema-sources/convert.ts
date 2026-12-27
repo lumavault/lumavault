@@ -9,24 +9,37 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CandidateOutcome,
+  CopyKind,
+  CopyQueueStep,
+  CopySkipReason,
   DownloadJobKind,
   DownloadJobStatus,
   DownloadStep,
   EvictionFactorKind,
-  MissingAudio,
   QualityPreset,
-  RelayStreamFormat,
+  RedownloadReason,
   RequestMode,
   RequestPriority,
   RequestStatus,
+  SavingPhase,
   SourceTransport,
+  ToneMap,
   VideoCodec,
+  VideoRange,
   ViewerStep,
   CandidateDropReason as WireDropReason,
   type CandidateVerdictSchema,
+  type ConversionProgress,
+  type ConversionProgressSchema,
+  type CopyProgress,
+  type CopyProgressSchema,
+  type CopyQueueEntry,
+  type CopyQueueEntrySchema,
+  type CopyQueueFile,
+  type CopyQueueFileSchema,
+  type DownloadedAudioTrack,
   type DownloaderStatus,
   type DownloaderStatusSchema,
-  type DownloadedAudioTrack,
   type DownloadJobEvent,
   type DownloadJobEventSchema,
   type DownloadJobSchema,
@@ -35,17 +48,25 @@ import {
   type DownloadLocationSchema,
   type DownloadTaskSchema,
   type EvictionSchema,
+  type GetCopyStatsResponseSchema,
+  type GetMediaFileStorageResponseSchema,
   type LibraryStorageSchema,
   type MyRequestSchema,
+  type PlannedCopySchema,
+  type ProbedVideo,
   type QualityPresets,
   type QualityPresetsSchema,
   type RankedCandidateSchema,
   type RequestTarget,
+  type SavingProgress,
+  type SavingProgressSchema,
+  type SetTitleAudioRequest,
   type SourceCandidateSchema,
   type SourceSchema,
   type SourceTarget,
   type SourceTargetSchema,
   type SpeedHistorySchema,
+  type StoredObjectSchema,
   type StoredQuality,
   type TitleDownloadStatsSchema,
   type TitleRequestStatusSchema,
@@ -58,26 +79,32 @@ import type {
   DownloadJobEventKindValue,
 } from '#/data/cinema/download-job-event/types.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
+import {
+  airDateForReleaseTime,
+  isWaitingForRelease,
+} from '#/data/cinema/download-job/release.js'
 import type {
-  DownloadJobRow,
   DownloadJobKindValue,
+  DownloadJobRow,
   DownloadJobStatusValue,
   DownloadStepValue,
   DownloadTarget,
-  MissingAudioValue,
-  NewDownloadJob,
+  RedownloadReasonValue,
   RequestModeValue,
   RequestPriorityValue,
 } from '#/data/cinema/download-job/types.js'
 import type { EvictionListItem } from '#/data/cinema/eviction/types.js'
-import type { MediaFileQuality } from '#/data/cinema/media-file/types.js'
+import type {
+  CopyKindValue,
+  CopyPlanMediaFile,
+  MediaFileQuality,
+  StoredMediaFileObject,
+} from '#/data/cinema/media-file/types.js'
 import type { QualitySettingsPresets } from '#/data/cinema/quality-settings/types.js'
 import type { MyRequestItem } from '#/data/cinema/request/types.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
-import type {
-  cinemaRelayStreamFormat,
-  StoredCandidate,
-} from '#/db/schemas/cinema/requests.js'
+import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
+import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import type { EvictionFactorKindValue } from '#/db/schemas/cinema/storage.js'
 import {
   AddonError,
@@ -93,15 +120,26 @@ import {
   nonNegativeBigintSchema,
   nonNegativeIntSchema,
   normalizeLanguageCode,
+  optionalFilenameSchema,
   parseInput,
   positiveIntSchema,
   requiredObjectIdSchema,
+  tmdbTitleRefSchema,
 } from '#/lib/validation.js'
 import type { CatalogImageUrlSigner } from '#/routers/cinema/catalog-images.js'
 import {
   matchTargetFromWire,
+  qualityTierToWire,
+  videoCodecName,
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
+import { videoTier } from '#/routers/cinema/hls-ladder.js'
+import {
+  episodeDisplayTitle,
+  type CopyStats,
+  type PlannedCopy,
+  type ProbedVideo as ProbedVideoValue,
+} from '#/services/cinema-library/index.js'
 import { RESOLUTION_HEIGHTS } from '#/services/cinema-sources/index.js'
 import type { LibraryStorage } from '#/services/quotas/index.js'
 import { z } from 'zod'
@@ -229,9 +267,14 @@ function verdictToWire(
           ? CandidateOutcome.KEPT_BY_FALLBACK
           : CandidateOutcome.KEPT,
         rank: v.rank - 1,
+        belowSizeFloor: r.belowSizeFloor === true,
       }
     case 'not_stored':
-      return { outcome: CandidateOutcome.NOT_STORED, rank: v.rank - 1 }
+      return {
+        outcome: CandidateOutcome.NOT_STORED,
+        rank: v.rank - 1,
+        belowSizeFloor: r.belowSizeFloor === true,
+      }
     case 'dropped':
       return {
         outcome: CandidateOutcome.DROPPED,
@@ -289,40 +332,61 @@ export function requestTargetFromWire(
   }
 }
 
-/** The stored mode for a wire RequestMode; unspecified means When ready. */
+/** The stored mode for a wire RequestMode; unspecified means Download. */
 export function requestModeFromWire(mode: RequestMode): RequestModeValue {
-  switch (mode) {
-    case RequestMode.ASAP:
-      return 'asap'
-    case RequestMode.WAIT_FOR_QUALITY:
-      return 'wait_for_quality'
-    default:
-      return 'when_ready'
-  }
+  return mode === RequestMode.ASAP ? 'asap' : 'when_ready'
 }
 
-/** The audio choice on a request; an empty language leaves the title's original language. */
-export function audioChoiceFromWire(
-  audioLanguage: string,
-  whenAudioMissing: MissingAudio,
-): Pick<NewDownloadJob, 'audioLanguage' | 'whenAudioMissing'> {
-  const language = parseInput(audioLanguageSchema, audioLanguage)
+/** The main audio language a request names, or null when it leaves the title's own. */
+export function requestAudioFromWire(audioLanguage: string): string | null {
+  return parseInput(audioLanguageSchema, audioLanguage) || null
+}
+
+const titleAudioTitleSchema = tmdbTitleRefSchema('title')
+const requiredAudioLanguageSchema = audioLanguageSchema.min(
+  1,
+  'audio_language is required',
+)
+
+/** Validates the title and main audio language of a request to change it, or to check a change. */
+export function titleAudioFromWire(
+  req: Pick<SetTitleAudioRequest, 'title' | 'audioLanguage'>,
+): {
+  title: AudioTitle
+  language: string
+} {
   return {
-    audioLanguage: language || null,
-    whenAudioMissing: missingAudioFromWire(whenAudioMissing),
+    title: parseInput(titleAudioTitleSchema, req.title),
+    language: parseInput(requiredAudioLanguageSchema, req.audioLanguage),
   }
 }
 
-/** The stored choice for a wire MissingAudio; unspecified means fall back to English. */
-function missingAudioFromWire(value: MissingAudio): MissingAudioValue {
-  return value === MissingAudio.STOP ? 'stop' : 'fall_back_to_english'
-}
-
-/** InvalidArgument error for a Play now or Wait for quality request for a whole season. */
+/** InvalidArgument error for a Play now request for a whole season. */
 export function seasonRelayModeError(): ConnectError {
   return new ConnectError(
-    'play now and wait for quality are for a movie or a single episode, not a season',
+    'play now is for a movie or a single episode, not a season',
     Code.InvalidArgument,
+  )
+}
+
+export function unreleasedPlayNowError(): ConnectError {
+  return new ConnectError(
+    'play now is not available before an episode airs',
+    Code.FailedPrecondition,
+  )
+}
+
+export function episodeNoAirDateError(): ConnectError {
+  return new ConnectError(
+    'the episode has no air date yet',
+    Code.FailedPrecondition,
+  )
+}
+
+export function movieNotReleasedError(): ConnectError {
+  return new ConnectError(
+    'the movie has not been released yet',
+    Code.FailedPrecondition,
   )
 }
 
@@ -361,8 +425,9 @@ export function requestStatusToWire(
     case 'downloading':
       return RequestStatus.PREPARING
     case 'unavailable':
-    case 'cancelled':
       return RequestStatus.UNAVAILABLE
+    case 'cancelled':
+      return RequestStatus.CANCELLED
     default:
       return RequestStatus.NOT_REQUESTED
   }
@@ -376,18 +441,29 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
   converting: ViewerStep.FINISHING_UP,
   saving: ViewerStep.FINISHING_UP,
   waiting_for_disk: ViewerStep.WAITING_FOR_SPACE,
+  copying: ViewerStep.FINISHING_UP,
+  waiting_for_copies: ViewerStep.FINISHING_UP,
+  waiting_for_conversion: ViewerStep.FINISHING_UP,
+  converting_audio: ViewerStep.FINISHING_UP,
+  extracting_subtitles: ViewerStep.FINISHING_UP,
 }
 
 /**
- * The step a viewer sees for a job. Queued is Finding a copy until candidates are chosen, then
- * Waiting in line, or Low storage while it waits for room to start. A downloading job shows
- * the downloader's step, or Trying another copy after a failed copy until the next one moves
- * bytes, or Low storage while its file waits for space. A job that ended for lack of space is
- * No space rather than Unavailable.
+ * The step a viewer sees for a job. Queued is Waiting for release before its release time,
+ * then Finding a copy until candidates are chosen, then Waiting in line, or Low storage while
+ * it waits for room to start. A downloading job shows the downloader's step, or Trying
+ * another copy after a failed copy until the next one moves bytes, or Low storage while its
+ * file waits for space. A job that ended for lack of space is No space rather than Unavailable.
  */
-export function viewerStepFor(job: DownloadJobRow): ViewerStep {
+export function viewerStepFor(
+  job: DownloadJobRow,
+  now = new Date(),
+): ViewerStep {
   switch (job.status) {
     case 'queued':
+      if (isWaitingForRelease(job, now)) {
+        return ViewerStep.WAITING_FOR_RELEASE
+      }
       if (job.waitReason === 'low_storage') {
         return ViewerStep.LOW_STORAGE
       }
@@ -395,7 +471,8 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
         ? ViewerStep.WAITING_IN_LINE
         : ViewerStep.FINDING_A_COPY
     case 'downloading': {
-      if (job.waitReason === 'low_storage') {
+      // A copy that gave up waiting clears the retry time while the job goes on.
+      if (job.waitReason === 'low_storage' && job.notBefore !== null) {
         return ViewerStep.LOW_STORAGE
       }
       const step = job.downloaderStep
@@ -413,8 +490,16 @@ export function viewerStepFor(job: DownloadJobRow): ViewerStep {
         ? ViewerStep.NO_SPACE
         : ViewerStep.UNAVAILABLE
     case 'cancelled':
-      return ViewerStep.UNAVAILABLE
+      return ViewerStep.CANCELLED
   }
+}
+
+/** The episode's air date while the viewer sees Waiting for release, otherwise empty. */
+export function viewerAirDateFor(job: DownloadJobRow, now: Date): string {
+  return viewerStepFor(job, now) === ViewerStep.WAITING_FOR_RELEASE &&
+    job.releaseAt
+    ? airDateForReleaseTime(job.releaseAt)
+    : ''
 }
 
 /** Whole percent downloaded, only while the viewer sees Downloading and the total is known. */
@@ -430,35 +515,56 @@ export function viewerPercentFor(job: DownloadJobRow): number | undefined {
   return Math.min(100, Math.max(0, percent))
 }
 
+/** A title's original and saved main audio languages, and those of its stored copy. */
+export interface TitleAudioInfo {
+  original: string | null
+  main: string | null
+  stored: string[]
+}
+
 /**
  * A title's status as a viewer sees it, from whether it is playable and the newest job the
- * viewer asked for. The step is left unset when the title counts as not requested.
+ * viewer asked for. The step is left unset when the title counts as not requested. cancelledBy
+ * names who cancelled the job, and is sent only while the title shows as cancelled.
  */
 export function titleRequestStatusToWire(
   target: DownloadTarget,
   inLibrary: boolean,
   job: DownloadJobRow | undefined,
+  audio?: TitleAudioInfo,
+  cancelledBy = '',
 ): MessageInitShape<typeof TitleRequestStatusSchema> {
   const status = requestStatusToWire(inLibrary, job?.status)
   const requested = job && status !== RequestStatus.NOT_REQUESTED
+  // One clock for the step and the air date, so they always agree.
+  const now = new Date()
   return {
     target: downloadTargetToWire(target),
     status,
-    step: requested ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
+    step: requested ? viewerStepFor(job, now) : ViewerStep.UNSPECIFIED,
     percent: requested ? viewerPercentFor(job) : undefined,
     mode: activeJobModeToWire(job),
-    audioLanguage: job && isActive(job) ? jobAudioLanguage(job) : '',
+    originalLanguage: audio?.original ?? '',
+    mainAudioLanguage: audio?.main ?? '',
+    storedAudioLanguages: audio?.stored ?? [],
+    cancelledBy: status === RequestStatus.CANCELLED ? cancelledBy : '',
+    airDate: requested ? viewerAirDateFor(job, now) : '',
   }
 }
 
 // Episode display titles end in a season and episode tag, as episodeDisplayTitle writes them.
 const EPISODE_TAG = / S\d{2,}E\d{2,}$/
 
-/** One of the viewer's own requests as a MyRequest message. Never names sources or candidates. */
+/**
+ * One of the viewer's own requests as a MyRequest message. Never names sources or candidates.
+ * cancelledBy names who cancelled the job, and is sent only for a cancelled job.
+ */
 export function myRequestToWire(
-  { request, job, libraryId }: MyRequestItem,
+  { request, job, libraryId, finished }: MyRequestItem,
   imageUrl: CatalogImageUrlSigner,
+  cancelledBy = '',
 ): MessageInitShape<typeof MyRequestSchema> {
+  const now = new Date()
   return {
     id: request.id,
     target: downloadTargetToWire(downloadJobTarget(job)),
@@ -468,13 +574,16 @@ export function myRequestToWire(
         ? ''
         : job.displayTitle.replace(EPISODE_TAG, ''),
     mode: requestModeToWire(request.mode),
-    step: viewerStepFor(job),
+    step: viewerStepFor(job, now),
     percent: viewerPercentFor(job),
     requestedAt: timestampFromDate(request.createdAt),
     libraryId: libraryId ?? '',
     episodeTitle: job.episodeTitle ?? '',
     posterUrl: imageUrl('poster', job.posterPath),
     stillUrl: imageUrl('still', job.stillPath),
+    autoQueued: request.autoQueued && !finished,
+    cancelledBy: job.status === 'cancelled' ? cancelledBy : '',
+    airDate: viewerAirDateFor(job, now),
   }
 }
 
@@ -500,6 +609,28 @@ const JOB_KIND_TO_WIRE: Record<DownloadJobKindValue, DownloadJobKind> = {
   request: DownloadJobKind.REQUEST,
   upgrade: DownloadJobKind.UPGRADE,
   redownload: DownloadJobKind.REDOWNLOAD,
+}
+
+const REDOWNLOAD_REASON_TO_WIRE: Record<
+  RedownloadReasonValue,
+  RedownloadReason
+> = {
+  conversion_rule: RedownloadReason.CONVERSION_RULE,
+  missing_audio: RedownloadReason.MISSING_AUDIO,
+  missing_copies: RedownloadReason.MISSING_COPIES,
+}
+
+const JOB_KIND_FROM_WIRE = new Map(
+  Object.entries(JOB_KIND_TO_WIRE).map(
+    ([value, wire]) => [wire, value as DownloadJobKindValue] as const,
+  ),
+)
+
+/** The stored kind for a wire DownloadJobKind, or null when it is unspecified. */
+export function jobKindFromWire(
+  kind: DownloadJobKind,
+): DownloadJobKindValue | null {
+  return JOB_KIND_FROM_WIRE.get(kind) ?? null
 }
 
 const JOB_STATUS_FROM_WIRE = new Map(
@@ -530,7 +661,6 @@ const PRIORITY_TO_WIRE: Record<RequestPriorityValue, RequestPriority> = {
 const MODE_TO_WIRE: Record<RequestModeValue, RequestMode> = {
   when_ready: RequestMode.WHEN_READY,
   asap: RequestMode.ASAP,
-  wait_for_quality: RequestMode.WAIT_FOR_QUALITY,
 }
 
 const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
@@ -540,6 +670,11 @@ const DOWNLOAD_STEP_TO_WIRE: Record<DownloadStepValue, DownloadStep> = {
   converting: DownloadStep.CONVERTING,
   saving: DownloadStep.SAVING,
   waiting_for_disk: DownloadStep.WAITING_FOR_DISK,
+  copying: DownloadStep.COPYING,
+  waiting_for_copies: DownloadStep.WAITING_FOR_COPIES,
+  waiting_for_conversion: DownloadStep.WAITING_FOR_CONVERSION,
+  converting_audio: DownloadStep.CONVERTING_AUDIO,
+  extracting_subtitles: DownloadStep.EXTRACTING_SUBTITLES,
 }
 
 const DOWNLOAD_STEP_FROM_WIRE = new Map(
@@ -602,9 +737,13 @@ export function storedCandidateToWire(
   }
 }
 
-/** A job row as a DownloadJob message, for Super-Admins only. */
+/**
+ * A job row as a DownloadJob message, for Super-Admins only. The names of the viewers who asked
+ * for it come from the job's log, so the caller loads them.
+ */
 export function downloadJobToWire(
   row: DownloadJobRow,
+  requesterNames: string[] = [],
 ): MessageInitShape<typeof DownloadJobSchema> {
   return {
     id: row.id,
@@ -622,6 +761,17 @@ export function downloadJobToWire(
     updatedAt: timestampFromDate(row.updatedAt),
     step: downloadStepToWire(row.downloaderStep),
     kind: JOB_KIND_TO_WIRE[row.kind],
+    mode: requestModeToWire(row.mode),
+    redownloadReason: row.redownloadReason
+      ? REDOWNLOAD_REASON_TO_WIRE[row.redownloadReason]
+      : RedownloadReason.UNSPECIFIED,
+    audioLanguage: row.audioLanguage ?? '',
+    requestedAudioLanguage: row.requestedAudioLanguage ?? '',
+    originalLanguage: row.originalLanguage ?? '',
+    requesterNames,
+    targetPreset: row.targetPreset
+      ? QUALITY_PRESET_TO_WIRE[row.targetPreset]
+      : QualityPreset.QUALITY_PRESET_UNSPECIFIED,
   }
 }
 
@@ -648,6 +798,7 @@ const EVENT_CASES: Record<DownloadJobEventKindValue, EventCase> = {
   first_frame: 'firstFrame',
   buffering: 'buffering',
   storage_wait: 'storageWait',
+  copy_started: 'copyStarted',
 }
 
 /** A stored event as a DownloadJobEvent message, for Super-Admins only. */
@@ -713,6 +864,7 @@ function leasedTaskBase(row: DownloadJobRow) {
     target: downloadTargetToWire(downloadJobTarget(row)),
     mode: requestModeToWire(row.mode),
     ...taskAudioToWire(row),
+    kind: JOB_KIND_TO_WIRE[row.kind],
   }
 }
 
@@ -742,7 +894,7 @@ export function downloadTaskToWire(
   }
 }
 
-/** The untried candidates a Play now or Wait for quality job races, by their index in the job's ranked list. */
+/** The untried candidates a Play now job races, by their index in the job's ranked list. */
 export function raceCandidates(
   row: DownloadJobRow,
   count: number,
@@ -752,7 +904,7 @@ export function raceCandidates(
     .slice(row.attempts, row.attempts + count)
 }
 
-/** A leased Play now or Wait for quality job as a DownloadTask that races the given candidates. */
+/** A leased Play now job as a DownloadTask that races the given candidates. */
 export function raceTaskToWire(
   row: DownloadJobRow,
   race: { index: number; candidate: StoredCandidate }[],
@@ -783,6 +935,22 @@ export function staleLeaseError(): ConnectError {
   )
 }
 
+/** The copy calls' error once the finished job's file was never stored, or was removed or replaced. */
+export function copyFileGoneError(): ConnectError {
+  return new ConnectError(
+    "the job's file was not stored or is gone",
+    Code.FailedPrecondition,
+  )
+}
+
+/** The copy calls' error for a kind the file does not wait for: never planned, added or skipped. */
+export function copyNotPendingError(): ConnectError {
+  return new ConnectError(
+    'the file does not wait for this copy',
+    Code.FailedPrecondition,
+  )
+}
+
 /** The shared Cinema library's cap and usage as a LibraryStorage message. */
 export function libraryStorageToWire(
   storage: LibraryStorage,
@@ -793,6 +961,99 @@ export function libraryStorageToWire(
     handUploadsInFlightBytes: storage.handUploadsInFlightBytes,
     downloadsInFlightBytes: storage.downloadsInFlightBytes,
   }
+}
+
+// How the copies card names a file's title, with the year telling remakes apart.
+function copyTitle({ movie, episode, series }: CopyPlanMediaFile): string {
+  if (episode && series) {
+    return episodeDisplayTitle(
+      series.title,
+      episode.seasonNumber,
+      episode.episodeNumber,
+    )
+  }
+  const title = movie?.title ?? ''
+  return movie?.releaseYear ? `${title} (${movie.releaseYear})` : title
+}
+
+/** The library's copy counts as a GetCopyStatsResponse message. */
+export function copyStatsToWire(
+  stats: CopyStats,
+): MessageInitShape<typeof GetCopyStatsResponseSchema> {
+  return {
+    waitingTitles: stats.waiting,
+    uncheckedTitles: stats.unchecked,
+    copyBytes: stats.copyBytes,
+    failed: stats.failed.map((file) => ({
+      displayTitle: copyTitle(file),
+      kinds: file.failedCopyKinds.map(copyKindToWire),
+    })),
+    dolbyVision5Titles: stats.dolbyVision5.map(copyTitle),
+  }
+}
+
+/** A file's objects still in storage, as the data layer orders them, with their total. */
+export function mediaFileStorageToWire(
+  objects: StoredMediaFileObject[],
+): MessageInitShape<typeof GetMediaFileStorageResponseSchema> {
+  // Variants come oldest first, so the first is the original and the rest are copies, also when
+  // the original itself was released.
+  const stored = objects.flatMap(({ sizeBytes, ...object }, index) =>
+    sizeBytes === null
+      ? []
+      : [{ sizeBytes, object: storedObjectToWire(object, index > 0) }],
+  )
+  return {
+    totalBytes: stored.reduce((sum, { sizeBytes }) => sum + sizeBytes, 0n),
+    objects: stored,
+  }
+}
+
+function storedObjectToWire(
+  {
+    variant,
+    audio,
+    isAacFallback,
+    subtitle,
+    layout,
+  }: Omit<StoredMediaFileObject, 'sizeBytes'>,
+  isCopy: boolean,
+): MessageInitShape<typeof StoredObjectSchema>['object'] {
+  if (variant) {
+    const codec = videoCodecName(layout?.codec)
+    const tier = videoTier(layout)
+    return {
+      case: 'video',
+      value: {
+        isCopy,
+        codec: codec && VIDEO_CODEC_TO_WIRE[codec],
+        tier: tier ? qualityTierToWire(tier) : undefined,
+      },
+    }
+  }
+  if (audio) {
+    return {
+      case: 'audio',
+      value: {
+        language: audio.language ?? '',
+        label: audio.label,
+        codec: audio.codec,
+        channels: audio.channels,
+        isAacFallback,
+      },
+    }
+  }
+  if (subtitle) {
+    return {
+      case: 'subtitle',
+      value: {
+        language: subtitle.language ?? '',
+        label: subtitle.label,
+        isForced: subtitle.isForced,
+      },
+    }
+  }
+  return { case: 'mp4', value: {} }
 }
 
 /** An eviction as an Eviction message. The target is unset once the title left the catalog. */
@@ -814,8 +1075,8 @@ export function evictionToWire({
     sizeBytes: eviction.sizeBytes,
     lastActivityAt: timestampFromDate(eviction.lastActivityAt),
     evictedAt: timestampFromDate(eviction.evictedAt),
-    keepScore: eviction.keepScore ?? undefined,
-    factors: (eviction.factors ?? []).map((f) => ({
+    keepScore: eviction.keepScore,
+    factors: eviction.factors.map((f) => ({
       kind: EVICTION_FACTOR_TO_WIRE[f.kind],
       value: f.value,
     })),
@@ -838,51 +1099,14 @@ const EVICTION_FACTOR_TO_WIRE: Record<
   my_list: EvictionFactorKind.MY_LIST,
 }
 
-/** file or hls: how the relay serves a Play now job. */
-export type RelayStreamFormatValue =
-  (typeof cinemaRelayStreamFormat.enumValues)[number]
-
-const RELAY_FORMAT_TO_WIRE: Record<RelayStreamFormatValue, RelayStreamFormat> =
-  {
-    file: RelayStreamFormat.FILE,
-    hls: RelayStreamFormat.HLS,
-  }
-
-/** The relay format a downloader reports; unspecified is rejected. */
-export function relayStreamFormatFromWire(
-  format: RelayStreamFormat,
-): RelayStreamFormatValue {
-  switch (format) {
-    case RelayStreamFormat.FILE:
-      return 'file'
-    case RelayStreamFormat.HLS:
-      return 'hls'
-    default:
-      throw new ConnectError('format must be file or hls', Code.InvalidArgument)
-  }
-}
-
-/** A stored relay format as a RelayStreamFormat enum value. */
-export function relayStreamFormatToWire(
-  format: RelayStreamFormatValue,
-): RelayStreamFormat {
-  return RELAY_FORMAT_TO_WIRE[format]
-}
-
-/** FailedPrecondition error for a relay call on a job that is not Play now or Wait for quality. */
+/** FailedPrecondition error for a relay call on a job that is not Play now. */
 export function notRelayJobError(): ConnectError {
-  return new ConnectError(
-    'job is not a Play now or Wait for quality job',
-    Code.FailedPrecondition,
-  )
+  return new ConnectError('job is not a Play now job', Code.FailedPrecondition)
 }
 
 /** NotFound error when a title has no relay job a viewer can watch. */
 export function noRelayPlaybackError(): ConnectError {
-  return new ConnectError(
-    'no Play now or Wait for quality job for this title',
-    Code.NotFound,
-  )
+  return new ConnectError('no Play now job for this title', Code.NotFound)
 }
 
 export function playbackReportLimitError(): ConnectError {
@@ -918,7 +1142,6 @@ export function qualityPresetsToWire(
 ): MessageInitShape<typeof QualityPresetsSchema> {
   return {
     whenReady: QUALITY_PRESET_TO_WIRE[presets.whenReadyPreset],
-    waitForQuality: QUALITY_PRESET_TO_WIRE[presets.waitForQualityPreset],
     upgrade: QUALITY_PRESET_TO_WIRE[presets.upgradePreset],
   }
 }
@@ -932,7 +1155,6 @@ function modePresetSchema(field: string) {
 
 const qualityPresetsSchema = z.object({
   whenReadyPreset: modePresetSchema('when_ready'),
-  waitForQualityPreset: modePresetSchema('wait_for_quality'),
   upgradePreset: modePresetSchema('upgrade'),
 })
 
@@ -945,7 +1167,6 @@ export function qualityPresetsFromWire(
   }
   return parseInput(qualityPresetsSchema, {
     whenReadyPreset: QUALITY_PRESET_FROM_WIRE[presets.whenReady],
-    waitForQualityPreset: QUALITY_PRESET_FROM_WIRE[presets.waitForQuality],
     upgradePreset: QUALITY_PRESET_FROM_WIRE[presets.upgrade],
   })
 }
@@ -986,6 +1207,156 @@ export function storedQualityFromWire(
   })
 }
 
+const VIDEO_RANGE_FROM_WIRE: Partial<
+  Record<VideoRange, ProbedVideoValue['range']>
+> = {
+  [VideoRange.SDR]: 'sdr',
+  [VideoRange.PQ]: 'pq',
+  [VideoRange.HLG]: 'hlg',
+}
+
+const probedVideoSchema = z.object({
+  width: positiveIntSchema('video.width'),
+  height: positiveIntSchema('video.height'),
+  codec: z.enum(['h264', 'hevc', 'av1'], {
+    error: 'video.codec is required',
+  }),
+  range: z.enum(['sdr', 'pq', 'hlg'], { error: 'video.range is required' }),
+  dolbyVisionProfile: nonNegativeIntSchema(
+    'video.dolby_vision_profile',
+  ).nullable(),
+  bitrate: nonNegativeBigintSchema.transform(Number),
+})
+
+/** The converted video a downloader probed before asking for its copy plan. */
+export function probedVideoFromWire(
+  video: ProbedVideo | undefined,
+): ProbedVideoValue {
+  if (!video) {
+    throw new ConnectError('video is required', Code.InvalidArgument)
+  }
+  return parseInput(probedVideoSchema, {
+    width: video.width,
+    height: video.height,
+    codec: VIDEO_CODEC_FROM_WIRE[video.codec],
+    range: VIDEO_RANGE_FROM_WIRE[video.range],
+    dolbyVisionProfile: video.dolbyVisionProfile ?? null,
+    bitrate: video.bitrate,
+  })
+}
+
+const COPY_KIND_TO_WIRE: Record<CopyKindValue, CopyKind> = {
+  h264_1080p: CopyKind.H264_1080P,
+  h264_720p: CopyKind.H264_720P,
+  h264_480p: CopyKind.H264_480P,
+  hevc_4k: CopyKind.HEVC_4K,
+  hevc_1080p: CopyKind.HEVC_1080P,
+  hevc_720p: CopyKind.HEVC_720P,
+}
+
+const VIDEO_CODEC_TO_WIRE: Record<
+  NonNullable<MediaFileQuality['videoCodec']>,
+  VideoCodec
+> = {
+  h264: VideoCodec.H264,
+  hevc: VideoCodec.HEVC,
+  av1: VideoCodec.AV1,
+}
+
+const TONE_MAP_TO_WIRE: Record<PlannedCopy['toneMap'], ToneMap> = {
+  none: ToneMap.NONE,
+  pq_to_sdr: ToneMap.PQ_TO_SDR,
+  hlg_to_sdr: ToneMap.HLG_TO_SDR,
+}
+
+const COPY_KIND_FROM_WIRE = Object.fromEntries(
+  Object.entries(COPY_KIND_TO_WIRE).map(([kind, wire]) => [wire, kind]),
+) as Partial<Record<CopyKind, CopyKindValue>>
+
+/** A copy kind as a CopyKind enum value. */
+export function copyKindToWire(kind: CopyKindValue): CopyKind {
+  return COPY_KIND_TO_WIRE[kind]
+}
+
+/** A copy kind from the downloader, refused when unset or unknown. */
+export function copyKindFromWire(kind: CopyKind): CopyKindValue {
+  const value = COPY_KIND_FROM_WIRE[kind]
+  if (!value) {
+    throw new ConnectError('copy kind is required', Code.InvalidArgument)
+  }
+  return value
+}
+
+/** The planned copies a finish names, each once, in the order sent. */
+export function plannedCopiesFromWire(kinds: CopyKind[]): CopyKindValue[] {
+  return [...new Set(kinds.map(copyKindFromWire))]
+}
+
+/** Whether a skipped copy failed for good, refused when the reason is unset or unknown. */
+export function copySkipFailedFromWire(reason: CopySkipReason): boolean {
+  if (reason === CopySkipReason.FAILED) return true
+  if (reason === CopySkipReason.NO_SPACE) return false
+  throw new ConnectError('skip reason is required', Code.InvalidArgument)
+}
+
+/** The quality copies a finish names: made now, skipped, and planned for AddCopy later. */
+export interface FinishCopies {
+  made: { kind: CopyKindValue; objectId: string }[]
+  /** Error is the downloader's raw message. */
+  skipped: { kind: CopyKindValue; failed: boolean; error: string }[]
+  planned: CopyKindValue[]
+}
+
+const copyObjectIdSchema = requiredObjectIdSchema('copies.object_id')
+
+/** A finish's copies, refused when a kind appears twice across made, skipped and planned. */
+export function finishCopiesFromWire(req: {
+  copies: { kind: CopyKind; objectId: string }[]
+  skippedCopies: { kind: CopyKind; reason: CopySkipReason; error: string }[]
+  plannedCopies: CopyKind[]
+}): FinishCopies {
+  const copies: FinishCopies = {
+    made: req.copies.map((copy) => ({
+      kind: copyKindFromWire(copy.kind),
+      objectId: parseInput(copyObjectIdSchema, copy.objectId),
+    })),
+    skipped: req.skippedCopies.map((copy) => ({
+      kind: copyKindFromWire(copy.kind),
+      failed: copySkipFailedFromWire(copy.reason),
+      error: copy.error,
+    })),
+    planned: plannedCopiesFromWire(req.plannedCopies),
+  }
+  const kinds = [
+    ...copies.made.map((c) => c.kind),
+    ...copies.skipped.map((c) => c.kind),
+    ...copies.planned,
+  ]
+  if (new Set(kinds).size !== kinds.length) {
+    throw new ConnectError(
+      'a copy kind appears more than once in the finish',
+      Code.InvalidArgument,
+    )
+  }
+  return copies
+}
+
+/** One planned copy as a PlannedCopy message. */
+export function plannedCopyToWire(
+  copy: PlannedCopy,
+): MessageInitShape<typeof PlannedCopySchema> {
+  return {
+    kind: COPY_KIND_TO_WIRE[copy.kind],
+    codec: VIDEO_CODEC_TO_WIRE[copy.codec],
+    width: copy.width,
+    height: copy.height,
+    averageBitrate: BigInt(copy.averageBitrate),
+    maxBitrate: BigInt(copy.maxBitrate),
+    bufferBits: BigInt(copy.bufferBits),
+    toneMap: TONE_MAP_TO_WIRE[copy.toneMap],
+  }
+}
+
 /** A torrent's swarm as one job reports it. Peer counts are for the whole torrent. */
 export interface TorrentSwarmValue {
   piecesDone: number
@@ -1005,6 +1376,59 @@ export interface DownloadJobStatsValue {
   swarm: TorrentSwarmValue | null
 }
 
+/** How far a job's current conversion step is, as the downloader reports it. */
+export interface ConversionProgressValue {
+  /** Whole percent of the source converted, 0 to 100. */
+  percent: number
+  secondsLeft: number | null
+}
+
+/** How far a save is through its files, a job's or one of a title in the copy queue. */
+export interface SavingProgressValue {
+  phase: 'hashing' | 'uploading'
+  doneBytes: bigint
+  totalBytes: bigint
+  bytesPerSecond: number
+  secondsLeft: number | null
+}
+
+/** How far the quality copy being made at the Copying step is. */
+export interface CopyProgressValue {
+  kind: CopyKindValue
+  /** Whole percent of the copy made, 0 to 100. */
+  percent: number
+  secondsLeft: number | null
+}
+
+/** What one progress report carries live; null parts were not reported. */
+export interface LiveJobReport {
+  stats: DownloadJobStatsValue | null
+  conversion: ConversionProgressValue | null
+  copy: CopyProgressValue | null
+  saving: SavingProgressValue | null
+}
+
+/** How far one file of a title in the copy queue is. */
+export interface CopyQueueFileValue {
+  /** Null for an upgrade's or re-download's original with its audio. */
+  kind: CopyKindValue | null
+  state:
+    | { case: 'waiting' | 'made' }
+    | { case: 'encoding'; percent: number; secondsLeft: number | null }
+    | { case: 'saving'; progress: SavingProgressValue }
+    /** How long hashing and uploading took. */
+    | { case: 'stored'; tookMs: number }
+}
+
+/** One title in the downloader's copy queue. */
+export interface CopyQueueEntryValue {
+  jobId: string
+  displayTitle: string
+  step: 'waiting' | 'encoding' | 'saving'
+  /** Every copy of the title, after the original of an upgrade being saved. */
+  files: CopyQueueFileValue[]
+}
+
 /** The downloader's own status, reported with every claim poll and progress report. */
 export interface DownloaderStatusValue {
   vpnCountry: string
@@ -1019,6 +1443,7 @@ export interface DownloaderStatusValue {
   conversionsRunning: number
   conversionsWaiting: number
   oldestConversionWaitSeconds: number
+  copyQueue: CopyQueueEntryValue[]
 }
 
 /** A job's average speed per 5 seconds, oldest first, in bytes per second. */
@@ -1028,9 +1453,8 @@ export interface SpeedHistoryValue {
   newestAt: Date | null
 }
 
-/** The latest stats and speed history kept for one running job. */
-export interface LiveJobStats {
-  stats: DownloadJobStatsValue
+/** The latest live report and speed history kept for one running job. */
+export interface LiveJobStats extends LiveJobReport {
   speedHistory: SpeedHistoryValue
 }
 
@@ -1087,9 +1511,170 @@ export function downloadJobStatsFromWire(
   })
 }
 
-/** The downloader status on a claim poll or progress report, or null when it carries none. */
+const conversionProgressSchema = z.object({
+  percent: z
+    .number()
+    .int()
+    .max(100, { error: 'conversion.percent must not exceed 100' }),
+  secondsLeft: z.number().nullable(),
+})
+
+/** The conversion progress on a progress report, or null when the report carries none. */
+export function conversionProgressFromWire(
+  conversion: ConversionProgress | undefined,
+): ConversionProgressValue | null {
+  if (!conversion) {
+    return null
+  }
+  return parseInput(conversionProgressSchema, {
+    percent: conversion.percent,
+    secondsLeft: conversion.secondsLeft ?? null,
+  })
+}
+
+const SAVING_PHASE_FROM_WIRE = new Map<
+  SavingPhase,
+  SavingProgressValue['phase']
+>([
+  [SavingPhase.HASHING, 'hashing'],
+  [SavingPhase.UPLOADING, 'uploading'],
+])
+
+const SAVING_PHASE_TO_WIRE: Record<SavingProgressValue['phase'], SavingPhase> =
+  { hashing: SavingPhase.HASHING, uploading: SavingPhase.UPLOADING }
+
+const savingProgressSchema = z
+  .object({
+    phase: z.enum(['hashing', 'uploading'], {
+      error: 'saving.phase must be hashing or uploading',
+    }),
+    doneBytes: nonNegativeBigintSchema,
+    totalBytes: nonNegativeBigintSchema,
+    bytesPerSecond: speedSchema('saving.bytes_per_second'),
+    secondsLeft: z.number().nullable(),
+  })
+  .refine((s) => s.doneBytes <= s.totalBytes, {
+    error: 'saving.done_bytes must not exceed total_bytes',
+  })
+
+function parseSavingProgress(saving: SavingProgress): SavingProgressValue {
+  return parseInput(savingProgressSchema, {
+    phase: SAVING_PHASE_FROM_WIRE.get(saving.phase),
+    doneBytes: saving.doneBytes,
+    totalBytes: saving.totalBytes,
+    bytesPerSecond: saving.bytesPerSecond,
+    secondsLeft: saving.secondsLeft ?? null,
+  })
+}
+
+/** The saving progress on a progress report, or null when the report carries none. */
+export function savingProgressFromWire(
+  saving: SavingProgress | undefined,
+): SavingProgressValue | null {
+  return saving ? parseSavingProgress(saving) : null
+}
+
+const copyProgressSchema = z.object({
+  percent: z
+    .number()
+    .int()
+    .max(100, { error: 'copy.percent must not exceed 100' }),
+  secondsLeft: z.number().nullable(),
+})
+
+/** The copy progress on a progress report, or null when the report carries none. */
+export function copyProgressFromWire(
+  copy: CopyProgress | undefined,
+): CopyProgressValue | null {
+  if (!copy) {
+    return null
+  }
+  return {
+    kind: copyKindFromWire(copy.kind),
+    ...parseInput(copyProgressSchema, {
+      percent: copy.percent,
+      secondsLeft: copy.secondsLeft ?? null,
+    }),
+  }
+}
+
+const COPY_QUEUE_STEP_FROM_WIRE = new Map<
+  CopyQueueStep,
+  CopyQueueEntryValue['step']
+>([
+  [CopyQueueStep.WAITING, 'waiting'],
+  [CopyQueueStep.ENCODING, 'encoding'],
+  [CopyQueueStep.SAVING, 'saving'],
+])
+
+const COPY_QUEUE_STEP_TO_WIRE: Record<
+  CopyQueueEntryValue['step'],
+  CopyQueueStep
+> = {
+  waiting: CopyQueueStep.WAITING,
+  encoding: CopyQueueStep.ENCODING,
+  saving: CopyQueueStep.SAVING,
+}
+
+const copyQueueEntrySchema = z.object({
+  step: z.enum(['waiting', 'encoding', 'saving'], {
+    error: 'copy_queue.step must be waiting, encoding or saving',
+  }),
+})
+
+function copyQueueFileStateFromWire({
+  state,
+}: CopyQueueFile): CopyQueueFileValue['state'] {
+  switch (state.case) {
+    case 'encoding':
+      return {
+        case: 'encoding',
+        ...parseInput(copyProgressSchema, {
+          percent: state.value.percent,
+          secondsLeft: state.value.secondsLeft ?? null,
+        }),
+      }
+    case 'made':
+      return { case: 'made' }
+    case 'saving':
+      return { case: 'saving', progress: parseSavingProgress(state.value) }
+    case 'storedInMs':
+      return { case: 'stored', tookMs: state.value }
+    case undefined:
+      return { case: 'waiting' }
+  }
+}
+
+function copyQueueFileFromWire(file: CopyQueueFile): CopyQueueFileValue {
+  return {
+    kind:
+      file.kind === CopyKind.UNSPECIFIED ? null : copyKindFromWire(file.kind),
+    state: copyQueueFileStateFromWire(file),
+  }
+}
+
+/** One title in the copy queue, under the display title of the job that brought its file. */
+export function copyQueueEntryFromWire(
+  entry: CopyQueueEntry,
+  displayTitle: string,
+): CopyQueueEntryValue {
+  return {
+    jobId: entry.jobId,
+    displayTitle,
+    files: entry.files.map(copyQueueFileFromWire),
+    ...parseInput(copyQueueEntrySchema, {
+      step: COPY_QUEUE_STEP_FROM_WIRE.get(entry.step),
+    }),
+  }
+}
+
+/**
+ * The downloader status on a claim poll or progress report, or null when it carries none. The
+ * caller converts its copy queue, whose titles come from the database.
+ */
 export function downloaderStatusFromWire(
   status: DownloaderStatus | undefined,
+  copyQueue: CopyQueueEntryValue[],
 ): DownloaderStatusValue | null {
   if (!status) {
     return null
@@ -1107,6 +1692,7 @@ export function downloaderStatusFromWire(
     conversionsRunning: status.conversionsRunning,
     conversionsWaiting: status.conversionsWaiting,
     oldestConversionWaitSeconds: status.oldestConversionWaitSeconds,
+    copyQueue,
   }
 }
 
@@ -1115,7 +1701,9 @@ export function speedHistoryToWire(
 ): MessageInitShape<typeof SpeedHistorySchema> {
   return {
     bytesPerSecond: history.bytesPerSecond.map((s) => BigInt(s)),
-    newestAt: history.newestAt ? timestampFromDate(history.newestAt) : undefined,
+    newestAt: history.newestAt
+      ? timestampFromDate(history.newestAt)
+      : undefined,
   }
 }
 
@@ -1131,11 +1719,88 @@ export function downloadJobStatsToWire(
   }
 }
 
+/** A job's conversion progress as a ConversionProgress message, for Super-Admins only. */
+export function conversionProgressToWire(
+  conversion: ConversionProgressValue,
+): MessageInitShape<typeof ConversionProgressSchema> {
+  return {
+    percent: conversion.percent,
+    secondsLeft: conversion.secondsLeft ?? undefined,
+  }
+}
+
+/** A job's saving progress as a SavingProgress message, for Super-Admins only. */
+export function savingProgressToWire(
+  saving: SavingProgressValue,
+): MessageInitShape<typeof SavingProgressSchema> {
+  return {
+    phase: SAVING_PHASE_TO_WIRE[saving.phase],
+    doneBytes: saving.doneBytes,
+    totalBytes: saving.totalBytes,
+    bytesPerSecond: BigInt(saving.bytesPerSecond),
+    secondsLeft: saving.secondsLeft ?? undefined,
+  }
+}
+
+/** A job's copy progress as a CopyProgress message, for Super-Admins only. */
+export function copyProgressToWire(
+  copy: CopyProgressValue,
+): MessageInitShape<typeof CopyProgressSchema> {
+  return {
+    kind: COPY_KIND_TO_WIRE[copy.kind],
+    percent: copy.percent,
+    secondsLeft: copy.secondsLeft ?? undefined,
+  }
+}
+
+function copyQueueFileStateToWire(
+  state: CopyQueueFileValue['state'],
+): MessageInitShape<typeof CopyQueueFileSchema>['state'] {
+  switch (state.case) {
+    case 'encoding':
+      return {
+        case: 'encoding',
+        value: {
+          percent: state.percent,
+          secondsLeft: state.secondsLeft ?? undefined,
+        },
+      }
+    case 'made':
+      return { case: 'made', value: {} }
+    case 'saving':
+      return { case: 'saving', value: savingProgressToWire(state.progress) }
+    case 'stored':
+      return { case: 'storedInMs', value: state.tookMs }
+    case 'waiting':
+      return undefined
+  }
+}
+
+function copyQueueFileToWire(
+  file: CopyQueueFileValue,
+): MessageInitShape<typeof CopyQueueFileSchema> {
+  return {
+    kind: file.kind ? copyKindToWire(file.kind) : undefined,
+    state: copyQueueFileStateToWire(file.state),
+  }
+}
+
+function copyQueueEntryToWire(
+  entry: CopyQueueEntryValue,
+): MessageInitShape<typeof CopyQueueEntrySchema> {
+  return {
+    jobId: entry.jobId,
+    displayTitle: entry.displayTitle,
+    step: COPY_QUEUE_STEP_TO_WIRE[entry.step],
+    files: entry.files.map(copyQueueFileToWire),
+  }
+}
+
 /** The downloader's status as a DownloaderStatus message, for Super-Admins only. */
 export function downloaderStatusToWire(
   status: DownloaderStatusValue,
 ): MessageInitShape<typeof DownloaderStatusSchema> {
-  return { ...status }
+  return { ...status, copyQueue: status.copyQueue.map(copyQueueEntryToWire) }
 }
 
 /** Every running job's live stats plus the downloader's status, for Super-Admins only. */
@@ -1146,8 +1811,13 @@ export function downloadStatsToWire(
   return {
     jobs: jobs.map((job) => ({
       jobId: job.jobId,
-      stats: downloadJobStatsToWire(job.stats),
+      stats: job.stats ? downloadJobStatsToWire(job.stats) : undefined,
       speedHistory: speedHistoryToWire(job.speedHistory),
+      conversion: job.conversion
+        ? conversionProgressToWire(job.conversion)
+        : undefined,
+      copy: job.copy ? copyProgressToWire(job.copy) : undefined,
+      saving: job.saving ? savingProgressToWire(job.saving) : undefined,
     })),
     downloader: downloader ? downloaderStatusToWire(downloader) : undefined,
   }
@@ -1164,22 +1834,68 @@ export function titleDownloadStatsToWire(
   live: LiveJobStats | null,
   placeInLine: number | null,
 ): MessageInitShape<typeof TitleDownloadStatsSchema> {
-  const shown = job?.status === 'downloading' ? live : null
+  // Conversion progress never reaches viewers, who see the plain Finishing up step.
+  const stats = job?.status === 'downloading' ? live?.stats : null
   return {
     target: downloadTargetToWire(target),
     step: job ? viewerStepFor(job) : ViewerStep.UNSPECIFIED,
     percent: job ? viewerPercentFor(job) : undefined,
     placeInLine:
       job?.status === 'queued' ? (placeInLine ?? undefined) : undefined,
-    live: shown
-      ? {
-          bytesPerSecond: BigInt(shown.stats.bytesPerSecond),
-          secondsLeft: shown.stats.secondsLeft ?? undefined,
-          connectedSources: shown.stats.swarm?.activePeers ?? 1,
-          speedHistory: speedHistoryToWire(shown.speedHistory),
-        }
-      : undefined,
+    live:
+      live && stats
+        ? {
+            bytesPerSecond: BigInt(stats.bytesPerSecond),
+            secondsLeft: stats.secondsLeft ?? undefined,
+            connectedSources: stats.swarm?.activePeers ?? 1,
+            speedHistory: speedHistoryToWire(live.speedHistory),
+          }
+        : undefined,
   }
+}
+
+/**
+ * What a finish uploaded besides its HLS pieces: the whole MP4, null for a file stored only as
+ * HLS, and the name to show, null to use the MP4's stored filename.
+ */
+export interface FinishedUpload {
+  objectId: string | null
+  filename: string | null
+}
+
+const finishFilenameSchema = optionalFilenameSchema('filename')
+
+/**
+ * The MP4 and filename a finish reports. A file with no MP4 plays only over HLS, so it needs
+ * the HLS video and an audio track stored on its own, and has no stored filename to fall back
+ * on.
+ */
+export function finishedUploadFromWire(
+  objectId: string | null,
+  rawFilename: string,
+  audio: DownloadedAudio,
+): FinishedUpload {
+  const filename = parseInput(finishFilenameSchema, rawFilename) || null
+  if (objectId === null && audio.hlsVideoObjectId === null) {
+    throw new ConnectError(
+      'a finish needs object_id or hls_video_object_id',
+      Code.InvalidArgument,
+    )
+  }
+  // With an HLS video every track carries its own audio copy, so any track is enough.
+  if (objectId === null && audio.tracks.length === 0) {
+    throw new ConnectError(
+      'a finish with no object_id needs an audio track',
+      Code.InvalidArgument,
+    )
+  }
+  if (objectId === null && filename === null) {
+    throw new ConnectError(
+      'filename is required when object_id is empty',
+      Code.InvalidArgument,
+    )
+  }
+  return { objectId, filename }
 }
 
 /** A finished download's audio tracks and the object ID of its HLS video copy, when it has one. */
@@ -1195,11 +1911,16 @@ const downloadedAudioTrackSchema = z.object({
     z.literal(''),
     requiredObjectIdSchema('audio_tracks.object_id'),
   ]),
+  aacFallbackObjectId: z.union([
+    z.literal(''),
+    requiredObjectIdSchema('audio_tracks.aac_fallback_object_id'),
+  ]),
 })
 
 /**
  * The audio tracks a downloader reports on finish. Every track has an HLS audio copy exactly
- * when the file has an HLS video copy, which a file with no audio has alone.
+ * when the file has an HLS video copy, which a file with no audio has alone. A track's AAC
+ * fallback comes only with its HLS audio copy.
  */
 export function downloadedAudioFromWire(req: {
   audioTracks: DownloadedAudioTrack[]
@@ -1212,6 +1933,7 @@ export function downloadedAudioFromWire(req: {
       )
     : null
   const seen = new Set<number>()
+  const seenObjects = new Set<string>()
   const tracks = req.audioTracks.map((track): NewAudioTrack => {
     const parsed = parseInput(downloadedAudioTrackSchema, track)
     if (seen.has(parsed.streamIndex)) {
@@ -1227,6 +1949,21 @@ export function downloadedAudioFromWire(req: {
         Code.InvalidArgument,
       )
     }
+    if (parsed.aacFallbackObjectId !== '' && parsed.objectId === '') {
+      throw new ConnectError(
+        'an audio track needs an object_id to have an aac_fallback_object_id',
+        Code.InvalidArgument,
+      )
+    }
+    for (const id of [parsed.objectId, parsed.aacFallbackObjectId]) {
+      if (id !== '' && (seenObjects.has(id) || id === hlsVideoObjectId)) {
+        throw new ConnectError(
+          'every audio object_id and aac_fallback_object_id must be its own object',
+          Code.InvalidArgument,
+        )
+      }
+      seenObjects.add(id)
+    }
     return {
       streamIndex: parsed.streamIndex,
       language: normalizeLanguageCode(track.language),
@@ -1235,6 +1972,7 @@ export function downloadedAudioFromWire(req: {
       channels: parsed.channels,
       isDefault: track.isDefault,
       objectId: parsed.objectId || null,
+      aacFallbackObjectId: parsed.aacFallbackObjectId || null,
     }
   })
   return { hlsVideoObjectId, tracks }

@@ -27,8 +27,13 @@ else
 fi
 
 # Checked first, so a broken .env never takes the running stack down.
+echo "restart: checking that compose.yaml accepts .env"
 "${docker[@]}" compose config --quiet || fail "compose.yaml does not accept this .env. The stack is untouched."
 
+# The downloader does not depend on the API, so down would stop both at once. Stopping it first
+# lets it hand its running jobs back while the API still answers.
+echo "restart: stopping the downloader so it hands its running jobs back to the API"
+"${docker[@]}" compose stop downloader
 echo "restart: taking the stack down"
 "${docker[@]}" compose down
 echo "restart: bringing the stack up"

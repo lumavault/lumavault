@@ -26,7 +26,7 @@ const HOUSEHOLD_OPTIONS_PAGE_SIZE = 200
 type ActivityTab = 'audit' | 'workers'
 
 const NO_AUDIT_FILTERS: AuditFilterValues = {
-  actorEmail: '',
+  query: '',
   householdId: ANY,
   action: ANY,
   since: '',
@@ -34,6 +34,7 @@ const NO_AUDIT_FILTERS: AuditFilterValues = {
 }
 
 const NO_WORKER_RUN_FILTERS: WorkerRunFilterValues = {
+  query: '',
   workerId: ANY,
   status: ANY,
   since: '',
@@ -61,7 +62,7 @@ function AdminActivityPage() {
   const auditQuery = useQuery(
     IamService.method.listAuditEvents,
     {
-      actorEmail: auditFilters.actorEmail,
+      query: auditFilters.query,
       householdId:
         auditFilters.householdId === ANY ? '' : auditFilters.householdId,
       action:
@@ -73,12 +74,14 @@ function AdminActivityPage() {
       pageSize: PAGE_SIZE,
       pageToken: auditPagination.pageToken,
     },
-    { enabled: tab === 'audit' },
+    // Keeps the table, and its search box, mounted while the next search loads.
+    { enabled: tab === 'audit', placeholderData: (previous) => previous },
   )
 
   const runsQuery = useQuery(
     IamService.method.listWorkerRuns,
     {
+      query: runFilters.query,
       workerId: runFilters.workerId === ANY ? '' : runFilters.workerId,
       status:
         runFilters.status === ANY
@@ -89,7 +92,7 @@ function AdminActivityPage() {
       pageSize: PAGE_SIZE,
       pageToken: runPagination.pageToken,
     },
-    { enabled: tab === 'workers' },
+    { enabled: tab === 'workers', placeholderData: (previous) => previous },
   )
 
   const householdsQuery = useQuery(

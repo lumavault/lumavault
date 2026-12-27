@@ -1,8 +1,28 @@
+import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, asc, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
+import {
+  cinemaDownloadJobs,
+  cinemaRequests,
+} from '#/db/schemas/cinema/requests.js'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  inArray,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
 
-import type { DownloadJobRow, DownloadTarget } from './types.js'
+import type {
+  DownloadJobKindValue,
+  DownloadJobRow,
+  DownloadTarget,
+  RedownloadReasonValue,
+  RequestedTitleJob,
+} from './types.js'
 
 /** Matches jobs for one movie or episode. */
 export function isJobFor(target: DownloadTarget): SQL {
@@ -35,17 +55,26 @@ export function isActiveJob(): SQL {
 }
 
 /**
- * Orders Play now and Wait for quality jobs before When ready ones (false sorts first), in one
- * tier, matching the claim index.
+ * Orders Play now jobs before Download ones (false sorts first), matching the claim index.
  */
 export function whenReadyLast(): SQL {
   return sql`(${cinemaDownloadJobs.mode} = 'when_ready')`
 }
 
 /**
+ * Breaks ties between jobs queued at the same moment by season, then episode, so a season
+ * request, whose episodes share one created time, downloads from its first episode.
+ */
+export function episodeOrder(): SQL[] {
+  const t = cinemaDownloadJobs
+  return [asc(t.seasonNumber), asc(t.episodeNumber), asc(t.id)]
+}
+
+/**
  * The order queued jobs are claimed in: requests, then upgrades, then re-downloads, then Play
- * now and Wait for quality in one tier, then the highest priority, then the oldest. The claim
- * and the place in line both sort by it, so they never disagree.
+ * now before Download, then the highest priority, then the oldest, then season
+ * and episode. The claim, the place in line and the Portal queue all sort by it, so they never
+ * disagree.
  */
 export function queueOrder(): SQL[] {
   const t = cinemaDownloadJobs
@@ -54,7 +83,7 @@ export function queueOrder(): SQL[] {
     whenReadyLast(),
     asc(t.priority),
     asc(t.createdAt),
-    asc(t.id),
+    ...episodeOrder(),
   ]
 }
 
@@ -97,4 +126,81 @@ export async function getLatestDownloadJobs(
       desc(t.createdAt),
       desc(t.id),
     )
+}
+
+/** Matches a movie's jobs, or those of every episode of a show. */
+function isTitleJob(title: AudioTitle): SQL {
+  const t = cinemaDownloadJobs
+  return eq(
+    title.kind === 'movie' ? t.tmdbMovieId : t.tmdbSeriesId,
+    title.tmdbId,
+  )
+}
+
+/** The status and languages of a title's queued and downloading jobs that a viewer requested. */
+export async function getRequestedTitleDownloadJobs(
+  db: DbOrTx,
+  title: AudioTitle,
+): Promise<RequestedTitleJob[]> {
+  const t = cinemaDownloadJobs
+  return db
+    .select({
+      status: t.status,
+      originalLanguage: t.originalLanguage,
+      audioLanguage: t.audioLanguage,
+      requestedAudioLanguage: t.requestedAudioLanguage,
+    })
+    .from(t)
+    .where(
+      and(
+        isTitleJob(title),
+        isActiveJob(),
+        exists(
+          db
+            .select({ id: cinemaRequests.id })
+            .from(cinemaRequests)
+            .where(eq(cinemaRequests.jobId, t.id)),
+        ),
+      ),
+    )
+}
+
+/**
+ * Locks a movie's queued job, or those of every episode of a show, in episode order, so the
+ * caller can change them before any is claimed.
+ */
+export async function getQueuedTitleDownloadJobsForUpdate(
+  tx: DbOrTx,
+  title: AudioTitle,
+): Promise<DownloadJobRow[]> {
+  const t = cinemaDownloadJobs
+  return tx
+    .select()
+    .from(t)
+    .where(and(isTitleJob(title), eq(t.status, 'queued')))
+    .orderBy(...episodeOrder())
+    .for('update')
+}
+
+/** How many re-downloads queued for the given reason are queued or downloading. */
+export async function countActiveRedownloads(
+  db: DbOrTx,
+  reason: RedownloadReasonValue,
+): Promise<number> {
+  return db.$count(
+    cinemaDownloadJobs,
+    and(eq(cinemaDownloadJobs.redownloadReason, reason), isActiveJob()),
+  )
+}
+
+/** The show of each queued or downloading job of one kind, null for a movie's job. */
+export async function getActiveDownloadJobShows(
+  db: DbOrTx,
+  kind: DownloadJobKindValue,
+): Promise<{ tmdbSeriesId: number | null }[]> {
+  const t = cinemaDownloadJobs
+  return db
+    .select({ tmdbSeriesId: t.tmdbSeriesId })
+    .from(t)
+    .where(and(eq(t.kind, kind), isActiveJob()))
 }

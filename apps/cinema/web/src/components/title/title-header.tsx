@@ -17,6 +17,8 @@ interface TitleHeaderProps {
   backdropUrl: string
   backdropFullUrl?: string
   actions: React.ReactNode
+  // The title's audio line, under the actions.
+  audio: React.ReactNode
 }
 
 // Backdrop fading into the page, with the poster beside the title on wide screens.
@@ -31,6 +33,7 @@ export function TitleHeader({
   backdropUrl,
   backdropFullUrl,
   actions,
+  audio,
 }: TitleHeaderProps) {
   return (
     <section className="relative isolate flex min-h-[32rem] items-end overflow-hidden pt-24 sm:min-h-[38rem]">
@@ -103,6 +106,7 @@ export function TitleHeader({
           <div className="mt-1 flex flex-wrap items-center gap-3">
             {actions}
           </div>
+          {audio}
         </div>
       </div>
     </section>

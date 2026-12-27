@@ -74,7 +74,7 @@ function AdminApiKeysPage() {
       <PageHeader
         icon={KeyRoundIcon}
         title="API keys"
-        description="Long-lived keys that let tools such as Cinema ingest and the downloader sign in."
+        description="Long-lived keys that let tools such as the downloader sign in."
         actions={
           <>
             <RefreshButton

@@ -101,8 +101,8 @@ is not covered here.
 ## 3. Get the stack files
 
 Pick the version to run. Each image is tagged with the full git commit it was built from, and
-all four images share one tag. Use a commit on `main` whose "Publish images" run finished, from
-the repository's Actions tab.
+all four images share one tag. Use a commit on `main` whose "Publish images" and "CI" runs both
+passed, from the repository's Actions tab.
 
 Make a folder for the stack and download the compose file and the settings template from that
 commit:
@@ -228,6 +228,26 @@ If the `vpn` container restarts, the downloader loses its network with it. About
 it exits, and Docker starts it again on the VPN's new network. Docker cannot start it while the
 VPN is stopped, so after you stop the VPN yourself, bring both back with `docker compose up -d`.
 `docker compose ps` shows the downloader as unhealthy while the tunnel is down.
+
+### Use the Intel GPU
+
+When the downloader starts, it checks what it can do on the NAS's Intel GPU: encode H.264 and
+10-bit HEVC, and turn HDR into standard range. Its user must belong to the group that owns the
+GPU, whose number differs between machines. Read it on the NAS:
+
+```bash
+stat -c %g /dev/dri/renderD128
+```
+
+Set `LUMAVAULT_GPU_GROUP` in `.env` to that number, run `docker compose up -d`, then check what
+works:
+
+```bash
+docker compose logs downloader | grep gpu
+```
+
+The `gpu checked` line lists each GPU feature as `true` or `false`, and a line before it says why
+one failed. The downloader runs without a working GPU too.
 
 ### Scratch space
 
@@ -410,6 +430,86 @@ The first prints the `lan-storage` address, and the second prints `200`.
 The Apple TV can only have one DNS server. When the NAS is off, it loses the internet too: set
 Configure DNS back to Automatic until the NAS is back.
 
+## Turn on Chromecast
+
+Viewers can send a library title from the Cinema web player in Chrome to a TV with Chromecast.
+The TV plays it in a receiver, a web page it opens from
+`https://cinema.<your domain>/receiver.html`. A TV only opens a receiver that is registered with
+Google, so Chromecast is off, and the player shows no Cast button, until you register yours and
+put its application ID in `.env`.
+
+Casting works from Chrome on a computer or an Android phone, on the same Wi-Fi network as the
+TV. Chrome on an iPhone cannot cast. A cast stream always travels through the tunnel, also at
+home, so it is limited by your internet upload speed.
+
+### 1. Register the receiver
+
+1. Open the [Google Cast SDK Developer Console](https://cast.google.com/publish) and sign in
+   with a Google account. Google charges 5 USD once to register the account and does not refund
+   it. The account's email cannot be changed later.
+2. Click "Add New Application" and choose "Custom Receiver".
+3. Enter a name, such as `LumaVault Cinema`, and the URL
+   `https://cinema.<your domain>/receiver.html`. Leave "Supports relay casting" and "Supports
+   casting to audio-only devices" unchecked.
+4. Click "Save". The next page shows the application ID. Note it down, then click "Done".
+
+### 2. Add your TV
+
+Until you publish the receiver, it opens only on the devices you add in the console.
+
+1. Find the TV's Cast serial number. A TV with Chromecast built in, such as an Android TV, has
+   several serial numbers, and the console needs this one. Open the console in Chrome on a
+   computer on the TV's Wi-Fi network, click Chrome's Cast button, choose "Cast tab" and pick
+   the TV. The TV shows the number and reads it aloud, so you can tell a zero from the letter O.
+2. In the console, click "Add New Device". Enter the serial number and a description, which is
+   only a name for you, and click "OK".
+3. Wait fifteen minutes. The device's status then reads "Ready for Testing".
+4. Restart the TV: unplug its power cable, then plug it back in.
+
+If casting the console does not work, turn on developer mode on the TV instead: go to Settings,
+System, About, and press "Android TV OS build" several times. The number is then under Settings,
+Device Preferences, Google Cast, or under Settings, System, Cast, depending on the model.
+
+A factory reset gives the TV a new Cast serial number. Add the new number in the console and go
+through the wait and the restart again.
+
+### 3. Set the application ID
+
+Set `LUMAVAULT_CAST_APP_ID` in `.env` to the application ID, then run:
+
+```bash
+docker compose up -d
+```
+
+The web container restarts with the new setting and hands the ID to the Cinema web app. To
+check, open `https://cinema.<your domain>/config.js`: it lists the ID as `castAppId`. Then open
+a title in Chrome, and the player shows a Cast button.
+
+To turn Chromecast off again, empty the setting and run the same command.
+
+### 4. Let other people cast
+
+An unpublished receiver does not open on a TV you have not added. So each beta tester needs one
+of two things:
+
+- Their own TV added in your console, as in step 2. They cannot sign in to your console, so they
+  read the Cast serial number from their TV's settings in developer mode and send it to you.
+  After you add it, they wait the fifteen minutes and restart the TV.
+- A published receiver. Publishing makes it open on every Cast device, so nobody's TV has to be
+  added.
+
+To publish, open the application in the console with "Edit" and fill in everything Google asks
+for there, such as the title, the description, the category and the icon. Google publishes
+nothing while any of it is missing. You can choose not to list the receiver on Google's app
+page. Then click "Publish", check the preview, and click "Publish" again. A published receiver
+must be served over HTTPS, which the Cinema web address already is.
+
+Publishing does not open your library. The receiver plays only the links a signed-in viewer
+sends it from the player.
+
+Any later change in the console, such as a new receiver URL after you move to another domain,
+takes effect only once you publish again.
+
 ## Reach the NAS from anywhere
 
 The tunnel only carries the web apps. To sign in over SSH when you are away from home, for
@@ -459,8 +559,9 @@ Read a service's logs, for example the API's. Docker keeps the last 100 MB per c
 docker compose logs --tail 200 api
 ```
 
-Restart everything, for example after changing `.env`. The script checks `.env` first, takes
-every container down, brings them back up, and waits until all are healthy:
+Restart everything, for example after changing `.env`. The script checks `.env` first, stops
+the downloader so it hands its running jobs back, takes every container down, brings them back
+up, and waits until all are healthy:
 
 ```bash
 ./restart.sh
@@ -472,6 +573,72 @@ Stop everything. Stopped containers stay stopped across reboots until the next `
 docker compose stop
 ```
 
+## Free the space of duplicate MP4s
+
+Titles stored before downloads became HLS-only are stored twice: as a whole MP4 and as the HLS
+pieces the players use. This command deletes the MP4s that are not needed any more. Nothing
+else runs it: an upgrade or a restart never deletes an MP4.
+
+First, list what would go. This changes nothing:
+
+```bash
+cd ~/lumavault && sudo docker compose exec api node --conditions=@lumavault/dist dist/tools/delete-duplicate-mp4s.js
+```
+
+It shows each MP4 it would keep and why, each MP4 it would delete, and the space that frees. It
+keeps the MP4 of any title that has no HLS video, has an audio track that is not stored on its
+own, has no audio track at all, or has stored files that are already released.
+
+Next, play a few of the titles it would delete, in the Cinema app on an iPhone, iPad or Apple TV.
+That app plays the HLS version. The web app is no test here: when HLS fails, it switches to the
+MP4 without saying so. The command does not check that the HLS files play.
+
+> **Warning:** The next command deletes the listed MP4s for good. Anyone watching one of them at
+> that moment is cut off, so run it when nobody is watching. They can press play again to watch
+> the HLS version.
+
+```bash
+cd ~/lumavault && sudo docker compose exec api node --conditions=@lumavault/dist dist/tools/delete-duplicate-mp4s.js --delete
+```
+
+- It checks each title again right before deleting its MP4. The HLS video, audio and subtitles
+  stay.
+- You can stop it with Ctrl-C and run it again. If a delete fails, the API tries it again every
+  10 minutes.
+- The library's used space drops at once. The disk gets the space back when the Storage Gateway
+  next clears unused chunks, which it does every hour.
+- The Gateway refuses to clear more than half of all its chunks at once. If the disk's free space
+  has not grown after an hour or two, open **Workers** in the Portal's admin area and choose
+  **Approve sweep** on the **Storage chunk GC** card.
+
+## Try local UI changes against the NAS
+
+Run the Portal or Cinema web app from your Mac against the NAS's real data. Vite on your Mac
+forwards `/api` to the NAS API and makes the calls look like they came from the real web app,
+so no NAS setting has to change. Run these from the repo on your Mac, not on the NAS. In a
+fresh checkout, run `make sdk/web/dist/index.js` once first to build the generated code.
+
+```bash
+pnpm --filter @lumavault/portal dev:nas
+```
+
+```bash
+pnpm --filter @lumavault/cinema dev:nas
+```
+
+Then open http://localhost:3000 (Portal) or http://localhost:3002 (Cinema) and sign in on the
+Portal. Cinema shares the sign-in.
+
+- The NAS domain comes from `LUMAVAULT_DOMAIN` in the shell, or else from the main checkout's
+  `.env`. Never commit it.
+- This is live data. Everything you click really happens on the NAS. A red LIVE NAS badge at
+  the top of every page reminds you.
+- Sign in with your password. Passkeys and email links are tied to the real domain, so they
+  do not work here.
+- Use Chrome. The NAS's session cookie is marked secure, which Chrome accepts on `localhost`
+  but Safari may not.
+- The Mac must reach `api.<domain>`, and `storage.<domain>` for uploads and playback.
+
 ## Upgrade
 
 Sign in to the NAS over SSH and run the upgrade script in the stack folder:
@@ -480,11 +647,33 @@ Sign in to the NAS over SSH and run the upgrade script in the stack folder:
 cd ~/lumavault && ./upgrade.sh
 ```
 
-It upgrades to the newest commit on `main` whose images are published. To pick the version
-yourself, add its commit hash, full or short:
+It upgrades to the newest commit on `main` whose images are published and whose CI run on
+`main` passed. To pick the version yourself, add its commit hash, full or short:
 
 ```bash
 ./upgrade.sh 28335bd
+```
+
+A commit gets its images about two minutes after it lands, while CI is still testing it. Naming
+a commit takes it as soon as its images exist, without waiting for CI, and warns when CI has not
+passed for it. To take the newest commit on `main` that way, name `main`:
+
+```bash
+./upgrade.sh main
+```
+
+It says what it is doing as it goes. It starts with the version the stack is on and whether your
+copy of the script matches that version's.
+
+A copy from before the script updated itself stays old. If `grep -c 'mv -f' upgrade.sh` prints 0,
+yours is one of those, so replace both scripts once, by hand:
+
+```bash
+curl -fsSLo upgrade.sh https://raw.githubusercontent.com/lumavault/lumavault/main/deploy/nas/upgrade.sh
+```
+
+```bash
+curl -fsSLo restart.sh https://raw.githubusercontent.com/lumavault/lumavault/main/deploy/nas/restart.sh
 ```
 
 The script does the risky checks while the old version is still serving:
@@ -493,16 +682,23 @@ The script does the risky checks while the old version is still serving:
   your `.env` does not.
 - It pulls the new images and checks that the new `compose.yaml` accepts your `.env`. If either
   fails, it puts the old files back and the stack keeps running, untouched.
-- Only then does it stop the API, so nothing writes to the database while it is copied and
-  upgraded, and start the stack again. It waits until every container is healthy.
+- It replaces `upgrade.sh` and `restart.sh` with that commit's copies, so the next run uses them.
+  A change you made to either by hand is overwritten.
+- Only then does it stop the downloader, so it hands its running jobs back while the API still
+  answers. Then it stops the API, so nothing writes to the database while it is copied and
+  upgraded, and starts the stack again. It waits until every container is healthy.
+- Downloads that were running start again from the beginning once the stack is back.
 
-It ends by saying whether newer commits on `main` are still waiting for their images. A commit
-gets its images a few minutes after it lands, once its tests pass, so run the script again later
-to pick those up.
+When the stack is already on that commit, it leaves the stack alone and only replaces the two
+scripts.
+
+It ends by listing the newer commits on `main` it skipped, and why: no images yet, or tests
+still running or failed. Run the script again later to pick those up. The script reads CI
+results from GitHub with `jq`, which UGOS Pro includes.
 
 To upgrade by hand instead, set `LUMAVAULT_IMAGE_TAG` in `.env` to the newer commit, download
-that commit's `compose.yaml` as in step 3, run `docker compose stop api`, then
-`docker compose up -d`.
+that commit's `compose.yaml` as in step 3, run `docker compose stop downloader`, then
+`docker compose stop api`, then `docker compose up -d`.
 
 When the new version changes the database, `migrate` first saves a copy of Postgres in the
 dumps folder, named by the time it was taken, such as `lumavault-2026-12-10T06-43-43Z.dump`.

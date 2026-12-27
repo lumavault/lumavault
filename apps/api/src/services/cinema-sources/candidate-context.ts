@@ -1,10 +1,12 @@
 // Builds what ranking needs to know about a requested title. Shared by the candidate worker,
 // upgrade worker, and ListCandidates.
 import type {
+  DownloadJobKindValue,
   DownloadJobRow,
   DownloadTarget,
   RequestModeValue,
 } from '#/data/cinema/download-job/types.js'
+import { getMediaFileQualityByTarget } from '#/data/cinema/media-file/get-media-file-quality.js'
 import type { QualitySettingsRow } from '#/data/cinema/quality-settings/types.js'
 import {
   getReleaseHistoryForTarget,
@@ -24,17 +26,51 @@ import type { TmdbClient } from '#/lib/tmdb/index.js'
 
 import { presetForMode } from './quality-settings.js'
 
-type RankingRules = Pick<CandidateContext, 'preset' | 'relayFirst'>
+type RankingRules = Pick<CandidateContext, 'preset'>
 
 /** The ranking rules a job in the given mode is ranked by under the current settings. */
 export function rankingRulesFor(
   mode: RequestModeValue,
   settings: QualitySettingsRow,
 ): RankingRules {
+  return { preset: presetForMode(mode, settings) }
+}
+
+/** A class of job that ranking has its own rules for: a kind and, for a request, a mode. */
+export interface JobClass {
+  kind: DownloadJobKindValue
+  mode: RequestModeValue
+}
+
+interface ClassRankingRules extends RankingRules {
+  /** The stored copy's runtime, which sizes are judged by. Null to keep the TMDB runtime. */
+  runtimeMinutes: number | null
+}
+
+/**
+ * The ranking rules a job of the given class gets for a title, under the current settings and
+ * the copy stored now. A request ranks by its mode's preset. An upgrade ranks by the upgrade
+ * preset. A re-download ranks by the stored copy's preset, or the upgrade preset when no probed
+ * copy is stored. Those two judge sizes by the stored copy's runtime. The checks they run
+ * against the stored copy after ranking are not part of these rules.
+ */
+export async function rankingRulesForClass(
+  db: DbOrTx,
+  jobClass: JobClass,
+  target: DownloadTarget,
+  settings: QualitySettingsRow,
+): Promise<ClassRankingRules> {
+  if (jobClass.kind === 'request') {
+    return { ...rankingRulesFor(jobClass.mode, settings), runtimeMinutes: null }
+  }
+  const stored = await getMediaFileQualityByTarget(db, target)
   return {
-    preset: presetForMode(mode, settings),
-    // Wait for quality watches from the relay, so it prefers candidates the relay can serve.
-    relayFirst: mode === 'wait_for_quality',
+    preset:
+      jobClass.kind === 'upgrade'
+        ? settings.upgradePreset
+        : (stored?.matchedPreset ?? settings.upgradePreset),
+    runtimeMinutes:
+      stored?.durationMs == null ? null : Number(stored.durationMs) / 60_000,
   }
 }
 
@@ -72,6 +108,7 @@ export async function candidateContextFor(
     ])
   const { preferredInfoHashes, badInfoHashes } =
     partitionInfoHashes(historyRows)
+  const lackedAudio = lackedAudioByHash(historyRows)
   const preferredLayout = showLayoutRows
     ? buildShowLayoutPreference(showLayoutRows)
     : null
@@ -84,8 +121,10 @@ export async function candidateContextFor(
     runtimeMinutes: details?.runtimeMinutes ?? null,
     preferredInfoHashes,
     badInfoHashes,
+    lackedAudio,
     preferredLayout,
     preferSeasonPacks: target.kind === 'episode',
+    bothLanguagesFirst: target.kind === 'episode',
   }
 }
 
@@ -99,7 +138,11 @@ function partitionInfoHashes(rows: ReleaseHistoryRow[]): {
   const badInfoHashes = new Set<string>()
   for (const row of rows) {
     const hash = row.infoHash.toLowerCase()
-    if (preferredInfoHashes.has(hash) || badInfoHashes.has(hash)) {
+    if (
+      row.status === null ||
+      preferredInfoHashes.has(hash) ||
+      badInfoHashes.has(hash)
+    ) {
       continue
     }
     if (row.status === 'good') {
@@ -109,6 +152,20 @@ function partitionInfoHashes(rows: ReleaseHistoryRow[]): {
     }
   }
   return { preferredInfoHashes, badInfoHashes }
+}
+
+// A hash can have both a season row and a multi-season pack row, so their languages are joined.
+function lackedAudioByHash(
+  rows: ReleaseHistoryRow[],
+): Map<string, Set<string>> {
+  const lacked = new Map<string, Set<string>>()
+  for (const { infoHash, missingAudio } of rows) {
+    if (missingAudio.length > 0) {
+      const hash = infoHash.toLowerCase()
+      lacked.set(hash, new Set([...(lacked.get(hash) ?? []), ...missingAudio]))
+    }
+  }
+  return lacked
 }
 
 function buildShowLayoutPreference(

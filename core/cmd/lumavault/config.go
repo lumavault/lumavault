@@ -24,6 +24,8 @@ type config struct {
 	// freeSpaceReserve is the free space in bytes the Gateway holds back from uploads.
 	freeSpaceReserve  uint64
 	diskUsageInterval time.Duration
+	// integrityPassLength is how long one full integrity pass takes. Zero turns the check off.
+	integrityPassLength time.Duration
 	// ticketSecret and serviceKey are required unless insecureNoAuth turns storage ticket checks off.
 	ticketSecret   string
 	serviceKey     string
@@ -46,6 +48,10 @@ func parseConfig(args []string) (config, error) {
 	if err != nil {
 		return cfg, err
 	}
+	integrityPassLength, err := durationFromEnv(envIntegrityPassLength, defaultIntegrityPassLength)
+	if err != nil {
+		return cfg, err
+	}
 	// An empty value counts as unset, so a compose file passing an unset .env variable gets the clear error.
 	reserveSet := os.Getenv(envFreeSpaceReserve) != ""
 	if reserveSet {
@@ -62,6 +68,7 @@ func parseConfig(args []string) (config, error) {
 	fs.DurationVar(&cfg.gcInterval, "gc-interval", gcInterval, "time between chunk GC sweeps, 0 disables GC (env "+envGCInterval+")")
 	fs.DurationVar(&cfg.gcGracePeriod, "gc-grace-period", gcGrace, "minimum age before an unreferenced chunk can be deleted (env "+envGCGracePeriod+")")
 	fs.DurationVar(&cfg.diskUsageInterval, "disk-usage-interval", diskInterval, "time between walks that measure the data directory's disk usage (env "+envDiskUsageInterval+")")
+	fs.DurationVar(&cfg.integrityPassLength, flagIntegrityPassLength, integrityPassLength, "time one full integrity pass over every stored chunk takes, 0 turns the integrity check off (env "+envIntegrityPassLength+")")
 	fs.Func(flagFreeSpaceReserve, "required: free disk space held back from uploads, such as 50GB, 200GiB, or 0 (env "+envFreeSpaceReserve+")", func(v string) error {
 		n, err := bytesize.Parse(v)
 		cfg.freeSpaceReserve = n
@@ -103,6 +110,8 @@ func parseConfig(args []string) (config, error) {
 		return cfg, fmt.Errorf("-gc-grace-period must be at least %s", constants.MinGCGracePeriod)
 	case cfg.diskUsageInterval <= 0:
 		return cfg, errors.New("-disk-usage-interval must be positive")
+	case cfg.integrityPassLength < 0:
+		return cfg, errors.New("-" + flagIntegrityPassLength + " must not be negative")
 	}
 	return cfg, nil
 }

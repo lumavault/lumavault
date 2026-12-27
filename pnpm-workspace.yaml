@@ -5,7 +5,6 @@ packages:
   - packages/*
   - apps/*
   - apps/*/web
-  - apps/cinema/ingest
   - tools/*
   - e2e
 allowBuilds:

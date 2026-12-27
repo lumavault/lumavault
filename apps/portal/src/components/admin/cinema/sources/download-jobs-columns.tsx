@@ -6,6 +6,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import {
   DataTableColumnHeader,
@@ -15,6 +16,11 @@ import {
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { isActive } from '#/components/admin/cinema/sources/download-job-history'
 import { PRIORITY_LABELS } from '#/components/admin/cinema/sources/download-job-labels'
+import {
+  requestDetailLine,
+  requestTypeLabel,
+} from '#/components/admin/cinema/sources/download-job-request'
+import { jobProgressPercent } from '#/components/admin/cinema/sources/running-job-progress'
 import { formatDateTime } from '#/lib/format'
 import { XIcon } from 'lucide-react'
 
@@ -90,20 +96,12 @@ function Muted({ children = '—' }: { children?: React.ReactNode }) {
   return <span className="text-muted-foreground">{children}</span>
 }
 
-function progressPercent(job: DownloadJob): number | undefined {
-  const { downloadedBytes, totalBytes } = job
-  if (totalBytes === undefined || totalBytes === 0n) return undefined
-  const capped = downloadedBytes > totalBytes ? totalBytes : downloadedBytes
-  // Bigint math keeps precision on files above 2^53 bytes; one decimal of percent is enough.
-  return Number((capped * 1000n) / totalBytes) / 10
-}
-
 export function JobProgress({ job }: { job: DownloadJob }) {
   const { downloadedBytes, totalBytes } = job
   if (totalBytes === undefined || totalBytes === 0n) {
     return downloadedBytes > 0n ? formatBytes(downloadedBytes) : <Muted />
   }
-  const percent = progressPercent(job) ?? 0
+  const percent = jobProgressPercent(job) ?? 0
   const label = `${formatBytes(downloadedBytes)} of ${formatBytes(totalBytes)}`
   return (
     <div className="flex min-w-36 flex-col gap-1">
@@ -120,9 +118,23 @@ function ChosenSource({ job }: { job: DownloadJob }) {
   return (
     <div className="flex max-w-64 flex-col">
       <span>{candidate.sourceName}</span>
-      <span className="truncate text-xs text-muted-foreground">
+      <TruncatedText className="text-xs text-muted-foreground">
         {candidate.streamTitle}
-      </span>
+      </TruncatedText>
+    </div>
+  )
+}
+
+function RequestCell({ job }: { job: DownloadJob }) {
+  const detail = requestDetailLine(job)
+  return (
+    <div className="flex max-w-64 flex-col">
+      <span>{requestTypeLabel(job)}</span>
+      {detail ? (
+        <TruncatedText className="text-xs text-muted-foreground">
+          {detail}
+        </TruncatedText>
+      ) : null}
     </div>
   )
 }
@@ -154,6 +166,14 @@ export function createDownloadJobsColumns(actions: {
       ),
     },
     {
+      id: 'request',
+      accessorFn: (row) => requestTypeLabel(row),
+      enableSorting: false,
+      header: () => 'Request',
+      meta: { label: 'Request', filterVariant: 'select' },
+      cell: ({ row }) => <RequestCell job={row.original} />,
+    },
+    {
       id: 'priority',
       accessorFn: (row) => row.priority,
       // Enum numbers, percents and epoch seconds never appear on screen, so search skips them.
@@ -183,7 +203,7 @@ export function createDownloadJobsColumns(actions: {
     },
     {
       id: 'progress',
-      accessorFn: progressPercent,
+      accessorFn: (row) => jobProgressPercent(row) ?? undefined,
       enableGlobalFilter: false,
       enableSorting: false,
       header: () => 'Progress',

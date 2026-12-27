@@ -304,7 +304,7 @@ public final class LumaVaultSession {
     }
 
     // Starts code-based device pairing without launching a browser sheet, for Apple TV and other
-    // devices where the user approves the 6-character code from another device in Portal.
+    // devices where the user approves the 6-digit code from another device in Portal.
     public func startDevicePairing(deviceName: String? = nil) async {
         guard let server = currentServer, !server.needsSetup else {
             return

@@ -10,9 +10,11 @@ import {
 } from '@lumavault/ui/components/ui/popover'
 import { cn } from '@lumavault/ui/lib/utils'
 import { Link } from '@tanstack/react-router'
+import { OutsideCard } from '#/components/sources/outside-card'
 import {
   ART_HOVER_CLASS,
   CARD_LINK_CLASS,
+  POSTER_WIDTH_CLASS,
 } from '#/components/title/card-classes'
 import {
   NOT_AVAILABLE_ART_CLASS,
@@ -25,7 +27,7 @@ import { TitleArt } from '#/components/title/title-art'
 import { episodeCode } from '#/lib/format'
 import { PlayIcon } from 'lucide-react'
 
-// One shelf entry. Outside titles have no card until milestone 5 adds one.
+// One shelf entry. An outside title uses the search card without its badge; its title page has the request buttons.
 export function ShelfCard({ entry }: { entry: ShelfItem }) {
   switch (entry.item.case) {
     case 'movie':
@@ -34,6 +36,13 @@ export function ShelfCard({ entry }: { entry: ShelfItem }) {
       return <SeriesCard series={entry.item.value} />
     case 'continueWatching':
       return <ContinueCard entry={entry.item.value} />
+    case 'outsideTitle':
+      return (
+        <OutsideCard
+          result={entry.item.value}
+          widthClassName={POSTER_WIDTH_CLASS}
+        />
+      )
     default:
       return null
   }

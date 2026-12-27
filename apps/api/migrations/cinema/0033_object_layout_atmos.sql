@@ -1,0 +1,1 @@
+ALTER TABLE "cinema"."object_layouts" ADD COLUMN "atmos" boolean DEFAULT false NOT NULL;

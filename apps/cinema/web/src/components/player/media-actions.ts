@@ -37,6 +37,27 @@ export function toggleMute(video: HTMLVideoElement) {
   video.muted = !video.muted
 }
 
+// What the controls and the keyboard shortcuts act on: the page's own video, or a TV.
+export interface PlaybackTarget {
+  togglePlay: () => void
+  seekTo: (seconds: number) => void
+  seekBy: (direction: 1 | -1) => void
+  setVolume: (volume: number) => void
+  changeVolume: (direction: 1 | -1) => void
+  toggleMute: () => void
+}
+
+export function videoTarget(video: HTMLVideoElement): PlaybackTarget {
+  return {
+    togglePlay: () => togglePlay(video),
+    seekTo: (seconds) => seekTo(video, seconds),
+    seekBy: (direction) => seekBy(video, direction),
+    setVolume: (volume) => setVolume(video, volume),
+    changeVolume: (direction) => changeVolume(video, direction),
+    toggleMute: () => toggleMute(video),
+  }
+}
+
 export interface WebKitAirPlayVideo extends HTMLVideoElement {
   webkitShowPlaybackTargetPicker?: () => void
   webkitCurrentPlaybackTargetIsWireless?: boolean
@@ -83,7 +104,7 @@ function ownsKeys(target: EventTarget | null): boolean {
 
 // Space or K play and pause, arrows seek and change volume, F toggles full screen, M mutes, C toggles subtitles.
 export function usePlayerShortcuts(
-  video: HTMLVideoElement | null,
+  target: PlaybackTarget | null,
   onActivity: () => void,
   onToggleSubtitles?: () => void,
 ) {
@@ -93,7 +114,7 @@ export function usePlayerShortcuts(
   onToggleSubtitlesRef.current = onToggleSubtitles
 
   React.useEffect(() => {
-    if (!video) {
+    if (!target) {
       return
     }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -107,14 +128,14 @@ export function usePlayerShortcuts(
         return
       }
       const actions: Record<string, () => void> = {
-        ' ': () => togglePlay(video),
-        k: () => togglePlay(video),
-        ArrowLeft: () => seekBy(video, -1),
-        ArrowRight: () => seekBy(video, 1),
-        ArrowUp: () => changeVolume(video, 1),
-        ArrowDown: () => changeVolume(video, -1),
+        ' ': target.togglePlay,
+        k: target.togglePlay,
+        ArrowLeft: () => target.seekBy(-1),
+        ArrowRight: () => target.seekBy(1),
+        ArrowUp: () => target.changeVolume(1),
+        ArrowDown: () => target.changeVolume(-1),
         f: toggleFullscreen,
-        m: () => toggleMute(video),
+        m: target.toggleMute,
         ...(onToggleSubtitlesRef.current
           ? { c: () => onToggleSubtitlesRef.current?.() }
           : {}),
@@ -130,5 +151,5 @@ export function usePlayerShortcuts(
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [video])
+  }, [target])
 }

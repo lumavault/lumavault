@@ -25,8 +25,6 @@ export function presetForMode(
   switch (mode) {
     case 'when_ready':
       return settings.whenReadyPreset
-    case 'wait_for_quality':
-      return settings.waitForQualityPreset
     case 'asap':
       return 'play_now'
   }

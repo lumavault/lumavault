@@ -5,6 +5,7 @@ import {
   box,
   bytes,
   colr,
+  dec3,
   esds,
   visualEntry,
 } from '#test/support/fmp4.js'
@@ -28,6 +29,7 @@ describe('describeSampleEntry', () => {
       width: 1920,
       height: 1080,
       videoRange: 'sdr',
+      atmos: false,
     })
   })
 
@@ -42,6 +44,7 @@ describe('describeSampleEntry', () => {
       width: 3840,
       height: 2160,
       videoRange: 'pq',
+      atmos: false,
     })
     expect(
       describeSampleEntry(
@@ -63,6 +66,7 @@ describe('describeSampleEntry', () => {
       width: 3840,
       height: 2160,
       videoRange: 'pq',
+      atmos: false,
     })
   })
 
@@ -75,6 +79,7 @@ describe('describeSampleEntry', () => {
       width: 3840,
       height: 2160,
       videoRange: 'pq',
+      atmos: false,
     })
   })
 
@@ -91,12 +96,28 @@ describe('describeSampleEntry', () => {
       width: null,
       height: null,
       videoRange: null,
+      atmos: false,
     })
     expect(describeSampleEntry('mp4a', audioEntry('mp4a', esds(5))).codec).toBe(
       'mp4a.40.5',
     )
     expect(describeSampleEntry('ec-3', audioEntry('ec-3')).codec).toBe('ec-3')
     expect(describeSampleEntry('ac-3', audioEntry('ac-3')).codec).toBe('ac-3')
+  })
+
+  it('reads the Atmos marker from an E-AC-3 dec3 box', () => {
+    const atmos = (...children: Uint8Array[]) =>
+      describeSampleEntry('ec-3', audioEntry('ec-3', ...children)).atmos
+    expect(atmos(dec3(true))).toBe(true)
+    expect(atmos(dec3(false))).toBe(false)
+    expect(atmos()).toBe(false)
+    // 7.1 with a dependent substream carries a 9-bit channel location before the marker.
+    expect(
+      atmos(box('dec3', bytes(0x00, 0x00, 0x20, 0x0f, 0x02, 0x02, 0x01, 0x10))),
+    ).toBe(true)
+    expect(atmos(box('dec3', bytes(0x00, 0x00, 0x20, 0x0f, 0x02, 0x02)))).toBe(
+      false,
+    )
   })
 
   it('leaves the codec unknown for a sample entry without its config box', () => {

@@ -24,7 +24,6 @@ export async function requeueExpiredDownloadJobs(
       leaseExpiresAt: null,
       downloadedBytes: 0n,
       totalBytes: null,
-      servingFormat: null,
       servingStartedAt: null,
       stalledAt: null,
       downloaderStep: null,

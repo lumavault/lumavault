@@ -345,7 +345,7 @@ export function DataTableExpandedView<TData extends RowData>({
                 ? `${totalCount} ${noun}`
                 : `${rows.length} of ${totalCount} ${noun} match`}
               {isPartial
-                ? ' · filters apply to the rows loaded on this page'
+                ? ' · column filters apply to the rows loaded on this page'
                 : ''}
             </p>
           </div>
@@ -359,22 +359,32 @@ export function DataTableExpandedView<TData extends RowData>({
         </header>
 
         <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 md:px-6">
-          <InputGroup className="h-7 w-full sm:w-64">
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-            <InputGroupInput
-              ref={searchRef}
-              type="text"
-              aria-label={`Search ${title}`}
-              placeholder="Search rows…"
-              value={(table.state.globalFilter as string | undefined) ?? ''}
-              onChange={(event) => table.setGlobalFilter(event.target.value)}
+          {serverSearch ? (
+            // The page's own / key is quiet while the view is open, so this view's / focuses the box.
+            <DataTableServerSearch
+              {...serverSearch}
+              shortcut={undefined}
+              inputRef={searchRef}
             />
-            <InputGroupAddon align="inline-end">
-              <Kbd aria-hidden>/</Kbd>
-            </InputGroupAddon>
-          </InputGroup>
+          ) : isPartial ? null : (
+            // Searching only the loaded page of a server-paged table would miss rows, so those tables get no box.
+            <InputGroup className="h-7 w-full sm:w-64">
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={searchRef}
+                type="text"
+                aria-label={`Search ${title}`}
+                placeholder="Search rows…"
+                value={(table.state.globalFilter as string | undefined) ?? ''}
+                onChange={(event) => table.setGlobalFilter(event.target.value)}
+              />
+              <InputGroupAddon align="inline-end">
+                <Kbd aria-hidden>/</Kbd>
+              </InputGroupAddon>
+            </InputGroup>
+          )}
           {facetColumns.map((column) => (
             <DataTableFacetedFilter
               key={column.id}
@@ -396,7 +406,6 @@ export function DataTableExpandedView<TData extends RowData>({
             editingColumnId={editingColumnId}
             onEditingColumnIdChange={setEditingColumnId}
           />
-          {serverSearch ? <DataTableServerSearch {...serverSearch} /> : null}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <DataTableDensityToggle
               value={density}

@@ -1,15 +1,21 @@
 // Pure queue ordering, tier classification, and worker slot modeling for the Downloads view.
+import { create } from '@bufbuild/protobuf'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { CatalogKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
+  CopyQueueEntrySchema,
   DownloadJobKind,
   DownloadJobStatus,
   RequestMode,
   RequestPriority,
+  type CopyQueueEntry,
   type DownloadJob,
   type DownloadJobEvent,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { DEFAULT_WORKER_SLOTS } from '#/components/admin/cinema/sources/constants'
+import {
+  COPY_STEPS,
+  DEFAULT_WORKER_SLOTS,
+} from '#/components/admin/cinema/sources/constants'
 
 export type QueueTierKey =
   'instant' | 'high' | 'medium' | 'low' | 'upgrade' | 'redownload'
@@ -29,9 +35,9 @@ export const QUEUE_TIERS: readonly QueueTierMeta[] = [
     key: 'instant',
     rank: 'S',
     label: 'Instant',
-    subtitle: 'Play now & Wait for quality',
+    subtitle: 'Play now',
     description:
-      'Claimed first and can preempt When ready slots when all slots are busy.',
+      'Claimed first and can preempt Download slots when all slots are busy.',
     railClass:
       'bg-rose-500/15 text-rose-700 border-rose-500/30 dark:bg-rose-500/20 dark:text-rose-300',
     badgeClass:
@@ -88,7 +94,7 @@ export const QUEUE_TIERS: readonly QueueTierMeta[] = [
     label: 'Re-downloads',
     subtitle: 'Stored titles fetched again',
     description:
-      'Stored titles downloaded again at their quality or better, behind upgrades and a few at a time.',
+      'Stored titles downloaded again at their quality or better, behind upgrades and a few at a time. One that lacks a wanted language can come back lower, down to 1080p.',
     railClass:
       'bg-slate-500/15 text-slate-700 border-slate-500/30 dark:bg-slate-500/20 dark:text-slate-300',
     badgeClass:
@@ -148,6 +154,13 @@ export interface QueuedTitleGroup {
   items: QueuedJobEntry[]
 }
 
+/** A title in the downloader's copy queue, with its job while that is still open. */
+export interface CopyQueueRow {
+  entry: CopyQueueEntry
+  /** Set for an upgrade or re-download, null for a new title. */
+  job: EnrichedJob | null
+}
+
 export interface CatalogLookup {
   key: string
   query: string
@@ -186,10 +199,7 @@ export function summarizeJobEvents(
         if (event.userName) {
           requesters.add(event.userName)
         }
-        if (
-          d.value.mode === RequestMode.ASAP ||
-          d.value.mode === RequestMode.WAIT_FOR_QUALITY
-        ) {
+        if (d.value.mode === RequestMode.ASAP) {
           mode = d.value.mode
         } else if (mode === RequestMode.UNSPECIFIED) {
           mode = d.value.mode
@@ -236,7 +246,7 @@ export function summarizeJobEvents(
 }
 
 export function isRelayMode(mode: RequestMode): boolean {
-  return mode === RequestMode.ASAP || mode === RequestMode.WAIT_FOR_QUALITY
+  return mode === RequestMode.ASAP
 }
 
 /** True for upgrades and re-downloads, the jobs no viewer asked for. */
@@ -281,6 +291,38 @@ export function tierMetaFor(key: QueueTierKey): QueueTierMeta {
 
 function createdMs(job: DownloadJob): number {
   return job.createdAt ? timestampMs(job.createdAt) : 0
+}
+
+/**
+ * Joins the downloader's copy queue with the open jobs. A job making its copies, or waiting to,
+ * always gets a row, also while the downloader's status is unknown. A row's job holds no worker
+ * slot, so show it nowhere else.
+ */
+export function buildCopyQueue(
+  entries: CopyQueueEntry[],
+  activeJobs: ReadonlyMap<string, EnrichedJob>,
+): CopyQueueRow[] {
+  const rows: CopyQueueRow[] = []
+  const listed = new Set<string>()
+  for (const entry of entries) {
+    // A new title's job runs again when the downloader was killed just before its finish. It then
+    // downloads in a slot of its own, and later has a second entry, which waits behind the first.
+    if (!listed.has(entry.jobId)) {
+      listed.add(entry.jobId)
+      const job = activeJobs.get(entry.jobId)
+      rows.push({ entry, job: job && isAutomaticJob(job.job) ? job : null })
+    }
+  }
+  for (const [jobId, job] of activeJobs) {
+    if (!listed.has(jobId) && COPY_STEPS.has(job.job.step)) {
+      const { displayTitle } = job.job
+      rows.push({
+        entry: create(CopyQueueEntrySchema, { jobId, displayTitle }),
+        job,
+      })
+    }
+  }
+  return rows
 }
 
 /** Places downloading jobs into stable worker slots and fills remaining capacity with idle slots. */
@@ -357,16 +399,6 @@ export function groupQueuedByTitle(
     }
   }
   return [...groups.values()]
-}
-
-/** Whole or one-decimal percent downloaded, or null when total size is not yet known. */
-export function jobProgressPercent(job: DownloadJob): number | null {
-  if (job.totalBytes === undefined || job.totalBytes === 0n) {
-    return null
-  }
-  const capped =
-    job.downloadedBytes > job.totalBytes ? job.totalBytes : job.downloadedBytes
-  return Number((capped * 1000n) / job.totalBytes) / 10
 }
 
 /** Builds a deduplicated SearchCatalog lookup key for a movie or episode job. */

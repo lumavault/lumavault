@@ -1,65 +1,129 @@
-// Keeps a series going while someone watches it: playing an episode queues the next aired one
-// for that viewer, as if they had asked for it, so it counts as their request and fair share.
+// Queues titles for a viewer without them asking: playing an episode auto-queues the next ones,
+// and saving a title to My List queues it. They count as the viewer's requests and fair share.
 import { getActiveDownloadJob } from '#/data/cinema/download-job/get-download-job.js'
+import { isPriorityAtLeast } from '#/data/cinema/download-job/modes.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { getEpisodeTmdbIds } from '#/data/cinema/episode/get-episode.js'
-import {
-  getMyLatestRequestedJobs,
-  getMyLatestSeriesJob,
-} from '#/data/cinema/request/get-request.js'
+import type { MyListTitle } from '#/data/cinema/my-list/types.js'
+import { getMyLatestRequestedJobs } from '#/data/cinema/request/get-request.js'
 import { listEnabledSources } from '#/data/cinema/source/get-source.js'
+import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
+import type { AudioTitle } from '#/data/cinema/title-audio/types.js'
+import { getLastWatchedEpisode } from '#/data/cinema/watch-progress/get-last-watched-episode.js'
 import type { ModuleContext } from '#/server/modules.js'
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 
+import { planNextEpisodes, planSavedTitle } from './auto-queue-plan.js'
 import { joinOrQueueJob } from './join-job.js'
-import { planNextEpisode } from './request-plan.js'
+import type { PlannedJob } from './request-plan.js'
+
+// True when auto-queue may add work: a source is enabled and the library is under its cap.
+async function canAutoQueue(ctx: ModuleContext): Promise<boolean> {
+  const [sources, storage] = await Promise.all([
+    listEnabledSources(ctx.db),
+    getCinemaLibraryStorage(ctx),
+  ])
+  return (
+    sources.length > 0 &&
+    (storage.capBytes === null || storage.usedBytes < storage.capBytes)
+  )
+}
+
+// Joins or queues the planned jobs for the viewer in the title's main audio language, skipping
+// any job the viewer is already on at that priority or higher.
+async function queueAutoJobs(
+  ctx: ModuleContext,
+  userId: string,
+  title: AudioTitle,
+  planned: PlannedJob[],
+): Promise<DownloadJobRow[]> {
+  if (planned.length === 0) {
+    return []
+  }
+  const audio = await getTitleAudio(ctx.db, title)
+  const jobs = planned.map((job) => ({
+    ...job,
+    audioLanguage: audio?.language ?? null,
+  }))
+  // Replaying an episode must not log another join on a job the viewer already asked for.
+  const [active, mine] = await Promise.all([
+    Promise.all(jobs.map((job) => getActiveDownloadJob(ctx.db, job.target))),
+    getMyLatestRequestedJobs(
+      ctx.db,
+      userId,
+      jobs.map((job) => job.target),
+    ),
+  ])
+  const mineIds = new Set(mine.map((job) => job.id))
+  const due = jobs.filter((job, i) => {
+    const current = active[i]
+    return !(
+      current &&
+      mineIds.has(current.id) &&
+      isPriorityAtLeast(current.priority, job.priority)
+    )
+  })
+  if (due.length === 0) {
+    return []
+  }
+  return ctx.db.transaction(async (tx) => {
+    const joined: DownloadJobRow[] = []
+    for (const job of due) {
+      joined.push(await joinOrQueueJob(tx, userId, job))
+    }
+    return joined
+  })
+}
 
 /**
- * Queues the episode after a library episode a viewer just started, medium and When ready, or
- * raises its active job to medium. A new job takes the audio choice of the viewer's newest job on
- * the series. Returns the job, or null when nothing was done: no enabled
- * source, a full library, no next aired episode, the next one already in the
- * library, or the viewer already on its job at medium or higher.
+ * Auto-queues the episodes after a library episode a viewer just started, as Download, the next
+ * one medium and the rest low, or raises their active jobs to that. These are the aired ones,
+ * then the next unaired one, which waits for its release. New jobs use the series' main audio
+ * language. Returns the jobs queued or joined, in episode order. An episode is skipped when it
+ * is in the library or the viewer is already on its job at that priority or higher. Nothing is
+ * queued with no enabled source or a full library.
  */
-export async function queueNextEpisode(
+export async function queueNextEpisodes(
   ctx: ModuleContext,
   userId: string,
   episodeId: string,
-): Promise<DownloadJobRow | null> {
-  const [sources, played, storage] = await Promise.all([
-    listEnabledSources(ctx.db),
+): Promise<DownloadJobRow[]> {
+  const [allowed, played] = await Promise.all([
+    canAutoQueue(ctx),
     getEpisodeTmdbIds(ctx.db, episodeId),
-    getCinemaLibraryStorage(ctx),
   ])
-  if (sources.length === 0 || !played) {
-    return null
+  if (!allowed || !played) {
+    return []
   }
-  if (storage.capBytes !== null && storage.usedBytes >= storage.capBytes) {
-    return null
-  }
-  const [planned, latest] = await Promise.all([
-    planNextEpisode(ctx, played, userId),
-    getMyLatestSeriesJob(ctx.db, userId, played.tmdbSeriesId),
+  const planned = await planNextEpisodes(ctx, played, userId)
+  return queueAutoJobs(
+    ctx,
+    userId,
+    { kind: 'series', tmdbId: played.tmdbSeriesId },
+    planned,
+  )
+}
+
+/**
+ * Auto-queues a title a viewer just saved to My List, low and as Download, when it has no
+ * playable file: a released movie, or a series' first aired episodes plus those after the last
+ * one the viewer watched. Returns the jobs queued or joined, in title order. Nothing is queued
+ * with no enabled source or a full library, and a job the viewer is already on is skipped.
+ */
+export async function queueSavedTitle(
+  ctx: ModuleContext,
+  userId: string,
+  title: MyListTitle,
+): Promise<DownloadJobRow[]> {
+  const [allowed, lastWatched] = await Promise.all([
+    canAutoQueue(ctx),
+    title.kind === 'series'
+      ? getLastWatchedEpisode(ctx.db, userId, title.tmdbId)
+      : null,
   ])
-  if (!planned) {
-    return null
+  if (!allowed) {
+    return []
   }
-  // The viewer keeps watching in the audio language they last asked for on this series, even
-  // when that job fell back to English.
-  const job = latest
-    ? {
-        ...planned,
-        audioLanguage: latest.requestedAudioLanguage,
-        whenAudioMissing: latest.whenAudioMissing,
-      }
-    : planned
-  // Replaying an episode must not log another join on a job the viewer already asked for.
-  const [active, [mine]] = await Promise.all([
-    getActiveDownloadJob(ctx.db, job.target),
-    getMyLatestRequestedJobs(ctx.db, userId, [job.target]),
-  ])
-  if (active && active.priority !== 'low' && mine?.id === active.id) {
-    return null
-  }
-  return ctx.db.transaction((tx) => joinOrQueueJob(tx, userId, job))
+  const planned = await planSavedTitle(ctx, title, lastWatched)
+  return queueAutoJobs(ctx, userId, title, planned)
 }

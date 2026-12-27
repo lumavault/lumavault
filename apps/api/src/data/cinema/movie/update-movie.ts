@@ -135,16 +135,3 @@ export async function updateMovieArtRetry(
     .where(eq(cinemaMovies.id, uuid(movieId)))
     .catch(noRowsOnBadUuid)
 }
-
-/** Stores a movie's original language, for movies added before the column existed. */
-export async function updateMovieOriginalLanguage(
-  db: DbOrTx,
-  movieId: string,
-  originalLanguage: string,
-): Promise<void> {
-  await db
-    .update(cinemaMovies)
-    .set({ originalLanguage })
-    .where(eq(cinemaMovies.id, uuid(movieId)))
-    .catch(noRowsOnBadUuid)
-}

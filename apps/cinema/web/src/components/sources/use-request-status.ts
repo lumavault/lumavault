@@ -18,9 +18,8 @@ import {
   useQuery,
   useQueryClient,
 } from '@lumavault/ui/rpc'
-import type { AudioChoice } from '#/components/sources/audio-language-dialog'
+import type { TitleAudio } from '#/components/sources/audio-language-dialog'
 import { REQUEST_STATUS_REFRESH_MS } from '#/components/sources/constants'
-import { useRefreshCatalogResults } from '#/components/sources/discover'
 import { isActiveStep } from '#/components/sources/my-requests'
 import type { JobProgress } from '#/components/sources/request-progress'
 import {
@@ -57,10 +56,13 @@ function isActive(status: RequestStatus): boolean {
 export interface RequestStatuses {
   // Undefined while the first answer loads or after it failed.
   statusOf: (target: SourceTarget) => RequestStatus | undefined
-  // The mode, step, percent, audio language, and live stats of the title's job, undefined when
-  // none is known.
+  // The mode, step, percent, and live stats of the title's job, undefined when none is known.
   progressOf: (target: SourceTarget) => JobProgress | undefined
+  // The title's audio languages, undefined until its status loads.
+  audioOf: (target: SourceTarget) => TitleAudio | undefined
   anyReady: boolean
+  // True once loading the statuses failed, so statusOf stays undefined.
+  failed: boolean
 }
 
 function anyActive(titles: TitleRequestStatus[] | undefined): boolean {
@@ -132,26 +134,50 @@ export function useRequestStatuses(targets: SourceTarget[]): RequestStatuses {
         percent: live.percent,
         placeInLine: live.placeInLine,
         live: live.live,
-        audioLanguage: status.audioLanguage,
       }
     },
+    audioOf: (target) => byKey.get(targetKey(target)),
     anyReady: [...byKey.values()].some(
       (title) => title.status === RequestStatus.READY,
     ),
+    failed: query.isError,
   }
 }
 
-// The modes watched through the Play now watch page.
-export type RelayMode = RequestMode.ASAP | RequestMode.WAIT_FOR_QUALITY
+// Reloads the cached searches and title calls, so a title that reached the library shows as a
+// library card and its title page moves to the library page. Search results reload only when shown
+// again, so one answer never fans out one TMDB call per query typed.
+function useRefreshTitleReads(): () => Promise<unknown> {
+  const queryClient = useQueryClient()
+  return React.useCallback(
+    () =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.searchTitles,
+            cardinality: 'finite',
+          }),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.getTitle,
+            cardinality: 'finite',
+          }),
+        }),
+      ]),
+    [queryClient],
+  )
+}
 
 type RequestTargetInit = NonNullable<
   MessageInitShape<typeof RequestTargetSchema>['target']
 >
 
-// Requests a movie, an episode, or a season, then reloads the statuses on the page.
+// Requests a movie, an episode, or a season, then reloads the statuses on the page. A request's
+// audioLanguage is the main audio to save for the title, empty to leave it as it is.
 export function useRequestTitle() {
   const queryClient = useQueryClient()
-  const refreshCatalogResults = useRefreshCatalogResults()
+  const refreshTitleReads = useRefreshTitleReads()
   const mutation = useMutation(CinemaSourcesService.method.requestTitle, {
     onSuccess: () =>
       Promise.all([
@@ -167,12 +193,19 @@ export function useRequestTitle() {
             cardinality: 'finite',
           }),
         }),
+        // A request or cancel can change an episode's auto-queued label.
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: CinemaService.method.getTitleSeason,
+            cardinality: 'finite',
+          }),
+        }),
       ]),
     onError: (error) => {
       const { code } = ConnectError.from(error)
       // The title reached the library meanwhile, so reload it to open its library page.
       if (code === Code.AlreadyExists) {
-        void refreshCatalogResults()
+        void refreshTitleReads()
         return
       }
       toast.error(
@@ -187,36 +220,33 @@ export function useRequestTitle() {
     // Runs onRequested once the request is in, such as dismissing the request it replaces.
     request: (
       target: RequestTargetInit,
-      audio: AudioChoice,
+      audioLanguage: string,
       onRequested?: () => void,
     ) =>
       mutation.mutate(
-        { target: { target }, mode: RequestMode.WHEN_READY, ...audio },
+        { target: { target }, mode: RequestMode.WHEN_READY, audioLanguage },
         { onSuccess: onRequested },
       ),
-    // Asks for Play now or Wait for quality, then runs onRequested, such as opening the watch page.
+    // Asks for Play now, then runs onRequested, such as opening the watch page.
     watch: (
       target: RequestTargetInit,
-      mode: RelayMode,
-      audio: AudioChoice,
+      audioLanguage: string,
       onRequested: () => void,
     ) =>
       mutation.mutate(
-        { target: { target }, mode, ...audio },
+        { target: { target }, mode: RequestMode.ASAP, audioLanguage },
         { onSuccess: onRequested },
       ),
     isPending: mutation.isPending,
   }
 }
 
-// Once something on the page is Ready, its title is in the library: reload the cached searches
-// and the library pages, so a title that was not available can be played again.
+// Once something on the page is Ready, its title is in the library: reload every Cinema read,
+// searches and title pages included, so a title that was not available can be played again.
 export function useRefreshWhenReady(anyReady: boolean) {
   const queryClient = useQueryClient()
-  const refreshCatalogResults = useRefreshCatalogResults()
   React.useEffect(() => {
     if (anyReady) {
-      void refreshCatalogResults()
       void queryClient.invalidateQueries({
         queryKey: createConnectQueryKey({
           schema: CinemaService,
@@ -224,5 +254,32 @@ export function useRefreshWhenReady(anyReady: boolean) {
         }),
       })
     }
-  }, [anyReady, refreshCatalogResults, queryClient])
+  }, [anyReady, queryClient])
+}
+
+// Reloads the title call, the series season reads, and the availability check after any of them
+// could not reach TMDB or the sources.
+export function useRetryCheck() {
+  const queryClient = useQueryClient()
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaService.method.getTitle,
+          cardinality: 'finite',
+        }),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaService.method.getTitleSeason,
+          cardinality: 'finite',
+        }),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: CinemaSourcesService.method.checkRequestable,
+          cardinality: 'finite',
+        }),
+      }),
+    ])
 }

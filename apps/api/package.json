@@ -12,7 +12,6 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:baseline": "tsx src/db/baseline.ts",
     "drizzle:studio": "drizzle-kit studio",
     "auth:generate": "tsx src/tools/generate-auth-schema.ts",
     "auth:check": "tsx src/tools/generate-auth-schema.ts --check",

@@ -3,11 +3,7 @@ import { createAuditEvent } from '#/data/iam/audit-event/create-audit-event.js'
 import { getAuditEvents } from '#/data/iam/audit-event/get-audit-event.js'
 import { organization, user } from '#/db/schemas/auth.js'
 import { createTestContext, signUp } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -15,7 +11,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

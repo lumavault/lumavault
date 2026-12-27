@@ -15,7 +15,7 @@ import { STORAGE_GC_MIN_GRACE_MS } from '#/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
-import { invitation } from '#/db/schemas/auth.js'
+import { user as authUser, invitation } from '#/db/schemas/auth.js'
 import { iamHouseholdInvites, iamHouseholds } from '#/db/schemas/iam.js'
 import { DEFAULT_MEMBER_LIMIT } from '#/iam/constants.js'
 import { MAX_PAGE_SIZE } from '#/lib/constants.js'
@@ -41,11 +41,7 @@ import {
   TEST_WEB_ORIGIN,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { captureLogs } from '#test/support/logs.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
@@ -100,7 +96,6 @@ async function makeHousehold(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   email = recordingEmail()
   ctx = createTestContext(database, { email })
   app = createApp(ctx, await loadModules())
@@ -316,6 +311,23 @@ describe('households', () => {
     expect(households.map((h) => h.household?.name)).toContain('Home')
   })
 
+  it("searches households by name and by their Owner's name or email", async () => {
+    const lake = await makeHousehold('Lakeside', 'harbor-owner@example.com')
+    await ctx.db
+      .update(authUser)
+      .set({ name: 'Marisol Quint' })
+      .where(eq(authUser.id, lake.owner.id))
+    const client = iamClient(app, adminHeaders)
+    const idsOf = async (query: string) =>
+      (await client.listHouseholds({ query })).households.map(
+        (h) => h.household!.id,
+      )
+    expect(await idsOf('lakesi')).toEqual([lake.id])
+    expect(await idsOf('HARBOR-OWNER@')).toEqual([lake.id])
+    expect(await idsOf('marisol q')).toEqual([lake.id])
+    expect(await idsOf('lake%')).toEqual([])
+  })
+
   it('pages through households without repeats', async () => {
     for (let i = 0; i < 3; i++) {
       await makeHousehold(`Paged ${i}`, `paged${i}@example.com`)
@@ -335,6 +347,20 @@ describe('households', () => {
     expect(seen).toEqual(all)
     expect(new Set(seen).size).toBe(seen.length)
     expect(seen.length).toBeGreaterThanOrEqual(5)
+
+    // A search pages through its own matches, so a match past the first page is still found.
+    const matched: string[] = []
+    pageToken = ''
+    do {
+      const page = await client.listHouseholds({
+        query: 'PAGED',
+        pageSize: 1,
+        pageToken,
+      })
+      matched.push(...page.households.map((h) => h.household!.name))
+      pageToken = page.nextPageToken
+    } while (pageToken)
+    expect(matched).toEqual(['Paged 0', 'Paged 1', 'Paged 2'])
 
     expect(await codeOf(client.listHouseholds({ pageToken: 'garbage' }))).toBe(
       Code.InvalidArgument,

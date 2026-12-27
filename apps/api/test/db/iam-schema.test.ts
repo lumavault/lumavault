@@ -11,11 +11,7 @@ import {
   iamSharedLibraryCaps,
 } from '#/db/schemas/iam.js'
 import { DEFAULT_MEMBER_LIMIT } from '#/iam/constants.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { pushSchema } from 'drizzle-kit/api'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -50,7 +46,6 @@ async function expectConstraint(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   userId = randomUUID()
   await database.db
     .insert(user)

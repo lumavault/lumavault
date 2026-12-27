@@ -5,6 +5,7 @@ import {
   RequestMode,
   SourceTargetSchema,
   ViewerStep,
+  type MyRequest,
   type SourceTarget,
   type TitleLiveStats,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -29,16 +30,31 @@ import {
 import { MODE_TEXT } from '#/components/sources/request-progress'
 import { CheckIcon, CircleIcon, LoaderCircleIcon } from 'lucide-react'
 
-// The viewer's own active request for this title, which Cancel withdraws. Undefined when
-// someone else asked for it, so there is nothing of theirs to take back.
-export function useMyActiveRequestId(target: SourceTarget): string | undefined {
-  const requests = useQuery(CinemaSourcesService.method.listMyRequests, {})
+// The viewer's own active request for this title. Undefined when someone else asked for it, so
+// there is nothing of theirs to take back, or while disabled.
+export function useMyActiveRequest(
+  target: SourceTarget,
+  enabled = true,
+): MyRequest | undefined {
+  const requests = useQuery(
+    CinemaSourcesService.method.listMyRequests,
+    {},
+    { enabled },
+  )
   return requests.data?.requests.find(
     (request) =>
       request.target &&
       equals(SourceTargetSchema, request.target, target) &&
       isActiveStep(request.step),
-  )?.id
+  )
+}
+
+// The ID of the viewer's own active request for this title, which Cancel withdraws.
+export function useMyActiveRequestId(
+  target: SourceTarget,
+  enabled = true,
+): string | undefined {
+  return useMyActiveRequest(target, enabled)?.id
 }
 
 // Withdraws the viewer's request after they confirm, then leaves the player.
@@ -62,7 +78,7 @@ function CancelRequestButton({ requestId }: { requestId: string }) {
         open={open}
         onOpenChange={setOpen}
         title="Cancel this request?"
-        description="You can request it again from Discover."
+        description="You can request it again from its title page."
         confirmLabel="Cancel request"
         cancelLabel="Keep waiting"
         confirmVariant="destructive"
@@ -91,7 +107,7 @@ interface PreparingScreenProps {
   live?: TitleLiveStats
 }
 
-// Shown while a Play now or Wait for quality title is on its way, with overall progress and steps.
+// Shown while a Play now title is on its way, with overall progress and steps.
 export function PreparingScreen({
   step,
   percent,

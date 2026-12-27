@@ -105,10 +105,9 @@ export const cinemaEvictions = cinemaSchema.table(
     evictedAt: timestamp('evicted_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    // The file's keep score when it was chosen and its breakdown. Null on rows from before
-    // eviction was ranked by score.
-    keepScore: doublePrecision('keep_score'),
-    factors: jsonb('factors').$type<StoredEvictionFactor[]>(),
+    // The file's keep score when it was chosen and its breakdown.
+    keepScore: doublePrecision('keep_score').notNull(),
+    factors: jsonb('factors').$type<StoredEvictionFactor[]>().notNull(),
   },
   (t) => [
     check(

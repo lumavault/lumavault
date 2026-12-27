@@ -8,7 +8,7 @@ import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { organization } from '#/db/schemas/auth.js'
 import { iamAuditEvents } from '#/db/schemas/iam.js'
-import { and, asc, eq, gte, ilike, lt } from 'drizzle-orm'
+import { and, asc, eq, gte, ilike, lt, or } from 'drizzle-orm'
 
 import type {
   AuditAction,
@@ -35,14 +35,15 @@ export async function getAuditEventPage(
   page: AuditEventFilter & { after?: PageCursor; limit: number },
 ): Promise<AuditEventListItem[]> {
   const t = iamAuditEvents
+  const pattern = page.query ? likeContains(page.query) : undefined
   return db
     .select({ event: t, household: { name: organization.name } })
     .from(t)
     .leftJoin(organization, eq(organization.id, t.householdId))
     .where(
       and(
-        page.actorEmail
-          ? ilike(t.actorEmail, likeContains(page.actorEmail))
+        pattern
+          ? or(ilike(t.actorEmail, pattern), ilike(organization.name, pattern))
           : undefined,
         page.householdId ? eq(t.householdId, page.householdId) : undefined,
         page.action ? eq(t.action, page.action) : undefined,

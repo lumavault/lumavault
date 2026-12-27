@@ -21,6 +21,7 @@ import { getUploadReservation } from '#/data/iam/upload-reservation/get-upload-r
 import { isUniqueViolation } from '#/db/errors.js'
 import { requireSuperAdmin } from '#/guards.js'
 import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
+import { log } from '#/lib/logger.js'
 import { detectMediaContainer } from '#/lib/media-container.js'
 import { paged } from '#/lib/paging.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
@@ -30,14 +31,17 @@ import {
   parseInput,
   positiveIntSchema,
   requiredObjectIdSchema,
+  requiredUuidListSchema,
   requiredUuidSchema,
   uuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
+import { callerMessage } from '#/server/rpc-errors.js'
 import { auditActor } from '#/services/audit/index.js'
 import { removeMediaFile } from '#/services/cinema-library/index.js'
 import { finishUpload, type FinishedUpload } from '#/services/quotas/index.js'
 
+import { DELETE_BATCH_MAX_IDS } from './constants.js'
 import {
   createArtUrlSigner,
   mediaFileFilterFromWire,
@@ -56,7 +60,10 @@ const audioReservationIdSchema = requiredUuidSchema(
   'audio_tracks.reservation_id',
 )
 const audioObjectIdSchema = requiredObjectIdSchema('audio_tracks.object_id')
-const mediaFileIdSchema = requiredUuidSchema('media_file_id')
+const mediaFileIdsSchema = requiredUuidListSchema(
+  'media_file_ids',
+  DELETE_BATCH_MAX_IDS,
+)
 const seriesIdSchema = requiredUuidSchema('series_id')
 const streamIndexSchema = nonNegativeIntSchema('stream_index')
 const channelsSchema = positiveIntSchema('channels')
@@ -527,12 +534,28 @@ export const module: ApiModule = {
       }
     })
 
-    router.rpc(CinemaService.method.deleteMediaFile, async (req, call) => {
+    router.rpc(CinemaService.method.deleteMediaFiles, async (req, call) => {
       const viewer = await requireSuperAdmin(call, ctx)
-      const mediaFileId = parseInput(mediaFileIdSchema, req.mediaFileId)
+      const mediaFileIds = parseInput(mediaFileIdsSchema, req.mediaFileIds)
+      const actor = auditActor(call.values, viewer)
 
-      await removeMediaFile(ctx, mediaFileId, auditActor(call.values, viewer))
-      return {}
+      // One file at a time: each delete releases objects at the Gateway, which no transaction
+      // can undo, so a failure is reported for that file and the rest still go.
+      const deletedMediaFileIds: string[] = []
+      const failures: { mediaFileId: string; message: string }[] = []
+      for (const mediaFileId of mediaFileIds) {
+        try {
+          await removeMediaFile(ctx, mediaFileId, actor)
+          deletedMediaFileIds.push(mediaFileId)
+        } catch (err) {
+          log().error(
+            { err, media_file_id: mediaFileId },
+            'failed to delete cinema media file',
+          )
+          failures.push({ mediaFileId, message: callerMessage(err) })
+        }
+      }
+      return { deletedMediaFileIds, failures }
     })
   },
 }

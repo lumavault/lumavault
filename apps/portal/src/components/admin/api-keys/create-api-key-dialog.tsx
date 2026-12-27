@@ -35,7 +35,7 @@ const KIND_DESCRIPTIONS: Partial<Record<ApiKeyKind, string>> = {
   [ApiKeyKind.DOWNLOADER]:
     'Can only fetch download jobs and store what it downloads. Use this for the downloader.',
   [ApiKeyKind.SUPER_ADMIN]:
-    'Has your full Super-Admin power. Use it only for tools you trust, such as Cinema ingest.',
+    'Has your full Super-Admin power. Use it only for tools you trust.',
 }
 
 const createApiKeySchema = z
@@ -193,7 +193,7 @@ function CreateApiKeyForm({
               <field.TextField
                 label="Name"
                 icon={KeyRoundIcon}
-                placeholder="For example, Cinema ingest"
+                placeholder="For example, NAS downloader"
                 autoComplete="off"
                 disabled={createApiKey.isPending}
               />

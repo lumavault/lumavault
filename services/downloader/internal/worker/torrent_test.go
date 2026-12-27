@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,7 +39,7 @@ func torrentJob(jobID string, seed *seedtest.Seed, index uint32) *cinemav1.Downl
 	}
 }
 
-func TestTorrentJobEndsWithStandardMP4(t *testing.T) {
+func TestTorrentJobEndsWithHLSPieces(t *testing.T) {
 	if err := convert.CheckTools(); err != nil {
 		t.Skipf("skipping: %v (install ffmpeg to run the end-to-end conversion test)", err)
 	}
@@ -69,27 +68,12 @@ func TestTorrentJobEndsWithStandardMP4(t *testing.T) {
 	if f := api.failures["job-1"]; len(f) != 0 {
 		t.Fatalf("job failed: %v", f)
 	}
-	obj, stored, ok := h.gateway.Object(api.finished["job-1"])
-	if !ok {
-		t.Fatal("no object stored")
+	if name := api.finishes["job-1"].GetFilename(); name != "Show.S01E02.mp4" {
+		t.Errorf("stored %s", name)
 	}
-	if obj.GetFilename() != "Show.S01E02.mp4" {
-		t.Errorf("stored %s", obj.GetFilename())
-	}
-	out := filepath.Join(t.TempDir(), "stored.mp4")
-	if err := os.WriteFile(out, stored, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	streams, err := convert.Probe(context.Background(), out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var codecs []string
-	for _, s := range streams {
-		codecs = append(codecs, s.Codec)
-	}
-	if !slices.Equal(codecs, []string{"h264", "aac"}) {
-		t.Errorf("stored codecs %v, want h264 and aac", codecs)
+	codecs := h.storedCodecs(t, api.finishes["job-1"])
+	if !slices.Equal(codecs, []string{"h264", "ac3"}) {
+		t.Errorf("stored codecs %v, want h264 and ac3", codecs)
 	}
 	h.assertTempEmpty(t)
 }

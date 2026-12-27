@@ -1,11 +1,19 @@
 import { uuid } from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
-import { cinemaMediaFiles } from '#/db/schemas/cinema.js'
-import { and, eq, ne } from 'drizzle-orm'
+import {
+  cinemaEpisodes,
+  cinemaMediaFiles,
+  cinemaMovies,
+  cinemaSeries,
+} from '#/db/schemas/cinema.js'
+import { and, eq, inArray, ne, not } from 'drizzle-orm'
 
 import { listMediaFileObjectIds } from './get-media-file-objects.js'
+import { titleHasActiveJob } from './get-redownloadable-media-file.js'
 import type {
+  BackfillReasonValue,
+  BackfillStateValue,
   LinkMediaFileResult,
   MediaFileMatchTarget,
   MediaFileRow,
@@ -127,6 +135,20 @@ export async function linkMediaFileToTarget(
   }
 }
 
+/**
+ * Makes a media file stop naming its MP4, so it plays only from its HLS pieces. Queue the MP4
+ * for release in the same transaction, or nothing points at its bytes any more.
+ */
+export async function clearMediaFileMp4(
+  db: DbOrTx,
+  mediaFileId: string,
+): Promise<void> {
+  await db
+    .update(cinemaMediaFiles)
+    .set({ objectId: null })
+    .where(eq(cinemaMediaFiles.id, mediaFileId))
+}
+
 /** Records when the upgrade worker last looked for a better copy of a file. */
 export async function setMediaFileUpgradeCheckedAt(
   db: DbOrTx,
@@ -149,4 +171,55 @@ export async function updateMediaFileMatchRetry(
     .update(cinemaMediaFiles)
     .set(retry)
     .where(eq(cinemaMediaFiles.id, mediaFileId))
+}
+
+/** Sets the copies a file still waits for and the ones that failed for it. */
+export async function setMediaFileCopyKinds(
+  db: DbOrTx,
+  mediaFileId: string,
+  kinds: Pick<MediaFileRow, 'pendingCopyKinds' | 'failedCopyKinds'>,
+): Promise<void> {
+  await db
+    .update(cinemaMediaFiles)
+    .set(kinds)
+    .where(eq(cinemaMediaFiles.id, mediaFileId))
+}
+
+/** Records where a file stands in the re-download backfill, and which sweep put it there. */
+export async function setMediaFileBackfillState(
+  db: DbOrTx,
+  mediaFileId: string,
+  state: BackfillStateValue,
+  reason: BackfillReasonValue,
+): Promise<void> {
+  await db
+    .update(cinemaMediaFiles)
+    .set({ backfillState: state, backfillReason: reason })
+    .where(eq(cinemaMediaFiles.id, mediaFileId))
+}
+
+/**
+ * Marks every queued backfill file whose title has no queued or downloading re-download as
+ * failed: its job ended without replacing it, or was cancelled. Returns how many.
+ */
+export async function failStrandedBackfills(db: DbOrTx): Promise<number> {
+  const f = cinemaMediaFiles
+  const stranded = db
+    .select({ id: f.id })
+    .from(f)
+    .leftJoin(cinemaMovies, eq(cinemaMovies.id, f.movieId))
+    .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, f.episodeId))
+    .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
+    .where(
+      and(
+        eq(f.backfillState, 'queued'),
+        not(titleHasActiveJob(db, 'redownload')),
+      ),
+    )
+  const rows = await db
+    .update(f)
+    .set({ backfillState: 'failed' })
+    .where(inArray(f.id, stranded))
+    .returning({ id: f.id })
+  return rows.length
 }

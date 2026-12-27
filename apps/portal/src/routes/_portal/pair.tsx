@@ -49,7 +49,7 @@ function PairPage() {
     : 'Pair Apple TV'
   const description = returnTarget
     ? `Approve sign-in for ${returnTarget.label}.${household ? ` It will open in ${household.name}.` : ''}`
-    : `Enter the ${PAIRING_CODE_LENGTH}-character code shown on your TV.${household ? ` It will open in ${household.name}.` : ''}`
+    : `Enter the ${PAIRING_CODE_LENGTH}-digit code shown on your TV.${household ? ` It will open in ${household.name}.` : ''}`
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col gap-6">

@@ -225,6 +225,174 @@
       "when": 1797666342853,
       "tag": "0031_download_job_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797796681296,
+      "tag": "0032_subtitle_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797798480306,
+      "tag": "0033_object_layout_atmos",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797803843004,
+      "tag": "0034_title_availability",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797804759509,
+      "tag": "0035_media_file_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797807389215,
+      "tag": "0036_drop_relay_stream_format",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797836853080,
+      "tag": "0037_media_file_failed_copy_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797838132384,
+      "tag": "0038_request_auto_queued",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797839977879,
+      "tag": "0039_media_file_pending_copies",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797840797348,
+      "tag": "0040_media_file_optional_mp4",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797893195008,
+      "tag": "0041_download_copying_step",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797919904852,
+      "tag": "0042_conversion_steps",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797921281918,
+      "tag": "0043_drop_wait_for_quality",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797921822657,
+      "tag": "0044_title_audio",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797923647333,
+      "tag": "0045_release_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797927812392,
+      "tag": "0046_step_audio_and_subtitles",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798009378017,
+      "tag": "0047_object_layout_frame_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798010959909,
+      "tag": "0048_hdr_copy_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798012316637,
+      "tag": "0049_reread_video_layouts_without_frame_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798012594575,
+      "tag": "0050_eviction_score_required",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798014974653,
+      "tag": "0051_hdr_copies_on",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798051513381,
+      "tag": "0052_waiting_for_copies_step",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798088482818,
+      "tag": "0053_missing_audio",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798093444725,
+      "tag": "0054_media_file_backfill_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798125007695,
+      "tag": "0055_download_job_target_preset",
+      "breakpoints": true
     }
   ]
 }

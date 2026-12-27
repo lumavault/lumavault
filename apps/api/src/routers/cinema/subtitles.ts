@@ -4,10 +4,10 @@ import {
   getMediaFileById,
   getMediaFileByObjectId,
 } from '#/data/cinema/media-file/get-media-file.js'
+import { createPendingReleases } from '#/data/cinema/pending-release/create-pending-release.js'
 import { createSubtitleTrack } from '#/data/cinema/subtitle/create-subtitle.js'
-import { deleteSubtitleTrack } from '#/data/cinema/subtitle/delete-subtitle.js'
+import { deleteSubtitleTracks } from '#/data/cinema/subtitle/delete-subtitle.js'
 import {
-  getSubtitleTrackById,
   getSubtitleTrackByObjectId,
   listActiveSubtitleTracksByMediaFileId,
 } from '#/data/cinema/subtitle/get-subtitle.js'
@@ -18,13 +18,19 @@ import { requireSuperAdmin } from '#/guards.js'
 import {
   parseInput,
   requiredObjectIdSchema,
+  requiredUuidListSchema,
   requiredUuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 import { finishUpload, releaseObject } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
-import { SUBTITLE_LABEL_MAX_LENGTH, SUBTITLE_MAX_BYTES } from './constants.js'
+import {
+  DELETE_BATCH_MAX_IDS,
+  SUBTITLE_LABEL_MAX_LENGTH,
+  SUBTITLE_MAX_BYTES,
+  SUBTITLE_RELEASE_DELAY_MS,
+} from './constants.js'
 import { createMediaUrlSigner, subtitleTrackToWire } from './convert.js'
 import {
   isValidWebVtt,
@@ -35,7 +41,10 @@ import {
 const mediaFileIdSchema = requiredUuidSchema('media_file_id')
 const reservationIdSchema = requiredUuidSchema('reservation_id')
 const objectIdSchema = requiredObjectIdSchema('object_id')
-const subtitleTrackIdSchema = requiredUuidSchema('subtitle_track_id')
+const subtitleTrackIdsSchema = requiredUuidListSchema(
+  'subtitle_track_ids',
+  DELETE_BATCH_MAX_IDS,
+)
 const subtitleLabelSchema = z
   .string()
   .trim()
@@ -180,6 +189,7 @@ export const module: ApiModule = {
           label,
           isDefault: req.isDefault,
           isForced: req.isForced,
+          source: req.fromDownload ? 'download' : 'manual',
         })
       } catch (err) {
         if (isUniqueViolation(err)) {
@@ -237,21 +247,22 @@ export const module: ApiModule = {
       }
     })
 
-    router.rpc(CinemaService.method.deleteSubtitleTrack, async (req, call) => {
+    router.rpc(CinemaService.method.deleteSubtitleTracks, async (req, call) => {
       await requireSuperAdmin(call, ctx)
-      const subtitleTrackId = parseInput(
-        subtitleTrackIdSchema,
-        req.subtitleTrackId,
+      const subtitleTrackIds = parseInput(
+        subtitleTrackIdsSchema,
+        req.subtitleTrackIds,
       )
 
-      const existing = await getSubtitleTrackById(ctx.db, subtitleTrackId)
-      if (!existing) {
-        return {}
-      }
-
-      // Release before deleting the row so a failed Gateway delete stays retryable.
-      await releaseObject(ctx, existing.objectId)
-      await deleteSubtitleTrack(ctx.db, subtitleTrackId)
+      // Open masters still link the objects, so they are released only once their links expire.
+      await ctx.db.transaction(async (tx) => {
+        const deleted = await deleteSubtitleTracks(tx, subtitleTrackIds)
+        await createPendingReleases(
+          tx,
+          deleted.map((track) => track.objectId),
+          new Date(Date.now() + SUBTITLE_RELEASE_DELAY_MS),
+        )
+      })
       return {}
     })
   },

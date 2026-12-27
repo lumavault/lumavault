@@ -3,6 +3,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import {
   GetPlaybackFileResponseSchema,
   GetPlaybackResponseSchema,
+  PlaybackSourceSchema,
   ReportProgressResponseSchema,
   SubtitleTrackSchema,
   type AudioTrack,
@@ -10,6 +11,7 @@ import {
   type GetPlaybackRequest,
   type Movie,
   type PlaybackSource,
+  type QualityTier,
   type ReportProgressRequest,
   type SeriesSummary,
   type SubtitleTrack,
@@ -45,10 +47,23 @@ export function makeSubtitleTrack(
   })
 }
 
+// A library HLS master link, as GetPlayback returns it.
+export function hlsSource(
+  url = 'http://localhost:4000/cinema/hls/f1/master.m3u8?token=a',
+  expiresInMs = 6 * HOUR_MS,
+) {
+  return create(PlaybackSourceSchema, {
+    url,
+    mimeType: 'application/vnd.apple.mpegurl',
+    expiresAt: timestampFromDate(new Date(Date.now() + expiresInMs)),
+  })
+}
+
 export function playbackResponse(
   options: {
     url?: string
     sources?: PlaybackSource[]
+    airplaySource?: PlaybackSource
     audioTracks?: AudioTrack[]
     originalLanguage?: string
     expiresInMs?: number
@@ -59,6 +74,8 @@ export function playbackResponse(
     nextEpisode?: Episode
     subtitles?: Array<MessageInitShape<typeof SubtitleTrackSchema>>
     mediaFileId?: string
+    qualityTiers?: QualityTier[]
+    progressUrl?: string
   } = {},
 ) {
   const { url, sources, expiresInMs, resumeMs, ...rest } = options
@@ -66,7 +83,7 @@ export function playbackResponse(
     sources: sources ?? [
       {
         url: url ?? 'http://localhost:8080/v1/objects/o1/stream?token=a',
-        mimeType: 'video/mp4',
+        mimeType: 'application/vnd.apple.mpegurl',
         expiresAt: timestampFromDate(
           new Date(Date.now() + (expiresInMs ?? 6 * HOUR_MS)),
         ),
@@ -106,4 +123,11 @@ export async function findVideo() {
   const main = await screen.findByRole('main')
   await waitFor(() => expect(main.querySelector('video')).not.toBeNull())
   return main.querySelector('video')!
+}
+
+// The video once it plays its HLS link natively, which waits for hls.js to load and decline.
+export async function findNativeVideo() {
+  const video = await findVideo()
+  await waitFor(() => expect(video).toHaveAttribute('src'))
+  return video
 }

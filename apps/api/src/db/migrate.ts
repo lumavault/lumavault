@@ -16,7 +16,6 @@ import {
   type DbSchema,
 } from './constants.js'
 import { dumpDatabase } from './dump.js'
-import { isDuplicateSchemaObject } from './errors.js'
 import { createDatabase, waitForDatabase, type Db } from './index.js'
 
 export const MIGRATIONS_DIR = fileURLToPath(
@@ -30,7 +29,7 @@ export interface MigrateOptions {
 }
 
 /** True when a path exists on disk. Only ENOENT returns false; other errors rethrow. */
-export async function pathExists(target: string): Promise<boolean> {
+async function pathExists(target: string): Promise<boolean> {
   try {
     await access(target)
     return true
@@ -73,24 +72,6 @@ export async function withMigrationLock<T>(
     }
     client.release(releaseErr)
   }
-}
-
-/** True when schema's Drizzle migration table exists and contains at least one entry. */
-export async function hasRecordedMigrations(
-  db: Db,
-  schema: DbSchema,
-): Promise<boolean> {
-  const regclass = `"${schema}"."${MIGRATIONS_TABLE}"`
-  const existsRes = await db.execute<{ rel: string | null }>(
-    sql`select to_regclass(${regclass}) as rel`,
-  )
-  if (!existsRes.rows[0]?.rel) {
-    return false
-  }
-  const rowRes = await db.execute<{ has_rows: boolean }>(
-    sql`select exists(select 1 from ${sql.identifier(schema)}.${sql.identifier(MIGRATIONS_TABLE)}) as has_rows`,
-  )
-  return rowRes.rows[0]?.has_rows === true
 }
 
 // Lists the migrations whose SQL hash is not yet recorded in the schema's tracking table.
@@ -159,7 +140,6 @@ export async function migrateAll(
     const clientDb = drizzle(client)
     const plans: Array<{
       schema: DbSchema
-      hadMigrations: boolean
       pending: MigrationMeta[]
     }> = []
     for (const schema of DB_SCHEMAS) {
@@ -169,25 +149,14 @@ export async function migrateAll(
       }
       plans.push({
         schema,
-        hadMigrations: await hasRecordedMigrations(clientDb, schema),
         pending: await listPendingMigrations(clientDb, schema, folder),
       })
     }
     if (options.beforeApply && plans.some((plan) => plan.pending.length > 0)) {
       await options.beforeApply()
     }
-    for (const { schema, hadMigrations, pending } of plans) {
-      try {
-        await applySchemaMigrations(clientDb, schema, pending)
-      } catch (err) {
-        if (!hadMigrations && isDuplicateSchemaObject(err)) {
-          throw new Error(
-            `schema "${schema}" already has objects but no recorded migrations; if this database was created with db:push, run pnpm --filter @lumavault/api db:baseline first`,
-            { cause: err },
-          )
-        }
-        throw err
-      }
+    for (const { schema, pending } of plans) {
+      await applySchemaMigrations(clientDb, schema, pending)
     }
     return plans.map((plan) => plan.schema)
   })

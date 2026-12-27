@@ -1,14 +1,20 @@
+import { HOUSEHOLD_OWNER_ROLE } from '#/auth/constants.js'
 import { isHouseholdRole } from '#/auth/role-checks.js'
 import type { Organization } from '#/data/auth/organization/types.js'
-import { keysetAfter, keysetOrder, type PageCursor } from '#/data/sql.js'
+import {
+  keysetAfter,
+  keysetOrder,
+  likeContains,
+  type PageCursor,
+} from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
-import { member, organization } from '#/db/schemas/auth.js'
+import { member, organization, user } from '#/db/schemas/auth.js'
 import {
   iamHouseholds,
   iamObjectClaims,
   iamUploadReservations,
 } from '#/db/schemas/iam.js'
-import { eq, isNull, ne, or, sql, sum } from 'drizzle-orm'
+import { and, eq, exists, ilike, isNull, ne, or, sql, sum } from 'drizzle-orm'
 
 import type {
   Household,
@@ -85,19 +91,43 @@ export async function getHouseholdsBytes(
   }
 }
 
-/** A page of households in creation order, each with its organization row. */
+/**
+ * A page of households in creation order, each with its organization row. query matches part
+ * of the household name or its Owner's name or email, ignoring case.
+ */
 export async function getHouseholdPage(
   db: DbOrTx,
-  page: { after?: PageCursor; limit: number },
+  page: { query?: string; after?: PageCursor; limit: number },
 ): Promise<{ organization: Organization; household: Household }[]> {
+  const pattern = page.query ? likeContains(page.query) : undefined
   return db
     .select({ organization, household: iamHouseholds })
     .from(iamHouseholds)
     .innerJoin(organization, eq(organization.id, iamHouseholds.householdId))
     .where(
-      page.after
-        ? keysetAfter(organization.createdAt, organization.id, page.after)
-        : undefined,
+      and(
+        pattern
+          ? or(
+              ilike(organization.name, pattern),
+              exists(
+                db
+                  .select({ id: member.id })
+                  .from(member)
+                  .innerJoin(user, eq(user.id, member.userId))
+                  .where(
+                    and(
+                      eq(member.organizationId, organization.id),
+                      eq(member.role, HOUSEHOLD_OWNER_ROLE),
+                      or(ilike(user.name, pattern), ilike(user.email, pattern)),
+                    ),
+                  ),
+              ),
+            )
+          : undefined,
+        page.after
+          ? keysetAfter(organization.createdAt, organization.id, page.after)
+          : undefined,
+      ),
     )
     .orderBy(...keysetOrder(organization.createdAt, organization.id))
     .limit(page.limit)

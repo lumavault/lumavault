@@ -10,8 +10,9 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:nas": "vite --mode nas",
     "routes:generate": "tsr generate",
-    "build": "tsr generate && vite build",
+    "build": "tsr generate && vite build && vite build --mode receiver",
     "typecheck": "tsr generate && tsc --noEmit",
     "test": "tsr generate && vitest run"
   },
@@ -36,6 +37,8 @@
     "@tanstack/router-plugin": "^1.120.0",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",
+    "@types/chromecast-caf-receiver": "^7.0.1",
+    "@types/chromecast-caf-sender": "^1.0.11",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.0.0",

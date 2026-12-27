@@ -7,36 +7,67 @@ afterEach(() => {
 })
 
 describe('detectPlaybackCapabilities', () => {
-  it('includes hls when Hls.isSupported() is true even without native canPlayType', () => {
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
-      (type) => (type === 'video/mp4' ? 'probably' : ''),
-    )
-    vi.spyOn(Hls, 'isSupported').mockReturnValue(true)
+  it.each([
+    ['hls.js alone', '', true, ['hls']],
+    ['native HLS alone', 'maybe', false, ['hls']],
+    ['both', 'maybe', true, ['hls']],
+    ['neither', '', false, []],
+  ] as const)(
+    'lists the containers for a browser with %s',
+    (_name, nativeAnswer, hlsJs, containers) => {
+      vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
+        (type) =>
+          type === 'application/vnd.apple.mpegurl' ? nativeAnswer : '',
+      )
+      vi.spyOn(Hls, 'isSupported').mockReturnValue(hlsJs)
 
-    const caps = detectPlaybackCapabilities()
-    expect(caps.containers).toEqual(['mp4', 'hls'])
+      expect(detectPlaybackCapabilities().containers).toEqual(containers)
+    },
+  )
+
+  // A browser whose MediaSource decodes the given codecs, on a screen that may show HDR.
+  function browser(codecs: string[], hdrScreen: boolean) {
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe')
+    vi.spyOn(Hls, 'getMediaSource').mockReturnValue({
+      isTypeSupported: (type: string) =>
+        codecs.some((codec) => type.includes(codec)),
+    } as unknown as typeof MediaSource)
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: hdrScreen && query === '(dynamic-range: high)',
+        }) as MediaQueryList,
+    )
+  }
+
+  it('reports only codecs MediaSource decodes, not what the video element claims', () => {
+    browser(['avc1', 'mp4a'], false)
+    expect(detectPlaybackCapabilities()).toMatchObject({
+      videoCodecs: ['h264'],
+      audioCodecs: ['aac'],
+      hdr: false,
+      dolbyVision: false,
+    })
   })
 
-  it('does not duplicate hls when both native canPlayType and Hls.isSupported() are true', () => {
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
-      (type) =>
-        type === 'video/mp4' || type === 'application/vnd.apple.mpegurl'
-          ? 'probably'
-          : '',
-    )
-    vi.spyOn(Hls, 'isSupported').mockReturnValue(true)
-
-    const caps = detectPlaybackCapabilities()
-    expect(caps.containers).toEqual(['mp4', 'hls'])
+  it('needs 10-bit 4K HEVC decoding to report HEVC', () => {
+    browser(['avc1', 'hvc1.1.6.L120'], false)
+    expect(detectPlaybackCapabilities().videoCodecs).toEqual(['h264'])
+    browser(['avc1', 'hvc1.2.4.L153'], false)
+    expect(detectPlaybackCapabilities().videoCodecs).toEqual(['h264', 'hevc'])
   })
 
-  it('omits hls when neither native canPlayType nor Hls.isSupported() is true', () => {
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(
-      (type) => (type === 'video/mp4' ? 'probably' : ''),
-    )
-    vi.spyOn(Hls, 'isSupported').mockReturnValue(false)
+  it('reports HDR on an HDR screen, and Dolby Vision where the browser decodes it', () => {
+    browser(['avc1', 'hvc1', 'dvh1.05'], true)
+    expect(detectPlaybackCapabilities()).toMatchObject({
+      hdr: true,
+      dolbyVision: true,
+    })
+  })
 
-    const caps = detectPlaybackCapabilities()
-    expect(caps.containers).toEqual(['mp4'])
+  it('asks the video element where there is no MediaSource, as on an older iPhone', () => {
+    browser([], false)
+    vi.spyOn(Hls, 'getMediaSource').mockReturnValue(undefined)
+    expect(detectPlaybackCapabilities().videoCodecs).toContain('hevc')
   })
 })

@@ -24,12 +24,18 @@ export async function createDownloadJobIfNoneActive(
       posterPath: input.posterPath ?? null,
       stillPath: input.stillPath ?? null,
       kind: input.kind,
+      redownloadReason: input.redownloadReason ?? null,
       priority: input.priority,
       mode: input.mode,
       audioLanguage: input.audioLanguage ?? null,
       requestedAudioLanguage: input.audioLanguage ?? null,
+      originalLanguage: input.originalLanguage ?? null,
       whenAudioMissing: input.whenAudioMissing,
       candidates: input.candidates ?? null,
+      targetPreset: input.targetPreset ?? null,
+      releaseAt: input.releaseAt ?? null,
+      // A job queued before its release is not ranked until then.
+      nextRankAt: input.releaseAt ?? null,
     })
     .onConflictDoNothing()
     .returning()

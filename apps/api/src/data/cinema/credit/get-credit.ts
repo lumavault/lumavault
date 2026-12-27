@@ -3,9 +3,9 @@ import { activeClaimOn, likeContains } from '#/data/sql.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaCredits, cinemaPeople } from '#/db/schemas/cinema/discovery.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
-import { asc, eq, ilike } from 'drizzle-orm'
+import { and, asc, eq, ilike, inArray, or } from 'drizzle-orm'
 
-import type { TitleCredit } from './types.js'
+import type { PersonTitleCredit, TitleCredit } from './types.js'
 
 /**
  * A title's cast and crew with each person, by role then position. A person's photo object
@@ -37,6 +37,42 @@ export async function getTitleCredits(
     ...row.credit,
     person: { ...row.person, photoObjectId: row.photo?.objectId ?? null },
   }))
+}
+
+/**
+ * The credits one person holds on the given movies and series, cast before crew. Empty lists
+ * match nothing.
+ */
+export async function getPersonCreditsOnTitles(
+  db: DbOrTx,
+  personId: string,
+  titles: { movieIds: string[]; seriesIds: string[] },
+): Promise<PersonTitleCredit[]> {
+  if (titles.movieIds.length === 0 && titles.seriesIds.length === 0) {
+    return []
+  }
+  return db
+    .select({
+      movieId: cinemaCredits.movieId,
+      seriesId: cinemaCredits.seriesId,
+      role: cinemaCredits.role,
+      character: cinemaCredits.character,
+    })
+    .from(cinemaCredits)
+    .where(
+      and(
+        eq(cinemaCredits.personId, personId),
+        or(
+          titles.movieIds.length > 0
+            ? inArray(cinemaCredits.movieId, titles.movieIds)
+            : undefined,
+          titles.seriesIds.length > 0
+            ? inArray(cinemaCredits.seriesId, titles.seriesIds)
+            : undefined,
+        ),
+      ),
+    )
+    .orderBy(asc(cinemaCredits.role))
 }
 
 /** The title column a credits subquery returns, for movies or series. */

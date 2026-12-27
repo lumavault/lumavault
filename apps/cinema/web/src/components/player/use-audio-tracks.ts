@@ -113,6 +113,20 @@ export function pickPreferredTrackIndex(
   return tracks[0]!.index
 }
 
+// The track that played before a reload, if the new stream lists it in the same place. The saved
+// language alone cannot tell a commentary track from the main one.
+function findSameTrackIndex(
+  tracks: SelectableAudioTrack[],
+  last: SelectableAudioTrack | undefined,
+): number | undefined {
+  return tracks.find(
+    (track) =>
+      track.index === last?.index &&
+      track.language === last.language &&
+      track.label === last.label,
+  )?.index
+}
+
 function matchProtoTrack(
   hlsTrack: MediaPlaylist,
   index: number,
@@ -230,10 +244,17 @@ export function useAudioTracks({
   protoRef.current = protoTracks
   const titleRef = React.useRef({ titleKey, originalLanguage })
   titleRef.current = { titleKey, originalLanguage }
+  // Outlives a reload, which empties the list until the new stream's tracks arrive.
+  const lastPlayedRef = React.useRef<SelectableAudioTrack | undefined>(
+    undefined,
+  )
+  lastPlayedRef.current =
+    tracks.find((track) => track.index === activeIndex) ?? lastPlayedRef.current
 
+  // A reload changes the source first and the hls.js instance after it, and both start over.
   React.useEffect(() => {
     appliedPreferenceRef.current = false
-  }, [sourceKey])
+  }, [hls, sourceKey])
 
   React.useEffect(() => {
     if (!hls) {
@@ -244,11 +265,13 @@ export function useAudioTracks({
       const mapped = mapHlsTracks(hls.audioTracks, protoRef.current)
       if (!appliedPreferenceRef.current && mapped.length > 0) {
         appliedPreferenceRef.current = true
-        const preferred = pickPreferredTrackIndex(
-          mapped,
-          readTitleAudioLanguage(titleRef.current.titleKey),
-          titleRef.current.originalLanguage,
-        )
+        const preferred =
+          findSameTrackIndex(mapped, lastPlayedRef.current) ??
+          pickPreferredTrackIndex(
+            mapped,
+            readTitleAudioLanguage(titleRef.current.titleKey),
+            titleRef.current.originalLanguage,
+          )
         if (preferred !== null && preferred !== hls.audioTrack) {
           hls.audioTrack = preferred
         }
@@ -300,11 +323,13 @@ export function useAudioTracks({
       const mapped = mapNativeTracks(nativeList, protoRef.current)
       if (!appliedPreferenceRef.current && mapped.length >= 2) {
         appliedPreferenceRef.current = true
-        const preferred = pickPreferredTrackIndex(
-          mapped,
-          readTitleAudioLanguage(titleRef.current.titleKey),
-          titleRef.current.originalLanguage,
-        )
+        const preferred =
+          findSameTrackIndex(mapped, lastPlayedRef.current) ??
+          pickPreferredTrackIndex(
+            mapped,
+            readTitleAudioLanguage(titleRef.current.titleKey),
+            titleRef.current.originalLanguage,
+          )
         if (preferred !== null) {
           for (let i = 0; i < nativeList.length; i += 1) {
             const track = nativeList[i]
@@ -377,6 +402,29 @@ export function fileAudioLanguage(
 ): string {
   const track = protoTracks.find((t) => t.isDefault) ?? protoTracks[0]
   return track?.language || originalLanguage
+}
+
+// The language of the track the player would pick for a title, by the same rule as for a loaded
+// stream but from the stored file's tracks, so it is known before any stream has loaded.
+export function preferredAudioLanguage(
+  protoTracks: readonly AudioTrack[],
+  titleKey: string,
+  originalLanguage: string,
+): string {
+  const picked = pickPreferredTrackIndex(
+    protoTracks.map((track, index) => ({
+      index,
+      language: track.language,
+      label: track.label,
+      isDefault: track.isDefault,
+    })),
+    readTitleAudioLanguage(titleKey),
+    originalLanguage,
+  )
+  return (
+    (picked === null ? '' : protoTracks[picked]?.language) ||
+    fileAudioLanguage(protoTracks, originalLanguage)
+  )
 }
 
 // Audio in a known language other than the one foreign-audio subtitles are shown in.

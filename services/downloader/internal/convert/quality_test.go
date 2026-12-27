@@ -3,8 +3,7 @@ package convert
 import (
 	"context"
 	"errors"
-	"os/exec"
-	"path/filepath"
+	"os"
 	"testing"
 	"time"
 )
@@ -18,9 +17,34 @@ func TestParseQualitySkipsCoverArt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Quality{Width: 3840, Height: 1600, Codec: "hevc", Duration: 7200500 * time.Millisecond}
+	want := Quality{Width: 3840, Height: 1600, Codec: "hevc", Duration: 7200500 * time.Millisecond, DisplayWidth: 3840}
 	if q != want {
 		t.Errorf("quality = %+v, want %+v", q, want)
+	}
+}
+
+func TestParseQualityReadsWhatTheCopyPlanNeeds(t *testing.T) {
+	for aspect, want := range map[string]int{"32:27": 853, "1:1": 720, "0:1": 720, "N/A": 720, "": 720} {
+		q, err := parseQuality([]byte(`{"format":{"duration":"10"},"streams":[{"codec_type":"video","codec_name":"hevc","width":720,"height":480,
+			"sample_aspect_ratio":"` + aspect + `","color_transfer":"smpte2084"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q.DisplayWidth != want || q.Width != 720 || q.Transfer != "smpte2084" {
+			t.Errorf("aspect %q: quality = %+v, want %d square pixels wide in PQ", aspect, q, want)
+		}
+	}
+}
+
+func TestParseStreamsReadsTheDolbyVisionProfile(t *testing.T) {
+	streams, err := ParseStreams([]byte(`{"streams":[
+		{"codec_type":"video","codec_name":"hevc","side_data_list":[{"side_data_type":"Content light level metadata"},{"side_data_type":"DOVI configuration record","dv_profile":5}]},
+		{"codec_type":"video","codec_name":"hevc"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if streams[0].DolbyVisionProfile != 5 || streams[1].DolbyVisionProfile != 0 {
+		t.Errorf("profiles = %d, %d; want 5, 0", streams[0].DolbyVisionProfile, streams[1].DolbyVisionProfile)
 	}
 }
 
@@ -33,19 +57,30 @@ func TestParseQualityNeedsVideoAndDuration(t *testing.T) {
 	}
 }
 
-func TestQualityProbesAConvertedFile(t *testing.T) {
+func TestQualityMeasuresTheVideoAndMainAudioPieces(t *testing.T) {
 	RequireTools(t)
-	dst := filepath.Join(t.TempDir(), "out.mp4")
-	gen := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=128x96:rate=10",
-		"-c:v", "libx264", "-pix_fmt", "yuv420p", dst)
-	if out, err := gen.CombinedOutput(); err != nil {
-		t.Fatalf("make sample: %v: %s", err, out)
-	}
-	q, err := New(1).Quality(context.Background(), dst)
+	src := sampleSource(t, 4, []string{"-c:v", "libx264", "-pix_fmt", "yuv420p"}, "ac3", "eng", "fra")
+	c := New(1)
+	file := convertSample(t, c, src, "fr")
+	q, err := c.Quality(context.Background(), file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q.Width != 128 || q.Height != 96 || q.Codec != "h264" || q.Duration < 1900*time.Millisecond || q.SizeBytes == 0 {
-		t.Errorf("quality = %+v", q)
+	var want int64
+	for _, path := range []string{file.VideoPath, file.Tracks[0].Path} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want += info.Size()
+	}
+	if info, err := os.Stat(file.VideoPath); err != nil || q.VideoBytes != info.Size() {
+		t.Errorf("video size = %d, want the video piece's alone (%v)", q.VideoBytes, err)
+	}
+	if q.SizeBytes != want {
+		t.Errorf("size = %d, want the video and default audio pieces' %d", q.SizeBytes, want)
+	}
+	if q.Width != 64 || q.Height != 48 || q.Codec != "h264" || (q.Duration-4*time.Second).Abs() > 100*time.Millisecond {
+		t.Errorf("quality = %+v, want 64x48 H.264 for 4 seconds", q)
 	}
 }

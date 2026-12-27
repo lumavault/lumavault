@@ -10,6 +10,7 @@ public struct CinemaRootView: View {
     #if os(iOS)
     @State private var offlineGate = OfflineGate()
     @State private var downloadOwner = DownloadOwner(engine: .shared)
+    @State private var fileChangeCheck: FileChangeCheck?
     #endif
     @Environment(\.scenePhase) private var scenePhase
 
@@ -52,12 +53,42 @@ public struct CinemaRootView: View {
         return "\(viewer.user.id)-\(CinemaAccess.canWatch(viewer))"
     }
 
+    // Changes when the app comes to the front and when the confirmed viewer or their
+    // downloads' readiness changes.
+    private var fileChangeCheckKey: String {
+        var ready = false
+        if case .signedIn(_, let viewer) = session.state {
+            ready = isReady(for: viewer)
+        }
+        return "\(scenePhase == .active)-\(reachedServerKey ?? "none")-\(ready)"
+    }
+
     // False until no one else's downloads are on the device, so the app never opens over them.
     private func isReady(for viewer: ViewerInfo) -> Bool {
         #if os(iOS)
         return downloadOwner.isReady(for: viewer.user.id)
         #else
         return true
+        #endif
+    }
+
+    // The person whose finished downloads the player plays from the device, online or offline.
+    private var playerDownloads: (any LocalPlaybackSource)? {
+        #if os(iOS)
+        let userID: String?
+        switch session.state {
+        case .signedIn(_, let viewer) where isReady(for: viewer):
+            userID = viewer.user.id
+        case .connectionError:
+            userID = offlineUserID
+        default:
+            userID = nil
+        }
+        return userID.flatMap { DownloadIndexStore(userID: $0) }.map {
+            DownloadPlaybackSource(store: $0, engine: .shared)
+        }
+        #else
+        return nil
         #endif
     }
 
@@ -119,6 +150,11 @@ public struct CinemaRootView: View {
         }
         .modifier(CinemaPlayerHost(
             client: playerClient,
+            localSource: playerDownloads,
+            isOnline: { [session] in
+                if case .signedIn = session.state { return true }
+                return false
+            },
             router: router,
             playerCoordinator: playerCoordinator
         ))
@@ -133,8 +169,11 @@ public struct CinemaRootView: View {
             playerCoordinator.attach(router: router)
             #if os(iOS)
             let owner = downloadOwner
+            let clients = clientCache
             session.beforeSignOut = { [weak session] in
-                await owner.signOut(isSignedIn: session?.currentSession != nil)
+                guard let session else { return }
+                let client = session.currentSession.flatMap { clients.client(for: $0, session: session) }
+                await owner.signOut(isSignedIn: session.currentSession != nil, client: client)
             }
             session.onSessionRejected = { Task { await owner.sessionRejected() } }
             #endif
@@ -148,8 +187,17 @@ public struct CinemaRootView: View {
         }
         .task(id: reachedServerKey) {
             #if os(iOS)
-            guard case .signedIn(_, let viewer) = session.state else { return }
-            await downloadOwner.reachedServer(userID: viewer.user.id, canWatch: CinemaAccess.canWatch(viewer))
+            guard case .signedIn(let storedSession, let viewer) = session.state else { return }
+            await downloadOwner.reachedServer(
+                userID: viewer.user.id,
+                canWatch: CinemaAccess.canWatch(viewer),
+                client: clientCache.client(for: storedSession, session: session)
+            )
+            #endif
+        }
+        .task(id: fileChangeCheckKey) {
+            #if os(iOS)
+            await checkDownloadFiles()
             #endif
         }
         .task(id: healthMonitorKey) {
@@ -157,6 +205,29 @@ public struct CinemaRootView: View {
             await session.monitorServerHealth()
         }
     }
+
+    #if os(iOS)
+    // While the person is signed in, missing objects are confirmed as downloads report them,
+    // and each time the app comes to the front every running or paused download's file is
+    // compared with the server's.
+    private func checkDownloadFiles() async {
+        guard case .signedIn(_, let viewer) = session.state, CinemaAccess.canWatch(viewer),
+              downloadOwner.isReady(for: viewer.user.id), let client = playerClient,
+              let store = DownloadIndexStore(userID: viewer.user.id) else {
+            fileChangeCheck = nil
+            DownloadEngine.shared.onMissingObject = nil
+            return
+        }
+        let check = FileChangeCheck(engine: .shared, store: store) { target in
+            try await client.getPlaybackFile(target: target)
+        }
+        check.attach()
+        fileChangeCheck = check
+        if scenePhase == .active {
+            await check.checkAll()
+        }
+    }
+    #endif
 
     private var loadingView: some View {
         ZStack {
@@ -173,6 +244,23 @@ private struct CinemaMainShellView: View {
     let viewer: ViewerInfo
     let session: LumaVaultSession
     @Bindable var router: CinemaRouter
+    @State private var cardActions: CardActionsModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(
+        client: any CinemaLibraryClient,
+        storedSession: StoredSession,
+        viewer: ViewerInfo,
+        session: LumaVaultSession,
+        router: CinemaRouter
+    ) {
+        self.client = client
+        self.storedSession = storedSession
+        self.viewer = viewer
+        self.session = session
+        self.router = router
+        _cardActions = State(initialValue: CardActionsModel(client: client, router: router))
+    }
 
     var body: some View {
         TabView(selection: $router.selectedTab) {
@@ -206,7 +294,7 @@ private struct CinemaMainShellView: View {
 
             #if os(iOS)
             NavigationStack {
-                DownloadsView(userID: viewer.user.id, router: router)
+                DownloadsView(userID: viewer.user.id, client: client, router: router)
             }
             .id(viewer.user.id)
             .tabItem {
@@ -239,6 +327,23 @@ private struct CinemaMainShellView: View {
             #endif
         }
         .background(CinemaTheme.background)
+        .environment(cardActions)
+        // My List can change on another device, so it is read again each time the app comes
+        // to the front.
+        .task(id: scenePhase) {
+            if scenePhase == .active {
+                await cardActions.loadMyList()
+            }
+        }
+        .alert(
+            cardActions.errorMessage ?? "",
+            isPresented: Binding(
+                get: { cardActions.errorMessage != nil },
+                set: { if !$0 { cardActions.errorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        }
         #if !os(tvOS)
         .sheet(isPresented: $router.isAccountPresented) {
             AccountSheetView(
@@ -269,9 +374,9 @@ private struct CinemaMainShellView: View {
     private func detailDestination(for route: CinemaDetailRoute) -> some View {
         switch route {
         case .movie(let id):
-            CinemaMovieDetailView(movieID: id, client: client, router: router)
+            CinemaMovieDetailView(movieID: id, client: client, router: router, userID: viewer.user.id)
         case .series(let id):
-            CinemaSeriesDetailView(seriesID: id, client: client, router: router)
+            CinemaSeriesDetailView(seriesID: id, client: client, router: router, userID: viewer.user.id)
         }
     }
 }
@@ -280,6 +385,8 @@ private struct CinemaMainShellView: View {
 // so playback survives the server going away and coming back.
 private struct CinemaPlayerHost: ViewModifier {
     let client: (any CinemaLibraryClient)?
+    let localSource: (any LocalPlaybackSource)?
+    let isOnline: @MainActor () -> Bool
     @Bindable var router: CinemaRouter
     @Bindable var playerCoordinator: CinemaPlayerCoordinator
 
@@ -287,12 +394,12 @@ private struct CinemaPlayerHost: ViewModifier {
         content
             .onChange(of: router.activePlayback) { _, nextTarget in
                 if let nextTarget, router.isPlayerPresented {
-                    playerCoordinator.start(target: nextTarget)
+                    playerCoordinator.start(target: nextTarget, fromBeginning: router.playsFromBeginning)
                 }
             }
             .onChange(of: router.isPlayerPresented) { _, presented in
                 if presented, let target = router.activePlayback {
-                    playerCoordinator.start(target: target)
+                    playerCoordinator.start(target: target, fromBeginning: router.playsFromBeginning)
                 }
             }
             #if os(iOS) || os(tvOS)
@@ -313,6 +420,9 @@ private struct CinemaPlayerHost: ViewModifier {
                 target: target,
                 client: client,
                 coordinator: playerCoordinator,
+                localSource: localSource,
+                isOnline: isOnline,
+                startFromBeginning: playerCoordinator.startsFromBeginning,
                 onDismiss: { playerCoordinator.endPlayback() }
             )
         }

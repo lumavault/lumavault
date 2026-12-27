@@ -1,20 +1,19 @@
-import { uuid } from '#/data/sql.js'
-import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaSubtitleTracks } from '#/db/schemas/cinema.js'
-import { eq } from 'drizzle-orm'
+import { inArray } from 'drizzle-orm'
 
 import type { SubtitleTrackRow } from './types.js'
 
-/** Deletes one subtitle track row by ID and returns it, or null when missing or not a UUID. */
-export async function deleteSubtitleTrack(
+/** Deletes the subtitle track rows with these IDs and returns the ones that existed. */
+export async function deleteSubtitleTracks(
   db: DbOrTx,
-  subtitleTrackId: string,
-): Promise<SubtitleTrackRow | null> {
-  const [row] = await db
+  subtitleTrackIds: string[],
+): Promise<SubtitleTrackRow[]> {
+  if (subtitleTrackIds.length === 0) {
+    return []
+  }
+  return db
     .delete(cinemaSubtitleTracks)
-    .where(eq(cinemaSubtitleTracks.id, uuid(subtitleTrackId)))
+    .where(inArray(cinemaSubtitleTracks.id, subtitleTrackIds))
     .returning()
-    .catch(noRowsOnBadUuid)
-  return row ?? null
 }

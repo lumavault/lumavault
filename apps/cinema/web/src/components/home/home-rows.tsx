@@ -16,14 +16,16 @@ function shelfItemKey(entry: ShelfItem, index: number): string {
         ? `cw:movie:${value.value.id}`
         : `cw:episode:${value.value?.episode?.id ?? index}`
     }
+    case 'outsideTitle':
+      return `outside:${entry.item.value.kind}:${entry.item.value.tmdbId}`
     default:
       return String(index)
   }
 }
 
-// Outside titles have no card yet, so a shelf of only those is left out.
+// An item with no known case has no card; a shelf of only those is left out.
 function hasCard(entry: ShelfItem): boolean {
-  return entry.item.case !== undefined && entry.item.case !== 'outsideTitle'
+  return entry.item.case !== undefined
 }
 
 // The shelves under the hero, in the order the server sent them. Every shelf renders the same way.

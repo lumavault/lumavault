@@ -47,7 +47,6 @@ func makeAudioMKV(t *testing.T, languages ...string) []byte {
 
 var audioModes = []cinemav1.RequestMode{
 	cinemav1.RequestMode_REQUEST_MODE_ASAP,
-	cinemav1.RequestMode_REQUEST_MODE_WAIT_FOR_QUALITY,
 	cinemav1.RequestMode_REQUEST_MODE_WHEN_READY,
 }
 

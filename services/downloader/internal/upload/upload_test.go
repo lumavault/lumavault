@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ func TestChunkSizeRuleMatchesVectors(t *testing.T) {
 func TestPlanFileMatchesVectors(t *testing.T) {
 	for _, f := range loadVectors(t).Files {
 		t.Run(f.Name, func(t *testing.T) {
-			plan, err := PlanFile(patternFile(t, f.SizeBytes))
+			plan, err := PlanFile(patternFile(t, f.SizeBytes), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +139,7 @@ func TestPlanFileRejectsEmptyFile(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanFile(path); err == nil {
+	if _, err := PlanFile(path, nil); err == nil {
 		t.Fatal("PlanFile accepted an empty file")
 	}
 }
@@ -152,7 +153,7 @@ func newUploader(g *fakegateway.Gateway) *Uploader {
 // upload plans the file and stores it, as the downloader does.
 func upload(t *testing.T, g *fakegateway.Gateway, path, ticket string) (string, error) {
 	t.Helper()
-	plan, err := PlanFile(path)
+	plan, err := PlanFile(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +274,7 @@ func TestUploadRetriesAStalledChunk(t *testing.T) {
 	u, puts := stallingGateway(t, g, 2)
 
 	path := patternFile(t, 1000)
-	plan, err := PlanFile(path)
+	plan, err := PlanFile(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +296,7 @@ func TestUploadGivesUpOnAChunkThatKeepsStalling(t *testing.T) {
 	u, puts := stallingGateway(t, g, 100)
 
 	path := patternFile(t, 1000)
-	plan, err := PlanFile(path)
+	plan, err := PlanFile(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,5 +305,40 @@ func TestUploadGivesUpOnAChunkThatKeepsStalling(t *testing.T) {
 	}
 	if got := puts.Load(); got != 4 {
 		t.Errorf("sent the chunk %d times, want 4 (one try and three retries)", got)
+	}
+}
+
+func TestUploadReportsHashedAndStoredBytes(t *testing.T) {
+	g := fakegateway.New(testTicket)
+	defer g.Server.Close()
+	// Three chunks minus one byte, with the first chunk already stored.
+	const size = 12582911
+	path := patternFile(t, size)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Seed(data[:4194304])
+
+	var hashed []int64
+	plan, err := PlanFile(path, func(n int64) { hashed = append(hashed, n) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{4194304, 4194304, 4194303}; !slices.Equal(hashed, want) {
+		t.Errorf("hashed %v, want %v", hashed, want)
+	}
+	var stored atomic.Int64
+	var calls atomic.Int32
+	ctx := WithProgress(context.Background(), func(n int64) {
+		stored.Add(n)
+		calls.Add(1)
+	})
+	if _, err := newUploader(g).Upload(ctx, path, plan, testTicket); err != nil {
+		t.Fatal(err)
+	}
+	// One call for the chunk the Gateway had, then one per chunk sent.
+	if stored.Load() != size || calls.Load() != 3 {
+		t.Errorf("stored %d bytes in %d calls, want %d in 3", stored.Load(), calls.Load(), size)
 	}
 }

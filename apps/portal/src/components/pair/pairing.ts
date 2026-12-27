@@ -18,8 +18,5 @@ export function resolveAppReturnTarget(
 }
 
 export function normalizePairingCode(raw: string): string {
-  return raw
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, PAIRING_CODE_LENGTH)
+  return raw.replace(/\D/g, '').slice(0, PAIRING_CODE_LENGTH)
 }

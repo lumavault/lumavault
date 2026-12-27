@@ -14,6 +14,7 @@ import { ConfirmDialog } from '@lumavault/ui/components/ui/custom/confirm-dialog
 import { EmptyState } from '@lumavault/ui/components/ui/custom/empty-state'
 import { FormField } from '@lumavault/ui/components/ui/custom/form-field'
 import { StatusAlert } from '@lumavault/ui/components/ui/custom/status-alert'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import {
   Dialog,
   DialogContent,
@@ -33,6 +34,7 @@ import {
   useQueryClient,
   useTransport,
 } from '@lumavault/ui/rpc'
+import { deleteBatches } from '#/components/admin/cinema/delete-batches'
 import {
   formatSubtitleLanguage,
   inferSubtitleMetadata,
@@ -107,25 +109,27 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
     [queryClient, file.id],
   )
 
-  const removeTrack = useMutation(CinemaService.method.deleteSubtitleTrack)
+  const removeTracks = useMutation(CinemaService.method.deleteSubtitleTracks)
 
   async function confirmDeleteTracks() {
     if (deleteTargets.length === 0) return
     setIsDeleting(true)
     const deleted: string[] = []
     let failure: unknown
-    for (const track of deleteTargets) {
+    // One request per batch, and a batch deletes all of its tracks or none.
+    const batches = deleteBatches(deleteTargets.map((track) => track.id))
+    for (const subtitleTrackIds of batches) {
       try {
-        await removeTrack.mutateAsync({ subtitleTrackId: track.id })
-        deleted.push(track.id)
+        await removeTracks.mutateAsync({ subtitleTrackIds })
+        deleted.push(...subtitleTrackIds)
       } catch (err) {
         failure ??= err
       }
     }
     setIsDeleting(false)
 
+    void invalidateTracks()
     if (deleted.length > 0) {
-      void invalidateTracks()
       setDeleteTargets((current) =>
         current.filter((track) => !deleted.includes(track.id)),
       )
@@ -351,9 +355,9 @@ export function SubtitlesDialog({ file, onClose }: SubtitlesDialogProps) {
                           }
                         />
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="truncate font-medium">
+                          <TruncatedText className="font-medium">
                             {trackTitle(track)}
-                          </span>
+                          </TruncatedText>
                           {track.language ? (
                             <Badge variant="outline">{track.language}</Badge>
                           ) : null}

@@ -1,10 +1,7 @@
 package worker
 
 import (
-	"context"
 	"os"
-	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -27,9 +24,9 @@ var sintelTrackers = []string{
 	"udp://tracker.leechers-paradise.org:6969",
 }
 
-// TestSintelTorrentEndsWithStandardMP4 downloads the real Sintel torrent from the public swarm,
+// TestSintelTorrentEndsWithHLSPieces downloads the real Sintel torrent from the public swarm,
 // so it runs only when asked: LUMAVAULT_SINTEL_TEST=1 go test ./internal/worker -run Sintel -v
-func TestSintelTorrentEndsWithStandardMP4(t *testing.T) {
+func TestSintelTorrentEndsWithHLSPieces(t *testing.T) {
 	if os.Getenv(sintelEnv) == "" {
 		t.Skipf("skipping: set %s=1 to download Sintel from the public swarm", sintelEnv)
 	}
@@ -64,25 +61,11 @@ func TestSintelTorrentEndsWithStandardMP4(t *testing.T) {
 	if f := api.failures["sintel"]; len(f) != 0 {
 		t.Fatalf("job failed: %v", f)
 	}
-	obj, stored, ok := h.gateway.Object(api.finished["sintel"])
-	if !ok {
-		t.Fatal("no object stored")
-	}
-	out := filepath.Join(t.TempDir(), obj.GetFilename())
-	if err := os.WriteFile(out, stored, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	streams, err := convert.Probe(context.Background(), out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var codecs []string
-	for _, s := range streams {
-		codecs = append(codecs, s.Codec)
-	}
-	t.Logf("stored %s, %d bytes, codecs %v", obj.GetFilename(), len(stored), codecs)
-	if obj.GetMimeType() != "video/mp4" || !slices.Contains(codecs, "h264") || !slices.Contains(codecs, "aac") {
-		t.Errorf("stored %s (%s) with codecs %v, want an H.264 and AAC MP4", obj.GetFilename(), obj.GetMimeType(), codecs)
+	finish := api.finishes["sintel"]
+	codecs := h.storedCodecs(t, finish)
+	t.Logf("stored %s, codecs %v", finish.GetFilename(), codecs)
+	if len(codecs) < 2 || codecs[0] != "h264" {
+		t.Errorf("stored %s with codecs %v, want H.264 video and its audio", finish.GetFilename(), codecs)
 	}
 	h.assertTempEmpty(t)
 }

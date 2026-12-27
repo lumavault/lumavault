@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { getQueuedDownloadJobPlaces } from '#/data/cinema/download-job/get-download-job-place.js'
+import {
+  getQueuedDownloadJobPlaces,
+  getQueuedDownloadJobsInOrder,
+} from '#/data/cinema/download-job/get-download-job-place.js'
 import type { NewDownloadJob } from '#/data/cinema/download-job/types.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -42,6 +41,7 @@ async function queue(
                 httpsUrl: 'https://cdn.example/movie.mp4',
               },
             ],
+      releaseAt: options.releaseAt,
       createdAt: new Date(Date.now() - minutesAgo * 60_000),
     })
     .returning()
@@ -50,7 +50,6 @@ async function queue(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {
@@ -93,10 +92,66 @@ describe('getQueuedDownloadJobPlaces', () => {
     })
   })
 
+  it("leaves out jobs waiting for their release, which count in no one's place", async () => {
+    const mine = await queue(3, { priority: 'medium' })
+    const waiting = await queue(10, {
+      priority: 'high',
+      withCandidates: false,
+      releaseAt: new Date(Date.now() + 60 * 60_000),
+    })
+    const released = await queue(5, {
+      priority: 'high',
+      releaseAt: new Date(Date.now() - 60_000),
+    })
+
+    const places = await getQueuedDownloadJobPlaces(database.db, [
+      mine,
+      waiting,
+      released,
+    ])
+    expect(Object.fromEntries(places)).toEqual({ [released]: 1, [mine]: 2 })
+  })
+
   it('leaves out jobs that are not queued', async () => {
     const running = await queue(1, { status: 'downloading' })
     expect(await getQueuedDownloadJobPlaces(database.db, [running])).toEqual(
       new Map(),
     )
+  })
+})
+
+describe('getQueuedDownloadJobsInOrder', () => {
+  it('leaves out jobs waiting for their release', async () => {
+    const mine = await queue(3)
+    await queue(10, { releaseAt: new Date(Date.now() + 60 * 60_000) })
+
+    const rows = await getQueuedDownloadJobsInOrder(database.db, 10)
+    expect(rows.map((r) => r.id)).toEqual([mine])
+  })
+
+  it('lists a season queued at once in season and episode order', async () => {
+    const createdAt = new Date(Date.now() - 60_000)
+    await database.db.insert(cinemaDownloadJobs).values(
+      [
+        [1, 2],
+        [2, 1],
+        [1, 1],
+      ].map(([seasonNumber, episodeNumber]) => ({
+        tmdbSeriesId: 7,
+        seasonNumber,
+        episodeNumber,
+        displayTitle: 'Series',
+        priority: 'high' as const,
+        mode: 'when_ready' as const,
+        createdAt,
+      })),
+    )
+
+    const rows = await getQueuedDownloadJobsInOrder(database.db, 10)
+    expect(rows.map((r) => `S${r.seasonNumber}E${r.episodeNumber}`)).toEqual([
+      'S1E1',
+      'S1E2',
+      'S2E1',
+    ])
   })
 })

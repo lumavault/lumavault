@@ -115,7 +115,7 @@ func TestAttachStoresTheTrackAsWebVTT(t *testing.T) {
 	}
 	got := lib.added[0]
 	if got.GetMediaFileId() != "file-1" || got.GetReservationId() != "res-1" || got.GetLanguage() != "en" ||
-		got.GetLabel() != "SDH" || !got.GetIsDefault() || got.GetIsForced() {
+		got.GetLabel() != "SDH" || !got.GetIsDefault() || got.GetIsForced() || !got.GetFromDownload() {
 		t.Errorf("AddSubtitleTrack got %v", got)
 	}
 	obj, stored, ok := gw.Object(got.GetObjectId())

@@ -4,34 +4,41 @@ import Hls from 'hls.js'
 
 import {
   AUDIO_CODEC_PROBES,
-  CONTAINER_PROBES,
+  DOLBY_VISION_PROBE,
+  HDR_SCREEN_QUERY,
   VIDEO_CODEC_PROBES,
 } from './constants'
+import { canPlayHlsNatively } from './use-hls'
 
 export type PlaybackCapabilitiesInit = MessageInitShape<
   typeof PlaybackCapabilitiesSchema
 >
 
 function supported(
-  video: HTMLVideoElement,
   probes: Record<string, string>,
+  plays: (mimeType: string) => boolean,
 ): string[] {
   return Object.entries(probes)
-    .filter(([, mimeType]) => video.canPlayType(mimeType) !== '')
+    .filter(([, mimeType]) => plays(mimeType))
     .map(([name]) => name)
 }
 
-// Asks this browser which codecs and containers it can decode, so the server can pick a source.
+// Asks this browser what it can decode and show, so the server lists only videos that play.
 export function detectPlaybackCapabilities(): PlaybackCapabilitiesInit {
   const video = document.createElement('video')
-  const containers = supported(video, CONTAINER_PROBES)
-  if (!containers.includes('hls') && Hls.isSupported()) {
-    containers.push('hls')
-  }
+  const canPlay = (mimeType: string) => video.canPlayType(mimeType) !== ''
+  // hls.js feeds MediaSource, whose answer for a codec can differ from the video element's. An
+  // iPhone without it plays HLS natively.
+  const mediaSource = Hls.getMediaSource()
+  const decodes = mediaSource
+    ? (mimeType: string) => mediaSource.isTypeSupported(mimeType)
+    : canPlay
   return {
-    videoCodecs: supported(video, VIDEO_CODEC_PROBES),
-    audioCodecs: supported(video, AUDIO_CODEC_PROBES),
-    containers,
+    videoCodecs: supported(VIDEO_CODEC_PROBES, decodes),
+    audioCodecs: supported(AUDIO_CODEC_PROBES, decodes),
+    containers: canPlayHlsNatively() || Hls.isSupported() ? ['hls'] : [],
     maxHeight: 0,
+    hdr: window.matchMedia(HDR_SCREEN_QUERY).matches,
+    dolbyVision: decodes(DOLBY_VISION_PROBE),
   }
 }

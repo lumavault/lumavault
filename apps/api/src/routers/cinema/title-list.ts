@@ -3,6 +3,7 @@ import {
   CatalogKind,
   CinemaService,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
+import { getPersonCreditsOnTitles } from '#/data/cinema/credit/get-credit.js'
 import { getGenreTitleCounts } from '#/data/cinema/genre/get-genre-title-counts.js'
 import { getTitlesPage } from '#/data/cinema/get-title-list.js'
 import { getPersonById } from '#/data/cinema/person/get-person.js'
@@ -11,10 +12,12 @@ import { parseInput, uuidSchema } from '#/lib/validation.js'
 import type { ApiModule } from '#/server/modules.js'
 
 import { createArtUrlSigner, requireCinemaAccess } from './convert.js'
-import { catalogItemToWire } from './home-convert.js'
+import { catalogItemToWire, titleKey } from './home-convert.js'
 import {
   decodeTitleListToken,
   encodeTitleListToken,
+  personCreditsToWire,
+  titleIdsOf,
   titleSortFromWire,
   type TitleListFilters,
 } from './title-list-convert.js'
@@ -70,8 +73,27 @@ export const module: ApiModule = {
         merged.length > size
           ? encodeTitleListToken(filters, rows[rows.length - 1]!.cursor)
           : ''
+      // What the person did on each listed title, for the role under each card.
+      const credits = personCreditsToWire(
+        person
+          ? await getPersonCreditsOnTitles(
+              ctx.db,
+              person.id,
+              titleIdsOf(rows.map(({ entry }) => entry)),
+            )
+          : [],
+      )
       return {
-        items: rows.map(({ entry }) => catalogItemToWire(entry, artUrl)),
+        items: rows.map(({ entry }) => ({
+          item: catalogItemToWire(entry, artUrl).item,
+          personCredit: credits.get(
+            titleKey(
+              entry.kind === 'movie'
+                ? { kind: 'movie', id: entry.movie.id }
+                : { kind: 'series', id: entry.series.id },
+            ),
+          ),
+        })),
         nextPageToken,
         person: person ? personToWire(person, artUrl) : undefined,
       }

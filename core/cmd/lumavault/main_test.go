@@ -244,6 +244,7 @@ func TestRunConfigErrors(t *testing.T) {
 		"grace below minimum":   {"-gc-grace-period", "59m"},
 		"bad duration":          {"-gc-interval", "soon"},
 		"zero disk interval":    {"-disk-usage-interval", "0"},
+		"negative pass length":  {"-integrity-pass-length", "-1h"},
 		"bad reserve":           {"-free-space-reserve", "lots"},
 		"bad reserve unit":      {"-free-space-reserve", "5PB"},
 		"empty addr":            {"-addr", ""},
@@ -277,6 +278,13 @@ func TestRunConfigErrors(t *testing.T) {
 		t.Setenv(envGCGracePeriod, "forever")
 		if err := run(context.Background(), nil, io.Discard); err == nil {
 			t.Fatal("want error for bad env duration")
+		}
+	})
+
+	t.Run("bad env pass length", func(t *testing.T) {
+		t.Setenv(envIntegrityPassLength, "14d")
+		if err := run(context.Background(), nil, io.Discard); err == nil {
+			t.Fatal("want error for bad env pass length")
 		}
 	})
 }

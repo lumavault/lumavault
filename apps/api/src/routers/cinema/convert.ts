@@ -5,6 +5,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { LumaVaultClient } from '@lumavault/sdk'
 import {
+  BackfillState,
   CatalogErrorReason,
   CatalogErrorSchema,
   CatalogKind,
@@ -12,7 +13,9 @@ import {
   MediaFileFilter,
   MediaFileKind,
   NoPlayableSourceErrorSchema,
+  NoPlayableSourceReason,
   PlayableRefSchema,
+  QualityTier,
   UnsupportedMediaFormatErrorSchema,
   type AudioTrackSchema,
   type CatalogSearchResultSchema,
@@ -35,11 +38,11 @@ import { signReadTicket } from '#/auth/tickets.js'
 import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import type { CatalogEpisode } from '#/data/cinema/episode/types.js'
 import type {
+  BackfillStateValue,
   MediaContainerValue,
   MediaFileDetails,
   MediaFileFilterMode,
   MediaFileKindValue,
-  MediaFileRow,
 } from '#/data/cinema/media-file/types.js'
 import type { CatalogMovie } from '#/data/cinema/movie/types.js'
 import type { CatalogSeriesSummary } from '#/data/cinema/series/types.js'
@@ -66,6 +69,7 @@ import {
   requiredUuidSchema,
 } from '#/lib/validation.js'
 import type { ModuleContext } from '#/server/modules.js'
+import type { QualityTier as QualityTierValue } from '#/services/cinema-library/index.js'
 import { releaseObject } from '#/services/quotas/index.js'
 import { z } from 'zod'
 
@@ -75,7 +79,9 @@ import {
   FINISH_THRESHOLD_PERCENT,
   HLS_MIME_TYPE,
   PERCENT_SCALE,
+  SURROUND_AUDIO_CODECS,
 } from './constants.js'
+import type { PlayerProfile, QualityCap } from './hls-ladder.js'
 
 export type ArtUrlSigner = (objectId: string | null) => string
 
@@ -95,14 +101,11 @@ const MEDIA_CONTAINER_TO_WIRE: Record<MediaContainerValue, MediaContainer> = {
   mov: MediaContainer.MOV,
 }
 
-const MEDIA_CONTAINER_TO_MIME: Record<MediaContainerValue, string> = {
-  mp4: 'video/mp4',
-  mov: 'video/quicktime',
-}
-
 // PlaybackCapabilities video codec name for each fMP4 video sample entry. Dolby Vision entries
 // count as HEVC, which they carry.
-const SAMPLE_ENTRY_TO_VIDEO_CODEC: Record<string, string> = {
+const SAMPLE_ENTRY_TO_VIDEO_CODEC: Partial<
+  Record<string, 'h264' | 'hevc' | 'av1'>
+> = {
   avc1: 'h264',
   avc3: 'h264',
   hvc1: 'hevc',
@@ -110,6 +113,20 @@ const SAMPLE_ENTRY_TO_VIDEO_CODEC: Record<string, string> = {
   dvh1: 'hevc',
   dvhe: 'hevc',
   av01: 'av1',
+}
+
+const QUALITY_TIER_TO_WIRE: Record<QualityTierValue, QualityTier> = {
+  '4k': QualityTier.QUALITY_TIER_4K,
+  '1080p': QualityTier.QUALITY_TIER_1080P,
+  '720p': QualityTier.QUALITY_TIER_720P,
+  '480p': QualityTier.QUALITY_TIER_480P,
+}
+
+const QUALITY_TIER_FROM_WIRE: Partial<Record<QualityTier, QualityTierValue>> = {
+  [QualityTier.QUALITY_TIER_4K]: '4k',
+  [QualityTier.QUALITY_TIER_1080P]: '1080p',
+  [QualityTier.QUALITY_TIER_720P]: '720p',
+  [QualityTier.QUALITY_TIER_480P]: '480p',
 }
 
 const playableTargetSchema = z.discriminatedUnion(
@@ -174,16 +191,22 @@ export function mediaFileKindToWire(kind: MediaFileKindValue): MediaFileKind {
   return MEDIA_FILE_KIND_TO_WIRE[kind]
 }
 
+const BACKFILL_STATE_TO_WIRE: Record<BackfillStateValue, BackfillState> = {
+  queued: BackfillState.QUEUED,
+  failed: BackfillState.FAILED,
+  done: BackfillState.DONE,
+}
+
+export function backfillStateToWire(
+  state: BackfillStateValue | null,
+): BackfillState {
+  return state ? BACKFILL_STATE_TO_WIRE[state] : BackfillState.UNSPECIFIED
+}
+
 export function mediaContainerToWire(
   container: MediaContainerValue,
 ): MediaContainer {
   return MEDIA_CONTAINER_TO_WIRE[container]
-}
-
-export function mediaContainerToMimeType(
-  container: MediaContainerValue,
-): string {
-  return MEDIA_CONTAINER_TO_MIME[container]
 }
 
 /** The list filter named by a request, defaulting UNSPECIFIED to all files. */
@@ -234,7 +257,7 @@ export function mediaFileToWire(
     details
   return {
     id: file.id,
-    objectId: file.objectId,
+    objectId: file.objectId ?? '',
     filename: file.filename,
     sizeBytes,
     kind: mediaFileKindToWire(file.kind),
@@ -265,6 +288,12 @@ export function mediaFileToWire(
           }
         : { case: undefined },
     addedAt: timestampFromDate(file.addedAt),
+    // A file that failed only for its copies is current and plays, so it is not shown as failed.
+    backfillState:
+      file.backfillState === 'failed' &&
+      file.backfillReason === 'missing_copies'
+        ? BackfillState.UNSPECIFIED
+        : backfillStateToWire(file.backfillState),
   }
 }
 
@@ -314,9 +343,10 @@ export function targetNotFoundError(target: WatchProgressTarget): ConnectError {
   )
 }
 
-/** FailedPrecondition error carrying NoPlayableSourceError details when a title has no file. */
+/** FailedPrecondition error carrying NoPlayableSourceError details, with why nothing plays. */
 export function noPlayableSourceError(
   target: WatchProgressTarget,
+  reason: NoPlayableSourceReason,
   message = `${target.kind} has no playable source`,
 ): ConnectError {
   return new ConnectError(message, Code.FailedPrecondition, undefined, [
@@ -324,21 +354,28 @@ export function noPlayableSourceError(
       desc: NoPlayableSourceErrorSchema,
       value: create(NoPlayableSourceErrorSchema, {
         target: playableRefToWire(target),
+        reason,
       }),
     },
   ])
 }
 
-/** An original media file and its signed stream URL as a CinemaService PlaybackSource. */
-export function playbackSourceToWire(
-  file: MediaFileRow,
-  signed: SignedMediaUrl,
-): MessageInitShape<typeof PlaybackSourceSchema> {
-  return {
-    url: signed.url,
-    mimeType: mediaContainerToMimeType(file.container),
-    expiresAt: timestampFromDate(signed.expiresAt),
+/** Why a stored file cannot play over HLS, or null when it can. */
+export function missingHlsReason(
+  hasVideoVariant: boolean,
+  audioTracks: readonly { objectId: string | null }[],
+): NoPlayableSourceReason | null {
+  // A variant holds video only, so HLS also needs an audio track stored on its own.
+  if (hasVideoVariant && audioTracks.length === 0) {
+    return NoPlayableSourceReason.NO_AUDIO
   }
+  if (
+    !hasVideoVariant ||
+    !audioTracks.some((track) => track.objectId !== null)
+  ) {
+    return NoPlayableSourceReason.NOT_CONVERTED
+  }
+  return null
 }
 
 /** A subtitle track row and its signed stream URL as a CinemaService SubtitleTrack. */
@@ -380,14 +417,52 @@ export function supportsHlsContainer(
   )
 }
 
+/** The video codec an RFC 6381 codec string names, undefined for audio or an unknown entry. */
+export function videoCodecName(
+  codec: string | null | undefined,
+): 'h264' | 'hevc' | 'av1' | undefined {
+  return codec ? SAMPLE_ENTRY_TO_VIDEO_CODEC[codec.split('.')[0]!] : undefined
+}
+
+/** The Dolby Vision profile a codec string such as dvh1.05.06 names, null for any other video. */
+export function dolbyVisionProfile(
+  codec: string | null | undefined,
+): number | null {
+  const [entry, profile] = codec?.split('.') ?? []
+  return (entry === 'dvh1' || entry === 'dvhe') && profile
+    ? Number(profile)
+    : null
+}
+
+/** What a player decodes and displays, as the ladder rules read it. */
+export function playerProfileFromWire(
+  capabilities: PlaybackCapabilities,
+): PlayerProfile {
+  return {
+    videoCodecs: capabilities.videoCodecs.map((codec) => codec.toLowerCase()),
+    hdr: capabilities.hdr,
+    dolbyVision: capabilities.dolbyVision,
+    surround: capabilities.audioCodecs.some((codec) =>
+      SURROUND_AUDIO_CODECS.includes(codec.toLowerCase()),
+    ),
+  }
+}
+
+/** The highest tier a client asks for, null for Auto. */
+export function qualityCapFromWire(tier: QualityTier): QualityCap {
+  return QUALITY_TIER_FROM_WIRE[tier] ?? null
+}
+
+export function qualityTierToWire(tier: QualityTierValue): QualityTier {
+  return QUALITY_TIER_TO_WIRE[tier]
+}
+
 /** True when the capabilities list the video codec an RFC 6381 codec string names. */
 export function supportsVideoCodec(
   capabilities: PlaybackCapabilities | undefined,
   codec: string | null | undefined,
 ): boolean {
-  const name = codec
-    ? SAMPLE_ENTRY_TO_VIDEO_CODEC[codec.split('.')[0]!]
-    : undefined
+  const name = videoCodecName(codec)
   return (
     name !== undefined &&
     (capabilities?.videoCodecs.some(

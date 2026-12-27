@@ -37,9 +37,15 @@ const RPCPrefix = "/api/rpc"
 // Header that carries the API key on every API call.
 const APIKeyHeader = "x-api-key"
 
-// Temp disk. A job reserves this many times its source size, since the source, its MP4, its HLS
-// pieces, and room for one extra copy sit on disk together until conversion ends.
-const ConversionSpaceFactor = 4
+// ConversionRuleVersion names the conversion rule files are made with, reported at finish. The
+// API downloads files made by an older rule again, so bump it, and CONVERSION_RULE_VERSION in
+// apps/api/src/services/cinema-sources/constants.ts, whenever the rule changes what is stored.
+const ConversionRuleVersion = 1
+
+// Temp disk. A job reserves this many times its source size, since the source and its HLS pieces
+// sit on disk together until conversion ends. The video piece is a copy of the source's, or an
+// encode that is rarely larger, and the floor takes what an encode adds beyond that.
+const ConversionSpaceFactor = 2
 
 // How often a job waiting for scratch space checks the disk again, so space freed outside
 // the downloader wakes it.
@@ -58,6 +64,8 @@ const (
 	// Used when a link's path gives no usable file name.
 	DefaultSourceName = "video"
 	ConvertedExt      = ".mp4"
+	// Longest file name the API takes, MAX_FILENAME_LENGTH in apps/api/src/lib/constants.ts.
+	MaxFilenameLength = 255
 )
 
 // HTTPS fetching.
@@ -105,18 +113,40 @@ var BlockedGlobalIPv6Subnets = []string{
 	"3fff::/20",
 }
 
-// Conversion rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
+// Conversion rule: which streams are copied as they are.
 var (
 	// Video codecs current browsers play from MP4 without re-encoding.
 	BrowserVideoCodecs = []string{"h264", "hevc", "av1"}
 	// 10-bit H.264 decodes in almost no browser, so only these pixel formats are copied as-is.
 	BrowserH264PixelFormats = []string{"yuv420p", "yuvj420p"}
-	BrowserAudioCodecs      = []string{"aac", "mp3"}
-	// Audio codecs copied as-is into an HLS audio piece. The rest, MP3 included, become AAC.
+	// Audio codecs copied as-is into an HLS audio piece with no fallback. MP3 and anything the
+	// surround rule below does not keep become AAC.
 	HLSAudioCopyCodecs = []string{"aac"}
 )
 
-// Subtitle rule, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal.
+// Surround rule for HLS audio pieces, which keeps surround and Atmos. Each track kept as Dolby
+// audio also gets an AAC fallback for players that cannot decode it.
+var (
+	// Copied as-is, Atmos included.
+	HLSSurroundCopyCodecs = []string{"eac3", "ac3"}
+	// Lossless and DTS surround, which Apple players do not decode, become E-AC-3. ffprobe names
+	// DTS-HD as dts too.
+	HLSSurroundEncodeCodecs = []string{"truehd", "dts"}
+)
+
+// Settings for surround audio re-encoded to E-AC-3.
+const (
+	// A TrueHD track is dropped when its language already has a non-commentary copied surround
+	// track of at least this many channels, the 5.1 it would become.
+	TrueHDCodec                = "truehd"
+	TrueHDCompanionMinChannels = 6
+	// Codec name ffprobe gives the E-AC-3 encoder's output.
+	EncodedSurroundCodec = "eac3"
+	EAC3Bitrate          = "640k"
+	EAC3MaxChannels      = 6
+)
+
+// Subtitle rule: which tracks and loose files are converted to WebVTT.
 var (
 	// Subtitle codecs ffmpeg can turn into WebVTT. Picture formats need OCR instead.
 	TextSubtitleCodecs = []string{"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
@@ -124,9 +154,9 @@ var (
 	SubtitleExtensions = []string{".srt", ".ass", ".ssa", ".vtt"}
 )
 
-// Picture subtitles read as text with OCR, kept apart from TextSubtitleCodecs, which a test pins
-// to the ingest tool: DVD and Blu-ray pictures. OCR runs for English tracks alone, since the
-// image ships only Tesseract's English data, and only when no full English text track exists.
+// Picture subtitles read as text with OCR, kept apart from TextSubtitleCodecs since ffmpeg
+// cannot turn them into WebVTT: DVD and Blu-ray pictures. OCR runs for English tracks alone, since
+// the image ships only Tesseract's English data, and only when no full English text track exists.
 var OCRSubtitleCodecs = []string{DVDSubtitleCodec, PGSSubtitleCodec}
 
 const (
@@ -151,14 +181,14 @@ const (
 	SidecarDirName = "sidecars"
 )
 
-// HLS pieces, ported from apps/cinema/ingest/src/constants.ts. A test keeps them equal. Every
-// file gets a video-only copy and one audio copy per track.
+// HLS pieces. Every file gets a video-only copy and one audio copy per track.
 const (
 	// Video copies split on keyframes, into fragments of at least VideoMinFragDurationUS.
 	FragmentedMP4Movflags  = "+frag_keyframe+empty_moov+default_base_moof"
 	VideoMinFragDurationUS = "2000000"
-	// Audio has no keyframes, so audio copies split every few seconds instead.
-	AudioFragmentedMP4Movflags = "+empty_moov+default_base_moof"
+	// Audio has no keyframes, so audio copies split every few seconds instead. The moov waits
+	// for the first fragment, since ffmpeg writes E-AC-3 and AC-3 headers only from their packets.
+	AudioFragmentedMP4Movflags = "+empty_moov+delay_moov+default_base_moof"
 	AudioFragDurationUS        = "4000000"
 	// Holds a job's HLS copies until they are uploaded.
 	HLSDirName = "hls"
@@ -166,8 +196,7 @@ const (
 
 // Settings for streams that must be re-encoded.
 const (
-	// Codec names ffprobe gives the encoders' output.
-	EncodedVideoCodec = "h264"
+	// Codec name ffprobe gives the AAC encoder's output.
 	EncodedAudioCodec = "aac"
 	H264Preset        = "veryfast"
 	H264CRF           = "20"
@@ -178,6 +207,8 @@ const (
 	AACMaxChannels     = 6
 	// Channels assumed when ffprobe does not report them.
 	DefaultAudioChannels = 2
+	// Conversions that encode video at once. One already takes most of the NAS's CPU and memory.
+	HeavyConversions = 1
 	// Keep this much of ffmpeg's error output to explain a failed conversion.
 	FFmpegStderrTailBytes = 2000
 	FFmpegBinary          = "ffmpeg"
@@ -239,7 +270,7 @@ const (
 	RelayTokenParam = "token"
 )
 
-// Play now and Wait for quality relay.
+// Play now relay.
 const (
 	// The relay keeps a job's file this long after the job finishes or is cancelled, the life
 	// of a relay link, then deletes it.
@@ -256,11 +287,6 @@ const (
 	PlayNowRestPollInterval = 100 * time.Millisecond
 	// How often the relay checks whether a job's start is on disk.
 	RelayPollInterval = 200 * time.Millisecond
-	// A Wait for quality job measures its download rate over this window before it serves.
-	RelayRateWindow = 30 * time.Second
-	// A Wait for quality job serves once the time left to download, times this margin, is
-	// under the file's duration, so playback should never catch up with the download.
-	RelayStayAheadMargin = 1.25
 	// Bounds request headers, so idle connections cannot pile up. Bodies stream with no limit.
 	RelayReadHeaderTimeout = 10 * time.Second
 	// Paths under /v1/jobs/<job id>/.

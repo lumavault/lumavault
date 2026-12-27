@@ -15,14 +15,16 @@ final class TVPlayerHostController {
     let player: AVPlayer
     let controller: AVPlayerViewController
 
-    private let subtitles: SubtitleOverlayController
     private let audio = AudioTrackSelector()
+    private let subtitles = SubtitleTrackSelector()
     private weak var coordinator: CinemaPlayerCoordinator?
     private var loadedGeneration: Int?
     private var loadedTitleKey: String?
     private var playsWhenReady = true
     private var isTornDown = false
     private var itemStatusObservation: NSKeyValueObservation?
+    private var pictureSizeObservation: NSKeyValueObservation?
+    private var shownAutoLabel = ""
     private var timeControlObservation: NSKeyValueObservation?
     private nonisolated(unsafe) var timeObserver: Any?
     private nonisolated(unsafe) var endObserver: NSObjectProtocol?
@@ -50,7 +52,6 @@ final class TVPlayerHostController {
         self.coordinator = coordinator
         self.player = AVPlayer()
         self.controller = AVPlayerViewController()
-        self.subtitles = SubtitleOverlayController(player: player, controller: controller)
 
         configureAudioSession()
         controller.player = player
@@ -64,27 +65,32 @@ final class TVPlayerHostController {
         guard !isTornDown, loadedGeneration != stream.generation else { return }
         loadedGeneration = stream.generation
         // A swap to another copy keeps the viewer's play or pause, and holds the new item still
-        // until it has sought to where the old one was.
-        playsWhenReady = stream.continuesPlayback ? player.rate != 0 : true
+        // until it has sought to where the old one was. A swap during that wait keeps waiting to play.
+        playsWhenReady = stream.continuesPlayback ? player.rate != 0 || playsWhenReady : true
         if stream.continuesPlayback {
             player.pause()
         }
         coordinator?.replaceTarget(stream.target)
 
-        let item = AVPlayerItem(url: stream.url)
+        // The stream URL has no file extension, so tell AVPlayer the type the server reported.
+        var assetOptions: [String: Any] = [:]
+        if !stream.mimeType.isEmpty {
+            assetOptions[AVURLAssetOverrideMIMETypeKey] = stream.mimeType
+        }
+        let asset = AVURLAsset(url: stream.url, options: assetOptions.isEmpty ? nil : assetOptions)
+        PlaybackFailureLog.recordLoad(url: stream.url, mimeType: stream.mimeType)
+        let item = AVPlayerItem(asset: asset)
         item.externalMetadata = Self.makeExternalMetadata(
             title: stream.title,
             subtitle: stream.subtitle,
             artworkData: nil
         )
-        observeItem(item, stream: stream)
-        player.replaceCurrentItem(with: item)
-        subtitles.setTracks(
-            stream.subtitleTracks,
-            audioLanguage: audio.expectedLanguage(for: stream),
-            sameTitle: loadedTitleKey == stream.titleKey
-        )
+        let sameTitle = loadedTitleKey == stream.titleKey
         loadedTitleKey = stream.titleKey
+        subtitles.detach()
+        observeItem(item, stream: stream, sameTitle: sameTitle)
+        player.replaceCurrentItem(with: item)
+        showQualityMenu(for: stream)
 
         artworkTask?.cancel()
         if !stream.artworkURL.isEmpty {
@@ -102,6 +108,40 @@ final class TVPlayerHostController {
                 )
             }
         }
+    }
+
+    // Auto and the title's own qualities, beside the system's audio and subtitle menus.
+    private func showQualityMenu(for stream: ActivePlaybackStream) {
+        guard !stream.qualities.isEmpty else {
+            controller.transportBarCustomMenuItems = []
+            return
+        }
+        let checked = model.qualityCap.cap.effective(among: stream.qualities)
+        shownAutoLabel = currentAutoLabel
+        let actions = ([.auto] + stream.qualities).map { cap in
+            UIAction(title: cap == .auto ? shownAutoLabel : cap.label, state: cap == checked ? .on : .off) { [weak self] _ in
+                // The checked row may stand for a higher saved choice, which picking it keeps.
+                guard let self, cap != checked else { return }
+                self.model.qualityCap.cap = cap
+                self.showQualityMenu(for: stream)
+                Task { await self.model.reloadForQualityCap() }
+            }
+        }
+        controller.transportBarCustomMenuItems = [
+            UIMenu(
+                title: "Quality",
+                image: UIImage(systemName: "slider.horizontal.3"),
+                options: .singleSelection,
+                children: actions
+            ),
+        ]
+    }
+
+    private var currentAutoLabel: String {
+        QualityCap.autoLabel(
+            choice: model.qualityCap.cap,
+            pictureSize: player.currentItem?.presentationSize ?? .zero
+        )
     }
 
     func syncCountdownTimer(active: Bool) {
@@ -139,13 +179,15 @@ final class TVPlayerHostController {
 
         await model.handleDismiss()
 
-        subtitles.teardown()
+        subtitles.reset()
         audio.reset()
         loadedTitleKey = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
+        pictureSizeObservation?.invalidate()
+        pictureSizeObservation = nil
         timeControlObservation?.invalidate()
         timeControlObservation = nil
 
@@ -196,9 +238,10 @@ final class TVPlayerHostController {
         }
     }
 
-    private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream) {
+    private func observeItem(_ item: AVPlayerItem, stream: ActivePlaybackStream, sameTitle: Bool) {
         let generation = stream.generation
         itemStatusObservation?.invalidate()
+        pictureSizeObservation?.invalidate()
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
@@ -218,7 +261,10 @@ final class TVPlayerHostController {
                     guard !self.isTornDown, self.loadedGeneration == generation, self.player.currentItem != nil else {
                         return
                     }
-                    self.subtitles.audioLanguageChanged(audioLanguage)
+                    await self.subtitles.start(on: playingItem, audioLanguage: audioLanguage, sameTitle: sameTitle)
+                    guard !self.isTornDown, self.loadedGeneration == generation, self.player.currentItem != nil else {
+                        return
+                    }
                     let durationMs = Self.milliseconds(from: duration)
                     let seekMs = self.model.prepareInitialSeekOnReady(durationMs: durationMs)
                     if seekMs > 0 {
@@ -231,6 +277,7 @@ final class TVPlayerHostController {
                     let actualMs = Self.milliseconds(from: self.player.currentTime())
                     self.model.markReadyAfterSeek(positionMs: actualMs, durationMs: durationMs)
                     if self.playsWhenReady {
+                        self.playsWhenReady = false
                         self.player.play()
                     }
 
@@ -242,6 +289,15 @@ final class TVPlayerHostController {
                 @unknown default:
                     break
                 }
+            }
+        }
+
+        // Auto switches between copies of different sizes mid-film.
+        pictureSizeObservation = Self.observePictureSize(item) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isTornDown, self.loadedGeneration == generation,
+                      self.currentAutoLabel != self.shownAutoLabel else { return }
+                self.showQualityMenu(for: stream)
             }
         }
 
@@ -312,8 +368,18 @@ final class TVPlayerHostController {
         onChange: @escaping @Sendable (AVPlayerItem.Status, CMTime, Bool) -> Void
     ) -> NSKeyValueObservation {
         item.observe(\.status, options: [.new]) { observedItem, _ in
+            if observedItem.status == .failed {
+                PlaybackFailureLog.record(item: observedItem, error: observedItem.error)
+            }
             onChange(observedItem.status, observedItem.duration, isDecodeFailure(observedItem.error))
         }
+    }
+
+    private nonisolated static func observePictureSize(
+        _ item: AVPlayerItem,
+        onChange: @escaping @Sendable () -> Void
+    ) -> NSKeyValueObservation {
+        item.observe(\.presentationSize, options: []) { _, _ in onChange() }
     }
 
     private nonisolated static func addPeriodicTimeObserver(
@@ -349,6 +415,9 @@ final class TVPlayerHostController {
             queue: .main
         ) { notification in
             let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            if let item = notification.object as? AVPlayerItem {
+                PlaybackFailureLog.record(item: item, error: error)
+            }
             onFailure(isDecodeFailure(error))
         }
     }

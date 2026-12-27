@@ -8,6 +8,8 @@ export interface SampleEntryInfo {
   width: number | null
   height: number | null
   videoRange: VideoRangeValue | null
+  // E-AC-3 whose header marks Dolby Atmos (joint object coding).
+  atmos: boolean
 }
 
 export interface ChildBox {
@@ -38,6 +40,16 @@ const AUDIO_ENTRIES = new Set(['mp4a', 'ec-3', 'ac-3', 'Opus', 'fLaC'])
 // ISO/IEC 23001-8 transfer characteristics that mark HDR.
 const TRANSFER_PQ = 16
 const TRANSFER_HLG = 18
+
+// Field widths in bits of a dec3 box (ETSI TS 102 366 annex F), up to the Atmos flag.
+const DEC3_DATA_RATE_BITS = 13
+const DEC3_NUM_IND_SUB_BITS = 3
+// fscod through the reserved bits before num_dep_sub, per independent substream.
+const DEC3_SUBSTREAM_FIELDS_BITS = 19
+const DEC3_NUM_DEP_SUB_BITS = 4
+const DEC3_CHAN_LOC_BITS = 9
+const DEC3_NO_CHAN_LOC_BITS = 1
+const DEC3_EXTENSION_RESERVED_BITS = 7
 
 // MPEG-4 object type indications in esds.
 const OTI_MPEG4_AUDIO = 0x40
@@ -229,22 +241,51 @@ function describeVideo(type: string, entry: Uint8Array): SampleEntryInfo {
     width: width > 0 ? width : null,
     height: height > 0 ? height : null,
     videoRange: videoRange ?? 'sdr',
+    atmos: false,
   }
 }
 
+// Reads whether a dec3 body (ETSI TS 102 366 annex F) marks Atmos: after the independent
+// substreams, flag_ec3_extension_type_a is set for joint object coding. Each substream ends with
+// a channel location when it has dependent substreams, or one reserved bit if not.
+function eac3Atmos(dec3: Uint8Array): boolean {
+  let bit = 0
+  const read = (n: number): number => {
+    let value = 0
+    for (let i = 0; i < n; i++, bit++) {
+      const byte = dec3[bit >> 3]
+      if (byte === undefined) return -1
+      value = (value << 1) | ((byte >> (7 - (bit & 7))) & 1)
+    }
+    return value
+  }
+  read(DEC3_DATA_RATE_BITS)
+  const independent = read(DEC3_NUM_IND_SUB_BITS) + 1
+  for (let i = 0; i < independent; i++) {
+    read(DEC3_SUBSTREAM_FIELDS_BITS)
+    const dependent = read(DEC3_NUM_DEP_SUB_BITS)
+    read(dependent > 0 ? DEC3_CHAN_LOC_BITS : DEC3_NO_CHAN_LOC_BITS)
+  }
+  read(DEC3_EXTENSION_RESERVED_BITS)
+  return read(1) === 1
+}
+
 function describeAudio(type: string, entry: Uint8Array): SampleEntryInfo {
+  const version = entry.byteLength >= 18 ? view(entry).getUint16(16, false) : 0
+  const fields =
+    AUDIO_ENTRY_FIELDS_BYTES[version] ?? AUDIO_ENTRY_FIELDS_BYTES[0]!
+  const children = childBoxes(entry, SAMPLE_ENTRY_HEADER_BYTES + fields)
   let codec: string | null = type
+  let atmos = false
   if (type === 'mp4a') {
-    const version =
-      entry.byteLength >= 18 ? view(entry).getUint16(16, false) : 0
-    const fields =
-      AUDIO_ENTRY_FIELDS_BYTES[version] ?? AUDIO_ENTRY_FIELDS_BYTES[0]!
-    const esds = childBoxes(entry, SAMPLE_ENTRY_HEADER_BYTES + fields).find(
-      (box) => box.type === 'esds',
-    )
+    const esds = children.find((box) => box.type === 'esds')
     codec = esds ? mp4aCodec(esds.body) : null
   }
-  return { codec, width: null, height: null, videoRange: null }
+  if (type === 'ec-3') {
+    const dec3 = children.find((box) => box.type === 'dec3')
+    atmos = dec3 ? eac3Atmos(dec3.body) : false
+  }
+  return { codec, width: null, height: null, videoRange: null, atmos }
 }
 
 /** Describes a whole sample entry box (header included) of the given fourcc. */
@@ -254,5 +295,11 @@ export function describeSampleEntry(
 ): SampleEntryInfo {
   if (VIDEO_ENTRIES.has(type)) return describeVideo(type, entry)
   if (AUDIO_ENTRIES.has(type)) return describeAudio(type, entry)
-  return { codec: null, width: null, height: null, videoRange: null }
+  return {
+    codec: null,
+    width: null,
+    height: null,
+    videoRange: null,
+    atmos: false,
+  }
 }

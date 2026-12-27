@@ -16,7 +16,10 @@ import (
 const (
 	stepConnecting  = "step:DOWNLOAD_STEP_CONNECTING"
 	stepDownloading = "step:DOWNLOAD_STEP_DOWNLOADING"
+	stepWaitingConv = "step:DOWNLOAD_STEP_WAITING_FOR_CONVERSION"
 	stepConverting  = "step:DOWNLOAD_STEP_CONVERTING"
+	stepAudio       = "step:DOWNLOAD_STEP_CONVERTING_AUDIO"
+	stepSubtitles   = "step:DOWNLOAD_STEP_EXTRACTING_SUBTITLES"
 	stepSaving      = "step:DOWNLOAD_STEP_SAVING"
 	stepPreparing   = "step:DOWNLOAD_STEP_PREPARING_PLAYBACK"
 )
@@ -41,7 +44,8 @@ func (g gatedFetcher) Fetch(ctx context.Context, task *cinemav1.DownloadTask, di
 	return g.local.Fetch(ctx, task, dir, space, report)
 }
 
-// gatedConverter converts once the API has seen the converting step.
+// gatedConverter takes its slot once the API has seen the job wait for one, and moves past each
+// stage once the API has seen its step.
 type gatedConverter struct {
 	copyConverter
 	t     *testing.T
@@ -49,9 +53,26 @@ type gatedConverter struct {
 	jobID string
 }
 
-func (g gatedConverter) Convert(ctx context.Context, src, dst, hlsDir, language string) (convert.HLS, error) {
-	waitFor(g.t, "the converting step", func() bool { return g.api.sawStep(g.jobID, cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING) })
-	return g.copyConverter.Convert(ctx, src, dst, hlsDir, language)
+func (g gatedConverter) Convert(ctx context.Context, src, dir, language string) (convert.HLS, error) {
+	g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_WAITING_FOR_CONVERSION)
+	staged := convert.WithStages(ctx, func(s convert.Stage) {
+		convert.EnterStage(ctx, s)
+		if s == convert.StageEncoding {
+			g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING)
+		} else {
+			g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_CONVERTING_AUDIO)
+		}
+	})
+	return g.copyConverter.Convert(staged, src, dir, language)
+}
+
+func (g gatedConverter) Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error) {
+	g.waitStep(cinemav1.DownloadStep_DOWNLOAD_STEP_EXTRACTING_SUBTITLES)
+	return g.copyConverter.Subtitles(ctx, src, dir)
+}
+
+func (g gatedConverter) waitStep(step cinemav1.DownloadStep) {
+	waitFor(g.t, step.String(), func() bool { return g.api.sawStep(g.jobID, step) })
 }
 
 // gateSaving holds the upload until the API has seen the saving step.
@@ -71,7 +92,7 @@ func TestWhenReadyJobReportsStepsInOrder(t *testing.T) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 
-	if got, want := api.events["job-1"], []string{stepConnecting, stepDownloading, stepConverting, stepSaving}; !slices.Equal(got, want) {
+	if got, want := api.events["job-1"], []string{stepConnecting, stepDownloading, stepWaitingConv, stepConverting, stepAudio, stepSubtitles, stepSaving}; !slices.Equal(got, want) {
 		t.Errorf("steps = %v, want %v", got, want)
 	}
 	if got := api.choices["job-1"]; len(got) != 1 || got[0].GetCandidateIndex() != 0 || got[0].GetReason() != cinemav1.FileChoiceReason_FILE_CHOICE_REASON_LARGEST_VIDEO {
@@ -120,7 +141,7 @@ func TestPlayNowJobReportsStepsInOrder(t *testing.T) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 
-	want := []string{stepConnecting, stepDownloading, stepPreparing, stepDownloading, stepConverting, stepSaving}
+	want := []string{stepConnecting, stepDownloading, stepPreparing, stepDownloading, stepWaitingConv, stepConverting, stepAudio, stepSubtitles, stepSaving}
 	if got := api.events["job-1"]; !slices.Equal(got, want) {
 		t.Errorf("steps = %v, want %v", got, want)
 	}
@@ -141,7 +162,7 @@ func TestPlayNowRaceReportsStepsInOrder(t *testing.T) {
 	defer api.mu.Unlock()
 
 	// The race stays connecting until it has a winner.
-	if got, want := api.events["job-1"], []string{stepConnecting, "winner", stepDownloading, stepConverting, stepSaving}; !slices.Equal(got, want) {
+	if got, want := api.events["job-1"], []string{stepConnecting, "winner", stepDownloading, stepWaitingConv, stepConverting, stepAudio, stepSubtitles, stepSaving}; !slices.Equal(got, want) {
 		t.Errorf("events = %v, want %v", got, want)
 	}
 }
@@ -184,7 +205,8 @@ func TestRaceReportsStatsForEveryRacer(t *testing.T) {
 // failingConverter fails every conversion.
 type failingConverter struct{ copyConverter }
 
-func (failingConverter) Convert(context.Context, string, string, string, string) (convert.HLS, error) {
+func (failingConverter) Convert(ctx context.Context, _, _, _ string) (convert.HLS, error) {
+	convert.EnterStage(ctx, convert.StageEncoding)
 	return convert.HLS{}, errors.New("bad video")
 }
 

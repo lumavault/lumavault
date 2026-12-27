@@ -196,19 +196,38 @@ export async function getMoviesNeedingArt(
   }))
 }
 
-/** A movie's TMDB ID and stored original language, or null when the movie does not exist. */
-export async function getMovieLanguageById(
+/** Stored original languages keyed by TMDB ID, for only the given movies that have one. */
+export async function getMovieLanguagesByTmdbIds(
   db: DbOrTx,
-  movieId: string,
-): Promise<{ tmdbId: number; originalLanguage: string | null } | null> {
-  const [row] = await db
+  tmdbIds: number[],
+): Promise<Map<number, string>> {
+  if (tmdbIds.length === 0) {
+    return new Map()
+  }
+  const rows = await db
     .select({
       tmdbId: cinemaMovies.tmdbId,
       originalLanguage: cinemaMovies.originalLanguage,
     })
     .from(cinemaMovies)
+    .where(inArray(cinemaMovies.tmdbId, tmdbIds))
+  return new Map(
+    rows.flatMap((row) =>
+      row.originalLanguage ? [[row.tmdbId, row.originalLanguage]] : [],
+    ),
+  )
+}
+
+/** A movie's original language, or null when it has none or the movie does not exist. */
+export async function getMovieOriginalLanguage(
+  db: DbOrTx,
+  movieId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ originalLanguage: cinemaMovies.originalLanguage })
+    .from(cinemaMovies)
     .where(eq(cinemaMovies.id, uuid(movieId)))
     .limit(1)
     .catch(noRowsOnBadUuid)
-  return row ?? null
+  return row?.originalLanguage ?? null
 }

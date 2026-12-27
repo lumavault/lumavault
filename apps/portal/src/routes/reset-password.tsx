@@ -6,6 +6,7 @@ import { ResetPasswordForm } from '#/components/auth/reset-password-form'
 interface ResetPasswordSearch {
   token?: string
   error?: string
+  returnTo?: string
 }
 
 function ResetPasswordPage() {
@@ -21,10 +22,11 @@ function ResetPasswordPage() {
       <ResetPasswordForm
         token={search.token}
         urlError={urlError}
+        returnTo={search.returnTo}
         onSuccess={() =>
           router.navigate({
             to: '/login',
-            search: { notice: 'password-reset' },
+            search: { notice: 'password-reset', returnTo: search.returnTo },
             replace: true,
           })
         }
@@ -37,6 +39,7 @@ export const Route = createFileRoute('/reset-password')({
   validateSearch: (search: Record<string, unknown>): ResetPasswordSearch => ({
     token: typeof search.token === 'string' ? search.token : undefined,
     error: typeof search.error === 'string' ? search.error : undefined,
+    returnTo: typeof search.returnTo === 'string' ? search.returnTo : undefined,
   }),
   component: ResetPasswordPage,
 })

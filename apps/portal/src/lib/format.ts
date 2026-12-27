@@ -1,4 +1,5 @@
 import { ConnectError } from '@connectrpc/connect'
+import { formatMinutes } from '@lumavault/ui/lib/format-speed'
 
 export function rpcErrorMessage(
   err: unknown,
@@ -53,18 +54,29 @@ export function formatDateTime(
   })
 }
 
+/**
+ * A duration in the largest units that read well: 850 ms, 8.5 s, 45 s, 14 min 5 s, then hours
+ * and whole minutes from one hour up, such as 2 h 14 min.
+ */
 export function formatDurationMs(ms: bigint | number): string {
   const value = Number(ms)
   if (value < 1000) {
-    return `${value} ms`
+    return `${Math.round(value)} ms`
   }
   const seconds = value / 1000
-  if (seconds < 60) {
-    return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`
+  if (seconds < 10) {
+    return `${seconds.toFixed(1)} s`
   }
-  const minutes = Math.floor(seconds / 60)
-  const remSeconds = Math.round(seconds % 60)
-  return `${minutes}m ${remSeconds}s`
+  const total = Math.round(seconds)
+  if (total < 60) {
+    return `${total} s`
+  }
+  if (total < 3600) {
+    const rest = total % 60
+    const minutes = Math.floor(total / 60)
+    return rest === 0 ? `${minutes} min` : `${minutes} min ${rest} s`
+  }
+  return formatMinutes(Math.round(total / 60))
 }
 
 /** Two letters for an avatar fallback, from the name or else the email. */

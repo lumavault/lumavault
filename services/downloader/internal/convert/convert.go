@@ -1,7 +1,6 @@
-// Package convert turns a downloaded video into the standard file, a faststart MP4 that
-// browsers play, and its HLS pieces. It ports the ingest conversion rule from
-// apps/cinema/ingest/src/ffmpeg.ts, copying video and audio that browsers already play and
-// re-encoding the rest to H.264 and AAC.
+// Package convert turns a downloaded video into its HLS pieces, a video-only fragmented MP4 and
+// one audio-only fragmented MP4 per track. It copies video that browsers already play and
+// re-encodes the rest to H.264.
 package convert
 
 import (
@@ -10,19 +9,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
+	"github.com/lumavault/lumavault/services/downloader/internal/gpu"
 )
 
 // ErrNoVideo marks a file with no video stream to convert.
 var ErrNoVideo = errors.New("file has no video stream")
+
+// ErrNoAudio marks a file with no audio track. The API refuses such a file, so it fails before
+// any ffmpeg run.
+var ErrNoAudio = errors.New("file has no audio track")
 
 // Stream is one probed stream, with the fields the conversion rule needs.
 type Stream struct {
@@ -39,64 +45,30 @@ type Stream struct {
 	Title   string
 	Default bool
 	Forced  bool
+	// Comment marks a commentary track by its flag.
+	Comment bool
+	// DolbyVisionProfile is zero for video without Dolby Vision.
+	DolbyVisionProfile int
 }
 
-// Converter runs ffmpeg with a cap on conversions at once, since re-encoding is the CPU-heavy
-// step. Every job, whatever its source, shares one Converter.
+// Converter runs ffmpeg with a cap on conversions at once. Conversions that copy the video wait
+// in the light lane and those that encode it in the heavy lane, so a copy never waits for the slot
+// of an encode, which can take hours. Every job, whatever its source, shares one Converter.
 type Converter struct {
-	slots  chan struct{}
 	limits limits
+	light  lane
+	heavy  lane
 
-	mu sync.Mutex
-	// waiting holds when each conversion still waiting for a slot started to wait.
-	waiting map[*time.Time]struct{}
+	// gpu says which GPU features the copies may use, none unless WithGPU sets them.
+	gpuMu sync.Mutex
+	gpu   gpu.Support
+	log   *slog.Logger
 }
 
-// Queue is how many conversions run and wait for a slot, and how long the one waiting longest
-// has waited.
-type Queue struct {
-	Running    int
-	Waiting    int
-	OldestWait time.Duration
-}
-
-// New returns a Converter that runs at most n conversions at once.
-func New(n int) *Converter {
-	return &Converter{slots: make(chan struct{}, n), limits: defaultLimits, waiting: map[*time.Time]struct{}{}}
-}
-
-// Queue reads the conversion queue now.
-func (c *Converter) Queue() Queue {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	q := Queue{Running: len(c.slots), Waiting: len(c.waiting)}
-	for since := range c.waiting {
-		q.OldestWait = max(q.OldestWait, time.Since(*since))
-	}
-	return q
-}
-
-// acquire takes a conversion slot, counting the conversion as waiting while none is free.
-func (c *Converter) acquire(ctx context.Context) error {
-	select {
-	case c.slots <- struct{}{}:
-		return nil
-	default:
-	}
-	since := time.Now()
-	c.mu.Lock()
-	c.waiting[&since] = struct{}{}
-	c.mu.Unlock()
-	var err error
-	select {
-	case c.slots <- struct{}{}:
-	case <-ctx.Done():
-		err = context.Cause(ctx)
-	}
-	c.mu.Lock()
-	delete(c.waiting, &since)
-	c.mu.Unlock()
-	return err
+// New returns a Converter that runs at most light conversions that copy the video at once,
+// beside at most one that encodes it.
+func New(light int) *Converter {
+	return &Converter{limits: defaultLimits, light: lane{size: light}, heavy: lane{size: constants.HeavyConversions}}
 }
 
 // CheckTools reports an error when ffmpeg or ffprobe is not on PATH.
@@ -109,33 +81,45 @@ func CheckTools() error {
 	return nil
 }
 
-// Convert waits for a free slot and, holding it, writes src to dst as the standard MP4 with the
-// audio track in language, an ISO 639-1 code or empty, first, then writes its HLS pieces to
-// hlsDir. The video piece is copied from the MP4, so video is encoded at most once, and the
-// audio pieces are taken from src, which must still be on disk.
-func (c *Converter) Convert(ctx context.Context, src, dst, hlsDir, language string) (HLS, error) {
-	if err := c.acquire(ctx); err != nil {
-		return HLS{}, err
-	}
-	defer func() { <-c.slots }()
-
+// Convert probes src, waits for a free slot in the lane its video needs and, holding it, writes
+// the HLS pieces of src to dir: its video, encoded only when browsers cannot play it, and its
+// audio tracks, the one in language, an ISO 639-1 code or empty, first.
+func (c *Converter) Convert(ctx context.Context, src, dir, language string) (HLS, error) {
 	streams, duration, err := probe(ctx, c.limits, src)
 	if err != nil {
 		return HLS{}, err
 	}
-	args, err := Args(src, dst, streams, language)
+	video, ok := firstVideo(streams)
+	if !ok {
+		return HLS{}, ErrNoVideo
+	}
+	audio := audioOrder(streams, language)
+	if len(audio) == 0 {
+		return HLS{}, ErrNoAudio
+	}
+	l := c.laneFor(video)
+	if err := l.acquire(ctx); err != nil {
+		return HLS{}, err
+	}
+	defer l.release()
+	EnterStage(ctx, StageEncoding)
+	if err := os.MkdirAll(dir, constants.JobDirPerm); err != nil {
+		return HLS{}, err
+	}
+	out := HLS{VideoPath: filepath.Join(dir, "video"+constants.ConvertedExt), DolbyVisionProfile: video.DolbyVisionProfile}
+	progress := newRunsProgress(ctx, duration, 1)
+	w := watch{duration: duration, sizeOf: out.VideoPath, report: progress.next()}
+	err = runFFmpeg(ctx, c.limits, w, videoPieceArgs(src, video, out.VideoPath))
+	progress.end()
+	if err != nil {
+		return HLS{}, fmt.Errorf("hls video: %w", err)
+	}
+	EnterStage(ctx, StageAudio)
+	out.Tracks, err = c.audioTracks(ctx, src, dir, audio, duration)
 	if err != nil {
 		return HLS{}, err
 	}
-	if err := runFFmpeg(ctx, c.limits, watch{duration: duration, sizeOf: dst}, args); err != nil {
-		return HLS{}, err
-	}
-	video, _ := firstVideo(streams)
-	codec := constants.EncodedVideoCodec
-	if CanCopyVideo(video) {
-		codec = video.Codec
-	}
-	return c.hls(ctx, src, dst, hlsDir, codec, audioOrder(streams, language), duration)
+	return out, nil
 }
 
 // Probe reads a media file's streams with ffprobe.
@@ -171,6 +155,9 @@ func ParseStreams(raw []byte) ([]Stream, error) {
 			Channels    int               `json:"channels"`
 			Tags        map[string]string `json:"tags"`
 			Disposition map[string]int    `json:"disposition"`
+			SideData    []struct {
+				DolbyVisionProfile int `json:"dv_profile"`
+			} `json:"side_data_list"`
 		} `json:"streams"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -197,6 +184,10 @@ func ParseStreams(raw []byte) ([]Stream, error) {
 			Title:           title,
 			Default:         s.Disposition["default"] == 1,
 			Forced:          s.Disposition["forced"] == 1,
+			Comment:         s.Disposition["comment"] == 1,
+		}
+		for _, d := range s.SideData {
+			streams[i].DolbyVisionProfile = max(streams[i].DolbyVisionProfile, d.DolbyVisionProfile)
 		}
 	}
 	return streams, nil
@@ -210,54 +201,6 @@ func CanCopyVideo(s Stream) bool {
 	return s.Codec != "h264" || slices.Contains(constants.BrowserH264PixelFormats, s.PixelFormat)
 }
 
-// Args returns ffmpeg arguments that write the first real video stream and every audio stream
-// to a faststart MP4. The first audio stream in language, when there is one, goes first, since
-// that is the track browsers play. Fonts and cover art are left out, and Subtitles writes
-// subtitles apart.
-func Args(src, dst string, streams []Stream, language string) ([]string, error) {
-	video, ok := firstVideo(streams)
-	if !ok {
-		return nil, ErrNoVideo
-	}
-	audio := audioOrder(streams, language)
-
-	args := []string{"-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:" + strconv.Itoa(video.Index)}
-	for _, a := range audio {
-		args = append(args, "-map", "0:"+strconv.Itoa(a.Index))
-	}
-	args = append(args, "-map_chapters", "0", "-sn", "-dn")
-
-	if CanCopyVideo(video) {
-		args = append(args, "-c:v", "copy")
-		// Safari and Chrome only take HEVC in MP4 under the hvc1 tag.
-		if video.Codec == "hevc" {
-			args = append(args, "-tag:v", "hvc1")
-		}
-	} else {
-		args = append(args, "-c:v", "libx264", "-preset", constants.H264Preset, "-crf", constants.H264CRF, "-pix_fmt", "yuv420p",
-			"-force_key_frames", constants.H264KeyframeExpr)
-	}
-
-	for i, a := range audio {
-		n := strconv.Itoa(i)
-		if slices.Contains(constants.BrowserAudioCodecs, a.Codec) {
-			args = append(args, "-c:a:"+n, "copy")
-			continue
-		}
-		channels, bitrate := aacSettings(a)
-		args = append(args, "-c:a:"+n, "aac", "-ac:a:"+n, strconv.Itoa(channels), "-b:a:"+n, bitrate)
-	}
-	// Browsers play the first audio track, so make sure it alone is marked default.
-	for i := range audio {
-		disposition := "0"
-		if i == 0 {
-			disposition = "default"
-		}
-		args = append(args, "-disposition:a:"+strconv.Itoa(i), disposition)
-	}
-	return append(args, "-movflags", "+faststart", "-f", "mp4", dst), nil
-}
-
 // firstVideo finds the first video stream that is not cover art.
 func firstVideo(streams []Stream) (Stream, bool) {
 	i := slices.IndexFunc(streams, func(s Stream) bool { return s.Type == "video" && !s.AttachedPicture })
@@ -267,8 +210,8 @@ func firstVideo(streams []Stream) (Stream, bool) {
 	return streams[i], true
 }
 
-// audioOrder lists the audio streams in the order the MP4 holds them: the first one in
-// language, when there is one, goes first.
+// audioOrder lists the audio streams in the order players see them: the first one in language,
+// when there is one, goes first.
 func audioOrder(streams []Stream, language string) []Stream {
 	var audio []Stream
 	for _, s := range streams {

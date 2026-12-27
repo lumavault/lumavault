@@ -12,11 +12,19 @@ public struct CinemaSeriesDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    public init(seriesID: String, client: any CinemaLibraryClient, router: CinemaRouter) {
+    // userID names the person whose downloads this page starts, on iPhone and iPad.
+    public init(seriesID: String, client: any CinemaLibraryClient, router: CinemaRouter, userID: String) {
         self.seriesID = seriesID
         self.client = client
         self.router = router
+        #if os(iOS)
+        let downloads = DownloadIndexStore(userID: userID).map {
+            DownloadStarter(client: client, engine: .shared, store: $0)
+        }
+        _viewModel = State(initialValue: SeriesDetailViewModel(seriesID: seriesID, client: client, downloads: downloads))
+        #else
         _viewModel = State(initialValue: SeriesDetailViewModel(seriesID: seriesID, client: client))
+        #endif
     }
 
     public var body: some View {
@@ -124,11 +132,8 @@ public struct CinemaSeriesDetailView: View {
                                                 EpisodeRow(
                                                     episode: episode,
                                                     isRegularWidth: isRegularWidth,
-                                                    isUpdatingWatched: viewModel.updatingEpisodeIDs.contains(episode.id),
                                                     onPlay: { router.play(.episode(id: episode.id)) },
-                                                    onToggleWatched: {
-                                                        Task { await viewModel.toggleEpisodeWatched(episodeID: episode.id) }
-                                                    }
+                                                    accessory: downloadControl(for: episode, seriesTitle: series.title)
                                                 )
                                                 if index < season.episodes.count - 1 {
                                                     Rectangle()
@@ -154,11 +159,7 @@ public struct CinemaSeriesDetailView: View {
                                         ForEach(season.episodes, id: \.id) { episode in
                                             TVEpisodeCard(
                                                 episode: episode,
-                                                isUpdatingWatched: viewModel.updatingEpisodeIDs.contains(episode.id),
-                                                onPlay: { router.play(.episode(id: episode.id)) },
-                                                onToggleWatched: {
-                                                    Task { await viewModel.toggleEpisodeWatched(episodeID: episode.id) }
-                                                }
+                                                onPlay: { router.play(.episode(id: episode.id)) }
                                             )
                                         }
                                     }
@@ -206,10 +207,49 @@ public struct CinemaSeriesDetailView: View {
         .task {
             await viewModel.loadIfNeeded()
         }
+        #if os(iOS)
+        // Waits while the player covers the page, because showing it then closes the player.
+        .downloadQualitySheet(
+            router.isPlayerPresented ? nil : viewModel.downloadQuestion,
+            title: downloadQuestionTitle,
+            onChoose: { question, quality in Task { await viewModel.answer(question, with: quality) } },
+            onClose: { viewModel.cancel($0) }
+        )
+        .task {
+            await viewModel.activateDownloads()
+        }
+        #endif
         .onChange(of: router.playbackRevision) { _, _ in
             Task { await viewModel.refresh() }
         }
     }
+
+    @ViewBuilder
+    private func downloadControl(for episode: Lumavault_Cinema_V1_Episode, seriesTitle: String) -> some View {
+        #if os(iOS)
+        if viewModel.offersDownload(episode) {
+            let code = CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber)
+            DetailDownloadButton(
+                entry: viewModel.download(for: episode),
+                isStarting: viewModel.isStartingDownload(episode),
+                size: 36,
+                name: "\(seriesTitle) \(code)",
+                onStart: { Task { await viewModel.startDownload(episode) } },
+                onPause: { viewModel.pauseDownload(episode) },
+                onResume: { Task { await viewModel.resumeDownload(episode) } },
+                onDelete: { Task { await viewModel.deleteDownload(episode) } }
+            )
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private var downloadQuestionTitle: String {
+        guard let episode = viewModel.downloadQuestion?.episode else { return headerTitle }
+        let code = CinemaFormatting.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber)
+        return "\(headerTitle) \(code)"
+    }
+    #endif
 
     private var headerTitle: String {
         if case .loaded(let series) = viewModel.state {
@@ -319,9 +359,7 @@ public struct CinemaSeriesDetailView: View {
 #if os(tvOS)
 private struct TVEpisodeCard: View {
     let episode: Lumavault_Cinema_V1_Episode
-    let isUpdatingWatched: Bool
     let onPlay: () -> Void
-    let onToggleWatched: () -> Void
 
     private let stillWidth: CGFloat = 440
     private var stillHeight: CGFloat { stillWidth * 9 / 16 }
@@ -332,10 +370,6 @@ private struct TVEpisodeCard: View {
 
     private var isWatched: Bool {
         progress?.finished == true
-    }
-
-    private var isResumable: Bool {
-        CinemaFormatting.canResume(progress)
     }
 
     private var progressFraction: Double {
@@ -386,21 +420,7 @@ private struct TVEpisodeCard: View {
                 .frame(width: stillWidth, height: stillHeight)
             }
             .buttonStyle(.card)
-            .contextMenu {
-                if episode.available {
-                    Button(action: onPlay) {
-                        Label(isResumable ? "Resume" : "Play", systemImage: "play.fill")
-                    }
-                }
-
-                Button(action: onToggleWatched) {
-                    Label(
-                        isWatched ? "Mark as Unwatched" : "Mark as Watched",
-                        systemImage: isWatched ? "circle" : "checkmark.circle"
-                    )
-                }
-                .disabled(isUpdatingWatched)
-            }
+            .cardMenu(.episode(episode, seriesID: nil))
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(episode.available ? "EPISODE \(episode.episodeNumber)" : "EPISODE \(episode.episodeNumber) • NOT AVAILABLE")
@@ -435,12 +455,18 @@ private struct TVEpisodeCard: View {
     }
 }
 #else
-private struct EpisodeRow: View {
+private struct EpisodeRow<Accessory: View>: View {
     let episode: Lumavault_Cinema_V1_Episode
     let isRegularWidth: Bool
-    let isUpdatingWatched: Bool
     let onPlay: () -> Void
-    let onToggleWatched: () -> Void
+    // Sits before the row's menu, for the Download control.
+    let accessory: Accessory
+    @Environment(CardActionsModel.self) private var actions
+
+    // The More button and a long press on the row open the same menu.
+    private var menu: CardMenuSubject {
+        .episode(episode, seriesID: nil)
+    }
 
     private var stillWidth: CGFloat {
         isRegularWidth ? 168 : 128
@@ -516,14 +542,12 @@ private struct EpisodeRow: View {
                 .buttonStyle(.plain)
                 .disabled(!episode.available)
 
+                accessory
+
                 Menu {
-                    Button(action: onToggleWatched) {
-                        Label(
-                            isWatched ? "Mark Unwatched" : "Mark Watched",
-                            systemImage: isWatched ? "arrow.uturn.backward" : "checkmark.circle"
-                        )
+                    CardMenuButtons(items: actions.items(for: menu)) { action in
+                        Task { await actions.perform(action) }
                     }
-                    .disabled(isUpdatingWatched)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.subheadline.weight(.semibold))
@@ -549,6 +573,7 @@ private struct EpisodeRow: View {
             }
         }
         .padding(.vertical, 14)
+        .cardMenu(menu)
     }
 
     private var thumbnail: some View {

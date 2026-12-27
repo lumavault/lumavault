@@ -2,7 +2,9 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   AddToMyListResponseSchema,
+  CatalogItemSchema,
   CatalogKind,
+  CrewRole,
   GenreSchema,
   GetMyListIdsResponseSchema,
   ListGenresResponseSchema,
@@ -34,7 +36,6 @@ const FIRST_PAGE = [
 ]
 const SECOND_PAGE = [makeMovie({ id: 'm-3', title: 'Sicario' })]
 const BEAR = makeSeries({ id: 's-1', tmdbId: 11, title: 'The Bear' })
-const ALL_TITLES = [...FIRST_PAGE, ...SECOND_PAGE]
 
 const GENRES = [
   create(GenreSchema, { id: 'g-drama', name: 'Drama' }),
@@ -65,7 +66,20 @@ function renderBrowse(initialPath = '/browse', genresFail = false) {
         requests.push(req)
         if (req.personId === PERSON_ID) {
           return create(ListTitlesResponseSchema, {
-            items: [movieItem(FIRST_PAGE[0]!)],
+            items: [
+              create(CatalogItemSchema, {
+                item: { case: 'movie', value: FIRST_PAGE[0]! },
+                personCredit: {
+                  cast: true,
+                  character: 'Louise Banks',
+                  crewRoles: [CrewRole.DIRECTOR],
+                },
+              }),
+              create(CatalogItemSchema, {
+                item: { case: 'series', value: BEAR },
+                personCredit: { cast: true },
+              }),
+            ],
             person: create(PersonSchema, { id: PERSON_ID, name: 'Amy Adams' }),
           })
         }
@@ -73,13 +87,6 @@ function renderBrowse(initialPath = '/browse', genresFail = false) {
         if (req.genreId === 'g-drama') {
           return create(ListTitlesResponseSchema, {
             items: req.kind === CatalogKind.MOVIE ? [] : [seriesItem(BEAR)],
-          })
-        }
-        if (req.query) {
-          return create(ListTitlesResponseSchema, {
-            items: ALL_TITLES.filter((movie) =>
-              movie.title.toLowerCase().includes(req.query.toLowerCase()),
-            ).map(movieItem),
           })
         }
         if (req.kind === CatalogKind.SERIES) {
@@ -256,6 +263,22 @@ describe('Browse page (/browse)', () => {
     expect(screen.queryByRole('button', { name: /Clear filter/ })).toBeNull()
   })
 
+  it('shows what the person did under each title, only in the person view', async () => {
+    renderBrowse(`/browse?person=${PERSON_ID}&sort=title`)
+
+    expect(
+      await screen.findByText('as Louise Banks · Director'),
+    ).toBeInTheDocument()
+    // A cast credit with no character name.
+    expect(screen.getByText('Actor')).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Clear filter: Amy Adams' }),
+    )
+    await screen.findByRole('link', { name: 'Dune' })
+    expect(screen.queryByText(/Louise Banks/)).toBeNull()
+  })
+
   it('drops a person the library does not know', async () => {
     const { history } = renderBrowse(
       '/browse?person=11111111-1111-4111-8111-111111111111&sort=title',
@@ -298,51 +321,27 @@ describe('Browse page (/browse)', () => {
     expect(history.location.search).toBe('')
   })
 
-  it('searches from the top bar with only the query, and clearing returns to the grid', async () => {
-    const { history, requests } = renderBrowse('/browse?type=movies')
+  it('sends a top-bar search to the Search page without the Browse filters', async () => {
+    const { history } = renderBrowse('/browse?type=movies')
 
     await screen.findByRole('link', { name: 'Dune' })
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
     fireEvent.change(
       await screen.findByRole('searchbox', { name: 'Search titles' }),
-      {
-        target: { value: 'dun' },
-      },
+      { target: { value: 'dun' } },
     )
 
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
-        name: 'Results for “dun”',
-      }),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(history.location.pathname).toBe('/search'))
     expect(history.location.search).toBe('?q=dun')
-    expect(requests.at(-1)).toMatchObject({
-      query: 'dun',
-      kind: CatalogKind.UNSPECIFIED,
-    })
-    expect(
-      await screen.findByRole('link', { name: 'Dune' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('link', { name: 'Arrival' }),
-    ).not.toBeInTheDocument()
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+  it('ignores a text query in the URL', async () => {
+    const { requests } = renderBrowse('/browse?q=zzz')
+
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Browse' }),
     ).toBeInTheDocument()
-    await waitFor(() =>
-      expect(screen.getByRole('link', { name: 'Arrival' })).toBeInTheDocument(),
-    )
-  })
-
-  it('links to a Discover search when a text query finds nothing', async () => {
-    renderBrowse('/browse?q=zzz')
-
-    expect(await screen.findByText('Nothing matches “zzz”')).toBeInTheDocument()
-    expect(
-      screen.getByRole('link', { name: 'Search all titles' }),
-    ).toHaveAttribute('href', '/discover?q=zzz')
+    await screen.findByRole('link', { name: 'Dune' })
+    expect(requests[0]?.query).toBe('')
   })
 })

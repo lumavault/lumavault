@@ -13,6 +13,8 @@ import {
   DownloadJobStatus,
   DownloadStep,
   FileChoiceReason,
+  QualityPreset,
+  RedownloadReason,
   RequestMode,
   RequestPriority,
   SourceTransport,
@@ -35,11 +37,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -92,7 +90,6 @@ async function queueJob(): Promise<string> {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database)
   modules = await loadModules()
   app = createApp(ctx, modules)
@@ -270,6 +267,66 @@ describe('ListDownloadJobs', () => {
     expect(jobs[0]?.step).toBe(DownloadStep.DOWNLOADING)
   })
 
+  it('says what each job is after and who asked for it', async () => {
+    const [request, redownload] = await ctx.db
+      .insert(cinemaDownloadJobs)
+      .values([
+        {
+          tmdbMovieId: 603,
+          displayTitle: 'The Matrix',
+          priority: 'high',
+          mode: 'asap',
+          audioLanguage: 'en',
+          requestedAudioLanguage: 'hi',
+          originalLanguage: 'en',
+          targetPreset: 'play_now',
+        },
+        {
+          tmdbMovieId: 604,
+          displayTitle: 'The Matrix Reloaded',
+          kind: 'redownload',
+          redownloadReason: 'missing_audio',
+          priority: 'low',
+          mode: 'when_ready',
+          targetPreset: '1080p',
+        },
+      ])
+      .returning()
+    const asked = { mode: RequestMode.ASAP, priority: RequestPriority.HIGH }
+    // The viewer asks twice and is named once, ahead of the admin who joined later.
+    await createDownloadJobEvents(ctx.db, [
+      {
+        jobId: request!.id,
+        kind: 'requested',
+        details: asked,
+        userId: viewer.id,
+      },
+      { jobId: request!.id, kind: 'joined', details: asked, userId: admin.id },
+      { jobId: request!.id, kind: 'joined', details: asked, userId: viewer.id },
+    ])
+
+    const { jobs } = await sourcesClient(admin.headers).listDownloadJobs({})
+
+    expect(jobs.find((job) => job.id === request!.id)).toMatchObject({
+      kind: DownloadJobKind.REQUEST,
+      mode: RequestMode.ASAP,
+      redownloadReason: RedownloadReason.UNSPECIFIED,
+      audioLanguage: 'en',
+      requestedAudioLanguage: 'hi',
+      originalLanguage: 'en',
+      requesterNames: ['jobs-viewer', 'jobs-admin'],
+      targetPreset: QualityPreset.QUALITY_PRESET_PLAY_NOW,
+    })
+    expect(jobs.find((job) => job.id === redownload!.id)).toMatchObject({
+      kind: DownloadJobKind.REDOWNLOAD,
+      mode: RequestMode.WHEN_READY,
+      redownloadReason: RedownloadReason.MISSING_AUDIO,
+      audioLanguage: '',
+      requesterNames: [],
+      targetPreset: QualityPreset.QUALITY_PRESET_1080P,
+    })
+  })
+
   it('lists only jobs in the asked statuses', async () => {
     const rows = await ctx.db
       .insert(cinemaDownloadJobs)
@@ -294,6 +351,32 @@ describe('ListDownloadJobs', () => {
     )
     const all = await client.listDownloadJobs({})
     expect(all.jobs).toHaveLength(3)
+  })
+
+  it('searches job titles across every page', async () => {
+    await ctx.db.insert(cinemaDownloadJobs).values(
+      ['Arrival', 'Blade Runner', 'Blade Runner 2049'].map((title, index) => ({
+        tmdbMovieId: 700 + index,
+        displayTitle: title,
+        priority: 'high' as const,
+        mode: 'when_ready' as const,
+        status: 'ready' as const,
+      })),
+    )
+    const client = sourcesClient(admin.headers)
+    const titles: string[] = []
+    let pageToken = ''
+    do {
+      const page = await client.listDownloadJobs({
+        query: 'BLADE',
+        pageSize: 1,
+        pageToken,
+      })
+      titles.push(...page.jobs.map((job) => job.displayTitle))
+      pageToken = page.nextPageToken
+    } while (pageToken)
+    expect(titles.sort()).toEqual(['Blade Runner', 'Blade Runner 2049'])
+    expect((await client.listDownloadJobs({ query: 'r_n' })).jobs).toEqual([])
   })
 
   it('fails with InvalidArgument for an unspecified status', async () => {
@@ -401,7 +484,12 @@ describe('WatchDownloadStats', () => {
   it('sends a snapshot on open, then a new report within a second', async () => {
     const jobId = crypto.randomUUID()
     const jobLease = lease()
-    liveDownloadStats.recordJob(jobId, jobLease, stats(100))
+    liveDownloadStats.recordJob(jobId, jobLease, {
+      stats: stats(100),
+      conversion: null,
+      copy: null,
+      saving: null,
+    })
     const abort = new AbortController()
     const stream = sourcesClient(admin.headers)
       .watchDownloadStats({}, { signal: abort.signal })
@@ -413,7 +501,12 @@ describe('WatchDownloadStats', () => {
       expect(job?.stats?.swarm?.connectedSeeders).toBe(4)
       expect(job?.speedHistory).toBeDefined()
 
-      liveDownloadStats.recordJob(jobId, jobLease, stats(250))
+      liveDownloadStats.recordJob(jobId, jobLease, {
+        stats: stats(250),
+        conversion: null,
+        copy: null,
+        saving: null,
+      })
       const started = Date.now()
       for (;;) {
         const next = (await stream.next()).value!

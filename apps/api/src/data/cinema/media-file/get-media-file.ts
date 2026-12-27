@@ -13,11 +13,13 @@ import {
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
 import {
   and,
   eq,
+  exists,
   ilike,
   isNotNull,
   isNull,
@@ -38,16 +40,18 @@ import type {
 
 const posterClaim = alias(iamObjectClaims, 'media_file_movie_poster_claim')
 
-// Sizes add up every object the file owns, released claims included as the old MP4 join did,
-// while eviction counts only active ones. Rows group by the primary key of each joined table,
-// which lets the selected tables stay whole.
+// Sizes add up every object the file owns that is still claimed, the bytes eviction counts. A
+// file whose claims are all released still lists, at 0. Rows group by the primary key of each
+// joined table, which lets the selected tables stay whole.
 function selectMediaFiles(db: DbOrTx) {
   const objects = mediaFileObjects(db)
   return db
     .select({
       file: cinemaMediaFiles,
       sizeBytes:
-        sql<bigint>`coalesce(sum(${iamObjectClaims.bytes}), 0)`.mapWith(BigInt),
+        sql<bigint>`coalesce(sum(${iamObjectClaims.bytes}) filter (where ${iamObjectClaims.releasedAt} is null), 0)`.mapWith(
+          BigInt,
+        ),
       movie: cinemaMovies,
       moviePosterObjectId: posterClaim.objectId,
       episode: cinemaEpisodes,
@@ -162,6 +166,32 @@ export async function getMediaFilePage(
     .limit(page.limit)
 }
 
+const variantClaim = alias(iamObjectClaims, 'media_file_variant_claim')
+
+// Whether the joined file's MP4 still has an active claim.
+function hasActiveMp4(db: DbOrTx): SQL<boolean> {
+  return sql<boolean>`${exists(
+    db
+      .select({ one: sql`1` })
+      .from(iamObjectClaims)
+      .where(activeClaimOn(iamObjectClaims, cinemaMediaFiles.objectId)),
+  )}`
+}
+
+// Whether one of the joined file's video variants still has an active claim.
+function hasActiveVariant(db: DbOrTx): SQL<boolean> {
+  return sql<boolean>`${exists(
+    db
+      .select({ one: sql`1` })
+      .from(cinemaVideoVariants)
+      .innerJoin(
+        variantClaim,
+        activeClaimOn(variantClaim, cinemaVideoVariants.objectId),
+      )
+      .where(eq(cinemaVideoVariants.mediaFileId, cinemaMediaFiles.id)),
+  )}`
+}
+
 async function lookupOriginalForTarget(
   db: DbOrTx,
   targetTable: typeof cinemaMovies | typeof cinemaEpisodes,
@@ -173,7 +203,8 @@ async function lookupOriginalForTarget(
     .select({
       targetId: targetTable.id,
       file: cinemaMediaFiles,
-      claim: { bytes: iamObjectClaims.bytes },
+      hasMp4: hasActiveMp4(db),
+      hasVariant: hasActiveVariant(db),
     })
     .from(targetTable)
     .leftJoin(
@@ -183,10 +214,6 @@ async function lookupOriginalForTarget(
         eq(cinemaMediaFiles.kind, 'original'),
       ),
     )
-    .leftJoin(
-      iamObjectClaims,
-      activeClaimOn(iamObjectClaims, cinemaMediaFiles.objectId),
-    )
     .where(eq(targetTable.id, uuid(targetId)))
     .limit(1)
     .catch(noRowsOnBadUuid)
@@ -194,7 +221,8 @@ async function lookupOriginalForTarget(
   if (!row) {
     return { status: 'missing_target' }
   }
-  if (!row.file || !row.claim) {
+  // A file stored only as HLS pieces plays from its variant like one with an MP4.
+  if (!row.file || !(row.hasMp4 || row.hasVariant)) {
     return { status: 'no_file' }
   }
   return {
@@ -203,7 +231,7 @@ async function lookupOriginalForTarget(
   }
 }
 
-/** Resolves a movie or episode and its active original media file. */
+/** Resolves a movie or episode and its original media file with an active MP4 or video variant. */
 export function getOriginalMediaFileByTarget(
   db: DbOrTx,
   target: MediaFileTarget,

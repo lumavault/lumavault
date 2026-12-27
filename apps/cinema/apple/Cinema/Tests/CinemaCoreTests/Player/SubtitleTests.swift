@@ -1,190 +1,187 @@
 import CinemaCore
 import Foundation
-import LumaVaultSDK
 import Testing
 
 @Suite
 struct SubtitleTests {
-    @Test func parsesCuesAndDropsWhatItCannotShow() {
-        let source = """
-        WEBVTT
-
-        NOTE made by a converter
-
-        STYLE
-        ::cue { color: red }
-
-        intro
-        00:00:01.000 --> 00:00:03.500 line:90% align:center
-        <i>Hello</i> &amp; <c.yellow>welcome</c>
-        second line
-
-        01:02.000 --> 01:04,250
-        No hours here
-
-        00:00:09.000 --> 00:00:08.000
-        Ends before it starts
-
-        1:00:00.000 --> 1:00:02.000
-        <v Ada>
-
-        00:00:10.000 --> inf
-        Never ends
-
-        02:00.000 --> 02:01.000
-        Before a spaced line
-        \u{20}\t
-        02:02.000 --> 02:03.000
-        After a spaced line
-        """.replacingOccurrences(of: "\n", with: "\r\n")
-
-        #expect(WebVTT.parse(source) == [
-            SubtitleCue(start: 1, end: 3.5, text: "Hello & welcome\nsecond line"),
-            SubtitleCue(start: 62, end: 64.25, text: "No hours here"),
-            SubtitleCue(start: 120, end: 121, text: "Before a spaced line"),
-            SubtitleCue(start: 122, end: 123, text: "After a spaced line"),
-        ])
-    }
-
-    @Test func findsTheTextShowingAtATime() {
-        let cues = [
-            SubtitleCue(start: 1, end: 3, text: "one"),
-            SubtitleCue(start: 2, end: 4, text: "two"),
-        ]
-        #expect(WebVTT.text(at: 0.5, in: cues) == "")
-        #expect(WebVTT.text(at: 1, in: cues) == "one")
-        #expect(WebVTT.text(at: 2.5, in: cues) == "one\ntwo")
-        #expect(WebVTT.text(at: 4, in: cues) == "")
-    }
-
-    @Test func namesTracksAndSkipsOnesWithoutALink() {
-        let tracks = PlaybackSubtitleTrack.tracks(
-            from: [
-                wireTrack(id: "a", language: "en", label: "English (CC)"),
-                wireTrack(id: "b", language: "es"),
-                wireTrack(id: "c", language: "fr", isForced: true),
-                wireTrack(id: "d", language: ""),
-                wireTrack(id: "e", language: "de", url: ""),
-            ],
-            locale: Locale(identifier: "en_US")
-        )
-        #expect(tracks.map(\.id) == ["a", "b", "c", "d"])
-        #expect(tracks.map(\.displayName) == ["English (CC)", "Spanish", "French (Forced)", "Unknown"])
-    }
+    private static let english = SubtitleOption(name: "English", language: "en", isForced: false)
+    private static let englishUS = SubtitleOption(name: "English (US)", language: "en-US", isForced: false)
+    private static let englishForced = SubtitleOption(name: "English (Forced)", language: "en", isForced: true)
+    private static let spanish = SubtitleOption(name: "Spanish", language: "es", isForced: false)
+    private static let untagged = SubtitleOption(name: "Unknown", language: "", isForced: false)
+    private static let tracks = [englishForced, english, spanish]
 
     @Test func remembersTheChosenLanguageAcrossTitles() throws {
-        let suite = "subtitle-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (preference, defaults, suite) = try makePreference()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let preference = SubtitlePreference(defaults: defaults)
-        let tracks = PlaybackSubtitleTrack.tracks(from: [
-            wireTrack(id: "es", language: "es"),
-            wireTrack(id: "en-us", language: "en-US"),
-            wireTrack(id: "none", language: ""),
-        ])
+        let tracks = [Self.spanish, Self.englishUS, Self.untagged]
 
-        #expect(preference.preferredTrack(in: tracks) == nil)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: false) == nil)
 
-        preference.save(tracks[0])
-        #expect(preference.preferredTrack(in: tracks)?.id == "es")
+        preference.save(Self.spanish, foreignAudio: false)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: false) == Self.spanish)
 
+        // A saved base language still finds a regional track.
         defaults.set("en", forKey: SubtitlePreference.languageKey)
-        #expect(preference.preferredTrack(in: tracks)?.id == "en-us")
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: false) == Self.englishUS)
 
-        preference.save(tracks[2])
-        #expect(preference.preferredTrack(in: tracks) == nil)
-
-        preference.save(tracks[0])
-        preference.save(nil)
-        #expect(preference.preferredTrack(in: tracks) == nil)
+        // A track with no language, a forced track, or none all save off.
+        for off in [Self.untagged, Self.englishForced, nil] {
+            preference.save(Self.spanish, foreignAudio: false)
+            preference.save(off, foreignAudio: false)
+            #expect(preference.preferredTrack(in: tracks, foreignAudio: false) == nil)
+        }
     }
 
-    @Test func remembersWhetherTheChosenTrackWasForced() throws {
-        let suite = "subtitle-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+    @Test func neverPicksAForcedTrack() throws {
+        let (preference, defaults, suite) = try makePreference()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let preference = SubtitlePreference(defaults: defaults)
-        let tracks = PlaybackSubtitleTrack.tracks(from: [
-            wireTrack(id: "full", language: "en"),
-            wireTrack(id: "forced", language: "en", isForced: true),
-        ])
 
-        preference.save(tracks[1])
-        #expect(preference.preferredTrack(in: tracks)?.id == "forced")
-        #expect(preference.preferredTrack(in: [tracks[0]]) == nil)
-
-        preference.save(tracks[0])
-        #expect(preference.preferredTrack(in: tracks)?.id == "full")
-        #expect(preference.preferredTrack(in: [tracks[1]]) == nil)
+        preference.save(Self.english, foreignAudio: false)
+        #expect(preference.preferredTrack(in: [Self.englishForced], foreignAudio: false) == nil)
+        #expect(preference.preferredTrack(in: [Self.englishForced], foreignAudio: true) == nil)
     }
 
     @Test func foreignAudioShowsEnglishUntilTurnedOffDuringOne() throws {
-        let suite = "subtitle-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let (preference, defaults, suite) = try makePreference()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let preference = SubtitlePreference(defaults: defaults)
-        let tracks = PlaybackSubtitleTrack.tracks(from: [
-            wireTrack(id: "en-forced", language: "en", isForced: true),
-            wireTrack(id: "en-us", language: "en-US"),
-            wireTrack(id: "es", language: "es"),
-        ])
+        let tracks = [Self.englishForced, Self.englishUS, Self.spanish]
 
-        // Regular audio stays off; foreign audio starts on a full English track.
-        #expect(preference.preferredTrack(in: tracks) == nil)
-        #expect(preference.preferredTrack(in: tracks, foreignAudio: true)?.id == "en-us")
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: false) == nil)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: true) == Self.englishUS)
 
         // A pick during foreign audio carries to the next foreign title only.
-        preference.save(tracks[2], foreignAudio: true)
-        #expect(preference.preferredTrack(in: tracks, foreignAudio: true)?.id == "es")
-        #expect(preference.preferredTrack(in: tracks) == nil)
+        preference.save(Self.spanish, foreignAudio: true)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: true) == Self.spanish)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: false) == nil)
 
         // Turning them off during foreign audio keeps them off for foreign titles.
         preference.save(nil, foreignAudio: true)
         #expect(preference.preferredTrack(in: tracks, foreignAudio: true) == nil)
-        preference.save(tracks[1], foreignAudio: true)
-        #expect(preference.preferredTrack(in: tracks, foreignAudio: true)?.id == "en-us")
+        preference.save(Self.englishUS, foreignAudio: true)
+        #expect(preference.preferredTrack(in: tracks, foreignAudio: true) == Self.englishUS)
     }
 
-    @Test func picksTheTrackForANewStream() throws {
+    @Test func startsOnTheAppsOwnRulesOrLeavesTheSystemChoosing() throws {
+        let (preference, defaults, suite) = try makePreference()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var rules = SubtitleRules(preference: preference)
+
+        // Japanese audio starts on full English subtitles.
+        #expect(rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: false) == .chosen(Self.english))
+
+        // English audio with nothing remembered leaves the system choosing, so forced lines show.
+        #expect(rules.start(tracks: Self.tracks, audioLanguage: "en", sameTitle: false) == .automatic)
+
+        // A remembered language starts the next title on it.
+        preference.save(Self.spanish, foreignAudio: false)
+        #expect(rules.start(tracks: Self.tracks, audioLanguage: "en", sameTitle: false) == .chosen(Self.spanish))
+
+        // A title without that language leaves the system choosing.
+        #expect(rules.start(tracks: [Self.english], audioLanguage: "en", sameTitle: false) == .automatic)
+    }
+
+    @Test func audioSwitchAppliesTheRulesAgainUntilTheViewerPicks() throws {
+        let (preference, defaults, suite) = try makePreference()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var rules = SubtitleRules(preference: preference)
+        _ = rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: false)
+
+        // Switching to English audio hands the choice back to the system.
+        #expect(rules.audioChanged(to: "en-US") == .automatic)
+        // The system's own pick that follows is not saved.
+        rules.playerChanged(to: .chosen(Self.english))
+        rules.playerChanged(to: .automatic)
+        #expect(preference.language == nil)
+
+        // Back to Japanese turns English on again; another foreign language changes nothing.
+        #expect(rules.audioChanged(to: "ja") == .chosen(Self.english))
+        #expect(rules.audioChanged(to: "ko") == nil)
+
+        // After the viewer picks for this title, audio switches leave subtitles alone.
+        rules.playerChanged(to: .chosen(Self.spanish))
+        #expect(rules.audioChanged(to: "en") == nil)
+    }
+
+    @Test func savesOnlyTheViewersChanges() throws {
+        let (preference, defaults, suite) = try makePreference()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var rules = SubtitleRules(preference: preference)
+        _ = rules.start(tracks: Self.tracks, audioLanguage: "en", sameTitle: false)
+
+        // The system choosing on its own, or reporting the app's own pick, saves nothing.
+        rules.playerChanged(to: .automatic)
+        #expect(preference.language == nil)
+
+        // A full track picked by the viewer is remembered.
+        rules.playerChanged(to: .chosen(Self.spanish))
+        #expect(preference.language == "es")
+
+        // The same selection reported again saves nothing new.
+        defaults.set("fr", forKey: SubtitlePreference.languageKey)
+        rules.playerChanged(to: .chosen(Self.spanish))
+        #expect(preference.language == "fr")
+
+        // A forced track or none saves off.
+        rules.playerChanged(to: .chosen(Self.englishForced))
+        #expect(preference.language == nil)
+        rules.playerChanged(to: .chosen(Self.spanish))
+        rules.playerChanged(to: .chosen(nil))
+        #expect(preference.language == nil)
+
+        // The viewer handing back to Auto is not a choice to remember.
+        rules.playerChanged(to: .chosen(Self.spanish))
+        rules.playerChanged(to: .automatic)
+        #expect(preference.language == "es")
+
+        // Off during foreign audio is saved for foreign titles only.
+        _ = rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: false)
+        rules.playerChanged(to: .chosen(nil))
+        #expect(preference.language == "es")
+        #expect(preference.preferredTrack(in: Self.tracks, foreignAudio: true) == nil)
+    }
+
+    @Test func sameTitleRefreshKeepsThePlayingTrackOrOff() throws {
+        let (preference, defaults, suite) = try makePreference()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var rules = SubtitleRules(preference: preference)
+        let betterCopy = [
+            SubtitleOption(name: "Spanish", language: "es-419", isForced: false),
+            SubtitleOption(name: "English", language: "en", isForced: false),
+        ]
+
+        // The app's pick for foreign audio carries to the better copy, matched by name.
+        _ = rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: false)
+        #expect(rules.start(tracks: betterCopy, audioLanguage: "ja", sameTitle: true) == .chosen(betterCopy[1]))
+
+        // A viewer's Off stays off, even for foreign audio.
+        rules.playerChanged(to: .chosen(nil))
+        #expect(rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: true) == .chosen(nil))
+
+        // Without a name match, the same language and kind is kept.
+        rules.playerChanged(to: .chosen(Self.englishForced))
+        let renamed = [SubtitleOption(name: "English Forced", language: "en", isForced: true)]
+        #expect(rules.start(tracks: renamed, audioLanguage: "ja", sameTitle: true) == .chosen(renamed[0]))
+
+        // A track the new copy lacks hands the choice back to the system.
+        #expect(rules.start(tracks: [Self.spanish], audioLanguage: "ja", sameTitle: true) == .automatic)
+
+        // The system choosing stays with the system.
+        #expect(rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: true) == .automatic)
+
+        // The viewer's pick still holds through the refresh when the audio switches.
+        #expect(rules.audioChanged(to: "en") == nil)
+
+        // A new title starts over from the rules.
+        #expect(rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: false) == .automatic)
+        rules.reset()
+        defaults.removeObject(forKey: SubtitlePreference.foreignAudioOffKey)
+        #expect(rules.start(tracks: Self.tracks, audioLanguage: "ja", sameTitle: false) == .chosen(Self.english))
+    }
+
+    private func makePreference() throws -> (SubtitlePreference, UserDefaults, String) {
         let suite = "subtitle-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let preference = SubtitlePreference(defaults: defaults)
-        let oldFile = PlaybackSubtitleTrack.tracks(from: [
-            wireTrack(id: "old-en", language: "en"),
-            wireTrack(id: "old-es", language: "es"),
-        ])
-        let newFile = PlaybackSubtitleTrack.tracks(from: [
-            wireTrack(id: "new-en", language: "en"),
-            wireTrack(id: "new-es", language: "es"),
-        ])
-
-        // A new foreign-language title starts on English.
-        let first = preference.trackForNewStream(newFile, previous: nil, sameTitle: false, viewerPicked: false, foreignAudio: true)
-        #expect(first?.id == "new-en")
-
-        // A better copy of the same title keeps the language that was showing.
-        let kept = preference.trackForNewStream(newFile, previous: oldFile[1], sameTitle: true, viewerPicked: false, foreignAudio: true)
-        #expect(kept?.id == "new-es")
-
-        // Off chosen by the viewer survives a swap, even for foreign audio.
-        let off = preference.trackForNewStream(newFile, previous: nil, sameTitle: true, viewerPicked: true, foreignAudio: true)
-        #expect(off == nil)
-    }
-
-    private func wireTrack(
-        id: String,
-        language: String,
-        label: String = "",
-        isForced: Bool = false,
-        url: String = "https://storage.example.com/v1/stream/sub?token=t"
-    ) -> Lumavault_Cinema_V1_SubtitleTrack {
-        var track = Lumavault_Cinema_V1_SubtitleTrack()
-        track.id = id
-        track.language = language
-        track.label = label
-        track.isForced = isForced
-        track.url = url
-        return track
+        return (SubtitlePreference(defaults: defaults), defaults, suite)
     }
 }

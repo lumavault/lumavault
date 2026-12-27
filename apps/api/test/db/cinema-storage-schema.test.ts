@@ -10,8 +10,8 @@ import {
 } from '#/db/schemas/cinema/storage.js'
 import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
 import {
+  createEmptyTestDatabase,
   createTestDatabase,
-  pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
 import { eq, sql } from 'drizzle-orm'
@@ -25,7 +25,6 @@ let nextTmdbId = 1
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {
@@ -116,6 +115,8 @@ describe('evictions table', () => {
         displayTitle: 'Arrival (2016)',
         sizeBytes: 4096n,
         lastActivityAt: new Date('2026-01-01T00:00:00Z'),
+        keepScore: 0,
+        factors: [],
       })
       .returning()
     await database.db.delete(cinemaMovies).where(eq(cinemaMovies.id, movie.id))
@@ -137,6 +138,8 @@ describe('evictions table', () => {
           displayTitle: 'Bad',
           sizeBytes: -1n,
           lastActivityAt: new Date(),
+          keepScore: 0,
+          factors: [],
         }),
       ),
     ).toBe('evictions_size_bytes_nonnegative')
@@ -145,7 +148,7 @@ describe('evictions table', () => {
 
 describe('migrations', () => {
   it('creates the cap column and both tables via pnpm db:migrate', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     try {
       await execFileAsync('pnpm', ['run', 'db:migrate'], {
         cwd: API_DIR,

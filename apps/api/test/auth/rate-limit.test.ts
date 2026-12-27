@@ -5,11 +5,7 @@ import {
   signUp,
   TEST_WEB_ORIGIN,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -39,7 +35,6 @@ function wrongPassword(app: Hono, ip: string) {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   const ctx = createTestContext(database, { email })
   app = createApp(ctx, [])
   await signUp(ctx, 'ada@example.com')

@@ -11,6 +11,7 @@ import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sou
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { user } from '#/db/schemas/auth.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
+import { cinemaTitleAvailability } from '#/db/schemas/cinema/title-availability.js'
 import { createAddonClient } from '#/lib/addons/index.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
@@ -21,11 +22,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -100,7 +97,6 @@ beforeAll(async () => {
   addonOrigin = `http://127.0.0.1:${(addonServer.address() as AddressInfo).port}`
 
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database, {
     addons: createAddonClient({ allowList: ['127.0.0.1'], maxRetries: 0 }),
   })
@@ -251,6 +247,49 @@ describe('source management', () => {
     for (const call of calls) {
       expect(await codeOf(call())).toBe(Code.PermissionDenied)
     }
+  })
+})
+
+describe('title availability on source changes', () => {
+  const FAR = new Date('2100-01-01T00:00:00Z')
+
+  // Stores one yes and one no title, both due far ahead.
+  async function resetAnswers() {
+    await database.db.delete(cinemaTitleAvailability)
+    await database.db.insert(cinemaTitleAvailability).values([
+      { kind: 'movie', tmdbId: 1, answer: 'yes', dueAt: FAR },
+      { kind: 'movie', tmdbId: 2, answer: 'no', dueAt: FAR },
+    ])
+  }
+
+  // Which answers are due by now; answers themselves never change here.
+  async function dueAnswers(): Promise<string[]> {
+    const rows = await database.db.select().from(cinemaTitleAvailability)
+    expect(rows.map((r) => r.answer).sort()).toEqual(['no', 'yes'])
+    return rows
+      .filter((r) => r.dueAt.getTime() <= Date.now())
+      .map((r) => r.answer)
+  }
+
+  it('makes every no due on add and enable, and every yes due on disable and remove', async () => {
+    const client = sourcesClient(superAdmin.headers)
+    await resetAnswers()
+    const { source } = await client.addSource({
+      manifestUrl: `${addonOrigin}/fake/manifest.json`,
+    })
+    expect(await dueAnswers()).toEqual(['no'])
+
+    await resetAnswers()
+    await client.setSourceEnabled({ sourceId: source!.id, enabled: false })
+    expect(await dueAnswers()).toEqual(['yes'])
+
+    await resetAnswers()
+    await client.setSourceEnabled({ sourceId: source!.id, enabled: true })
+    expect(await dueAnswers()).toEqual(['no'])
+
+    await resetAnswers()
+    await client.removeSource({ sourceId: source!.id })
+    expect(await dueAnswers()).toEqual(['yes'])
   })
 })
 

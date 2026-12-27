@@ -7,11 +7,7 @@ import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create
 import { getDownloadJobEvents } from '#/data/cinema/download-job-event/get-download-job-event.js'
 import { createDownloadJobIfNoneActive } from '#/data/cinema/download-job/create-download-job.js'
 import { user } from '#/db/schemas/auth.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 let database: TestDatabase
@@ -29,7 +25,6 @@ async function queueJob(): Promise<string> {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   await database.db.insert(user).values({
     id: 'viewer-1',
     name: 'Viewer',

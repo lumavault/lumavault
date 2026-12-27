@@ -28,7 +28,7 @@ export const backdropFullClaim = alias(
  */
 export type SeriesFiles = boolean | 'playableCounts'
 
-// Per-series episode counts, latest file time, and size of every object the files own.
+// Per-series episode counts, latest file time, and size of every object the files still claim.
 function seriesStats(db: DbOrTx, userId: string, withFile: SeriesFiles) {
   const objects = mediaFileObjects(db)
   const playableOnly =
@@ -50,7 +50,7 @@ function seriesStats(db: DbOrTx, userId: string, withFile: SeriesFiles) {
           'watched_episode_count',
         ),
       totalSizeBytes:
-        sql<string>`coalesce(sum(${iamObjectClaims.bytes}), 0)::bigint`.as(
+        sql<string>`coalesce(sum(${iamObjectClaims.bytes}) filter (where ${iamObjectClaims.releasedAt} is null), 0)::bigint`.as(
           'total_size_bytes',
         ),
     })

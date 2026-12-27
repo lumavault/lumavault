@@ -1,16 +1,23 @@
 import { create } from '@bufbuild/protobuf'
 import {
   CancelMyRequestResponseSchema,
+  GetRequestStatusesResponseSchema,
   ListMyRequestsResponseSchema,
   MyRequestSchema,
   RequestMode,
+  RequestStatus,
   RequestTitleResponseSchema,
   ViewerStep,
+  type GetRequestStatusesRequest,
   type MyRequest,
   type RequestTitleRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { confirmAudio } from '#test/support/audio-language'
+import {
+  confirmAudio,
+  findAudioDialog,
+  mainAudioSelect,
+} from '#test/support/audio-language'
 import { renderCinema } from '#test/support/render-cinema'
 import { describe, expect, it } from 'vitest'
 
@@ -26,6 +33,8 @@ function movie(
     percent?: number
     libraryId?: string
     posterUrl?: string
+    cancelledBy?: string
+    autoQueued?: boolean
   } = {},
 ): MyRequest {
   return create(MyRequestSchema, {
@@ -50,6 +59,8 @@ function episode(
     posterUrl?: string
     stillUrl?: string
     percent?: number
+    autoQueued?: boolean
+    cancelledBy?: string
   } = {},
 ): MyRequest {
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -85,6 +96,11 @@ function renderRequests(initial: MyRequest[], initialPath = '/requests') {
   let requests = [...initial]
   const cancelled: string[] = []
   const requested: RequestTitleRequest[] = []
+  // The audio languages every title's status carries, set by a test.
+  const audio = { originalLanguage: 'en', mainAudioLanguage: '' }
+  const statusReads: GetRequestStatusesRequest[] = []
+  // Set by a test to hold the statuses back until it resolves.
+  const statusGate = { opened: Promise.resolve() }
   const rendered = renderCinema({
     initialPath,
     sourcesHandlers: {
@@ -94,13 +110,32 @@ function renderRequests(initial: MyRequest[], initialPath = '/requests') {
         requests = requests.filter((request) => request.id !== req.requestId)
         return create(CancelMyRequestResponseSchema)
       },
+      getRequestStatuses: async (req) => {
+        statusReads.push(req)
+        await statusGate.opened
+        return create(GetRequestStatusesResponseSchema, {
+          titles: req.targets.map((target) => ({
+            target,
+            status: RequestStatus.UNAVAILABLE,
+            ...audio,
+          })),
+        })
+      },
       requestTitle: (req) => {
         requested.push(req)
         return create(RequestTitleResponseSchema)
       },
     },
   })
-  return { ...rendered, cancelled, requested }
+  return { ...rendered, cancelled, requested, audio, statusReads, statusGate }
+}
+
+async function clickRequestAgain(title: string) {
+  const button = await screen.findByRole('button', {
+    name: `Request ${title} again`,
+  })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
 }
 
 describe('Requests page (/requests)', () => {
@@ -113,6 +148,9 @@ describe('Requests page (/requests)', () => {
       await screen.findByRole('heading', { level: 1, name: 'Requests' }),
     ).toBeInTheDocument()
     expect(await screen.findByText('No requests yet')).toBeInTheDocument()
+    expect(
+      screen.getByText('Titles you request show up here.'),
+    ).toBeInTheDocument()
   })
 
   it('shows an active row with its step and progress', async () => {
@@ -200,10 +238,7 @@ describe('Requests page (/requests)', () => {
     const row = await screen.findByRole('listitem', { name: 'Sicario' })
     expect(within(row).getByText('Unavailable')).toBeInTheDocument()
 
-    fireEvent.click(
-      within(row).getByRole('button', { name: 'Request Sicario again' }),
-    )
-    await confirmAudio()
+    await clickRequestAgain('Sicario')
 
     await waitFor(() => expect(cancelled).toEqual(['r-sicario']))
     expect(requested).toHaveLength(1)
@@ -212,6 +247,135 @@ describe('Requests page (/requests)', () => {
       case: 'tmdbMovieId',
       value: 273481,
     })
+  })
+
+  it('names who cancelled a request and requests it again in place of the old one', async () => {
+    const { cancelled, requested } = renderRequests([
+      movie('r-heat', 'Heat', 949, {
+        step: ViewerStep.CANCELLED,
+        cancelledBy: 'Sam',
+      }),
+    ])
+
+    const row = await screen.findByRole('listitem', { name: 'Heat' })
+    expect(within(row).getByText('Cancelled by Sam')).toBeInTheDocument()
+    expect(within(row).queryByText('Unavailable')).not.toBeInTheDocument()
+    expect(
+      within(row).getByRole('button', { name: 'Dismiss Heat' }),
+    ).toBeInTheDocument()
+
+    await clickRequestAgain('Heat')
+
+    await waitFor(() => expect(cancelled).toEqual(['r-heat']))
+    expect(requested).toHaveLength(1)
+  })
+
+  it('requests again without asking when the title has a main audio', async () => {
+    const { audio, requested } = renderRequests([UNAVAILABLE])
+    Object.assign(audio, { originalLanguage: 'ja', mainAudioLanguage: 'hi' })
+
+    await clickRequestAgain('Sicario')
+
+    await waitFor(() => expect(requested).toHaveLength(1))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(requested[0]?.audioLanguage).toBe('')
+  })
+
+  it('asks before requesting again when nobody chose the main audio', async () => {
+    const { audio, requested } = renderRequests([UNAVAILABLE])
+    audio.originalLanguage = 'ja'
+
+    await clickRequestAgain('Sicario')
+    await confirmAudio('Hindi')
+
+    await waitFor(() => expect(requested).toHaveLength(1))
+    expect(requested[0]?.audioLanguage).toBe('hi')
+  })
+
+  it('keeps Request again off until one status call covers every ended request', async () => {
+    let open = () => {}
+    const { statusGate, statusReads } = renderRequests([
+      DOWNLOADING,
+      UNAVAILABLE,
+      movie('r-heat', 'Heat', 949, { step: ViewerStep.CANCELLED }),
+    ])
+    statusGate.opened = new Promise((resolve) => {
+      open = resolve
+    })
+
+    const again = await screen.findAllByRole('button', { name: /again$/ })
+    expect(again).toHaveLength(2)
+    for (const button of again) {
+      expect(button).toBeDisabled()
+    }
+
+    open()
+    for (const button of again) {
+      await waitFor(() => expect(button).toBeEnabled())
+    }
+    expect(
+      statusReads.map((read) => read.targets.map((t) => t.target.value)),
+    ).toEqual([[273481, 949]])
+  })
+
+  it('asks about the audio of a show once, however many of its episodes ended', async () => {
+    const { requested, statusReads } = renderRequests([
+      episode('r-e1', 'Severance', 95396, 1, 1, ViewerStep.READY),
+      episode('r-e2', 'Severance', 95396, 1, 2, ViewerStep.UNAVAILABLE),
+      episode('r-e3', 'Severance', 95396, 1, 3, ViewerStep.CANCELLED),
+    ])
+
+    fireEvent.click(await screen.findByRole('button', { name: /Severance/ }))
+    await clickRequestAgain('Severance S1 E3')
+
+    await waitFor(() => expect(requested).toHaveLength(1))
+    expect(statusReads[0]?.targets).toHaveLength(1)
+  })
+
+  it('keeps the open audio dialog on its language while the statuses reload', async () => {
+    const heat = movie('r-heat', 'Heat', 949, { step: ViewerStep.DOWNLOADING })
+    const { audio, queryClient, statusGate, statusReads } = renderRequests([
+      UNAVAILABLE,
+      heat,
+    ])
+    audio.originalLanguage = 'sv'
+
+    await clickRequestAgain('Sicario')
+    const dialog = await findAudioDialog()
+    expect(mainAudioSelect(dialog)).toHaveTextContent('Swedish')
+
+    // Another request ends, so the page asks about one more title and waits for the answer.
+    statusGate.opened = new Promise(() => {})
+    heat.step = ViewerStep.UNAVAILABLE
+    void queryClient.invalidateQueries()
+    await waitFor(() => expect(statusReads.at(-1)?.targets).toHaveLength(2))
+
+    expect(mainAudioSelect(dialog)).toHaveTextContent('Swedish')
+    expect(
+      within(dialog).getByRole('button', { name: 'Request' }),
+    ).toBeEnabled()
+  })
+
+  it('counts cancelled episodes apart from unavailable ones', async () => {
+    renderRequests([
+      episode('r-e1', 'Severance', 95396, 1, 1, ViewerStep.READY),
+      episode('r-e2', 'Severance', 95396, 1, 2, ViewerStep.UNAVAILABLE),
+      episode('r-e3', 'Severance', 95396, 1, 3, ViewerStep.CANCELLED, {
+        cancelledBy: 'Sam',
+      }),
+      // The server could not say who cancelled this one.
+      episode('r-e4', 'Severance', 95396, 1, 4, ViewerStep.CANCELLED),
+    ])
+
+    const showItem = await screen.findByRole('listitem', { name: 'Severance' })
+    expect(
+      within(showItem).getByText('1 ready · 1 unavailable · 2 cancelled'),
+    ).toBeInTheDocument()
+
+    fireEvent.click(within(showItem).getByRole('button', { name: /Severance/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Cancelled by Sam')).toBeInTheDocument()
+    expect(within(dialog).getByText('Cancelled')).toBeInTheDocument()
   })
 
   it('groups episodes by show and season inside a dialog with poster and stills', async () => {
@@ -235,8 +399,12 @@ describe('Requests page (/requests)', () => {
     ])
 
     const showItem = await screen.findByRole('listitem', { name: 'Severance' })
-    expect(within(showItem).getByText('2 seasons · 3 episodes')).toBeInTheDocument()
-    expect(within(showItem).getByText('2 in progress · 1 ready')).toBeInTheDocument()
+    expect(
+      within(showItem).getByText('2 seasons · 3 episodes'),
+    ).toBeInTheDocument()
+    expect(
+      within(showItem).getByText('2 in progress · 1 ready'),
+    ).toBeInTheDocument()
     expect(showItem.querySelector('img')).toHaveAttribute(
       'src',
       '/art/severance-poster.jpg',
@@ -255,7 +423,9 @@ describe('Requests page (/requests)', () => {
     expect(s1Rows.map((row) => row.getAttribute('aria-label'))).toEqual([
       'Severance S1 E1',
     ])
-    expect(within(s1Rows[0]!).getByText(/Good News About Hell/)).toBeInTheDocument()
+    expect(
+      within(s1Rows[0]!).getByText(/Good News About Hell/),
+    ).toBeInTheDocument()
     expect(s1Rows[0]!.querySelector('img')).toHaveAttribute(
       'src',
       '/art/s1e1.jpg',
@@ -277,7 +447,9 @@ describe('Requests page (/requests)', () => {
       ).toEqual(['Severance S2 E1', 'Severance S2 E2']),
     )
     const s2Rows = within(dialog).getAllByRole('listitem')
-    expect(within(s2Rows[0]!).getByText(/Hello, Ms\. Cobel/)).toBeInTheDocument()
+    expect(
+      within(s2Rows[0]!).getByText(/Hello, Ms\. Cobel/),
+    ).toBeInTheDocument()
     expect(within(s2Rows[0]!).getByText('Finding a copy')).toBeInTheDocument()
     expect(s2Rows[0]!.querySelector('img')).toHaveAttribute(
       'src',
@@ -290,6 +462,48 @@ describe('Requests page (/requests)', () => {
     ).toBeInTheDocument()
   })
 
+  it('labels an auto-queued episode inside the show dialog', async () => {
+    renderRequests([
+      episode('r-e2', 'Severance', 95396, 1, 2, ViewerStep.WAITING_IN_LINE, {
+        autoQueued: true,
+      }),
+      episode('r-e1', 'Severance', 95396, 1, 1, ViewerStep.READY),
+    ])
+
+    const showItem = await screen.findByRole('listitem', { name: 'Severance' })
+    fireEvent.click(within(showItem).getByRole('button', { name: /Severance/ }))
+    const dialog = await screen.findByRole('dialog')
+    const [first, second] = within(dialog).getAllByRole('listitem')
+    expect(
+      within(first!).queryByText('Automatically queued for you'),
+    ).not.toBeInTheDocument()
+    expect(
+      within(second!).getByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+  })
+
+  it('labels an auto-queued movie row', async () => {
+    renderRequests([
+      movie('r-dune', 'Dune: Part Two', 693134, {
+        step: ViewerStep.WAITING_IN_LINE,
+        autoQueued: true,
+      }),
+      READY,
+    ])
+
+    const queued = await screen.findByRole('listitem', {
+      name: 'Dune: Part Two',
+    })
+    expect(
+      within(queued).getByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('listitem', { name: 'Arrival' })).queryByText(
+        'Automatically queued for you',
+      ),
+    ).not.toBeInTheDocument()
+  })
+
   it('closes the show dialog when its last episode is dismissed', async () => {
     const { cancelled } = renderRequests([
       episode('r-s1', 'Severance', 95396, 1, 1, ViewerStep.READY, {
@@ -298,7 +512,9 @@ describe('Requests page (/requests)', () => {
     ])
 
     const showItem = await screen.findByRole('listitem', { name: 'Severance' })
-    expect(within(showItem).getByText('Season 1 · 1 episode')).toBeInTheDocument()
+    expect(
+      within(showItem).getByText('Season 1 · 1 episode'),
+    ).toBeInTheDocument()
     fireEvent.click(within(showItem).getByRole('button', { name: /Severance/ }))
 
     const dialog = await screen.findByRole('dialog')

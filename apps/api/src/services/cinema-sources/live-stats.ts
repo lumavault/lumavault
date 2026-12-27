@@ -1,6 +1,6 @@
 import type {
   DownloaderStatusValue,
-  DownloadJobStatsValue,
+  LiveJobReport,
   LiveJobStats,
 } from '#/routers/cinema-sources/convert.js'
 
@@ -25,12 +25,13 @@ export type LiveJob = { jobId: string } & LiveJobStats
  * so no code path that ends a job needs to clear them.
  */
 export interface LiveStatsStore {
-  /** Keeps a progress report's stats. A new lease token starts the job's history over. */
-  recordJob(
-    jobId: string,
-    lease: LiveJobLease,
-    stats: DownloadJobStatsValue,
-  ): void
+  /**
+   * Keeps a progress report's stats and conversion progress. Only stats add to the speed history.
+   * A new lease token starts the job's history over.
+   */
+  recordJob(jobId: string, lease: LiveJobLease, report: LiveJobReport): void
+  /** Forgets a job's live report once a progress report under its lease carries none. */
+  clearJob(jobId: string, leaseToken: string): void
   /** Keeps the downloader status from a claim poll or progress report. */
   recordDownloader(status: DownloaderStatusValue): void
   /** Every job whose stats have not expired. */
@@ -45,7 +46,7 @@ interface JobEntry {
   leaseToken: string
   leaseExpiresAt: number
   reportedAt: number
-  stats: DownloadJobStatsValue
+  report: LiveJobReport
   // Closed bucket averages in a fixed ring; next is where the next one goes.
   ring: number[]
   size: number
@@ -62,20 +63,20 @@ function bucketOf(at: number): number {
 
 function newEntry(
   lease: LiveJobLease,
-  stats: DownloadJobStatsValue,
+  report: LiveJobReport,
   at: number,
 ): JobEntry {
   return {
     leaseToken: lease.leaseToken,
     leaseExpiresAt: lease.leaseExpiresAt.getTime(),
     reportedAt: at,
-    stats,
+    report,
     ring: new Array<number>(SPEED_HISTORY_POINTS).fill(0),
     size: 0,
     next: 0,
     bucketStart: bucketOf(at),
-    bucketSum: stats.bytesPerSecond,
-    bucketCount: 1,
+    bucketSum: report.stats?.bytesPerSecond ?? 0,
+    bucketCount: report.stats ? 1 : 0,
   }
 }
 
@@ -89,7 +90,12 @@ function pushPoint(entry: JobEntry, value: number): void {
 // today's expiry a silent bucket expires the entry first, so this only keeps points evenly
 // spaced if the timings change.
 function advanceBucket(entry: JobEntry, bucket: number): void {
-  pushPoint(entry, Math.round(entry.bucketSum / entry.bucketCount))
+  pushPoint(
+    entry,
+    entry.bucketCount === 0
+      ? 0
+      : Math.round(entry.bucketSum / entry.bucketCount),
+  )
   const skipped = Math.min(
     (bucket - entry.bucketStart) / SPEED_HISTORY_BUCKET_MS - 1,
     SPEED_HISTORY_POINTS,
@@ -140,26 +146,34 @@ export function createLiveStatsStore(
   }
 
   return {
-    recordJob(jobId, lease, stats) {
+    recordJob(jobId, lease, report) {
       // Pruned here too, so finished jobs leave memory with no stream open, and a job back
       // after expiring starts a fresh history.
       prune()
       const at = now()
       const entry = entries.get(jobId)
       if (!entry || entry.leaseToken !== lease.leaseToken) {
-        entries.set(jobId, newEntry(lease, stats, at))
+        entries.set(jobId, newEntry(lease, report, at))
       } else {
-        const bucket = bucketOf(at)
-        if (bucket > entry.bucketStart) {
-          advanceBucket(entry, bucket)
+        if (report.stats) {
+          const bucket = bucketOf(at)
+          if (bucket > entry.bucketStart) {
+            advanceBucket(entry, bucket)
+          }
+          entry.bucketSum += report.stats.bytesPerSecond
+          entry.bucketCount++
         }
-        entry.bucketSum += stats.bytesPerSecond
-        entry.bucketCount++
         entry.leaseExpiresAt = lease.leaseExpiresAt.getTime()
         entry.reportedAt = at
-        entry.stats = stats
+        entry.report = report
       }
       version++
+    },
+    clearJob(jobId, leaseToken) {
+      if (entries.get(jobId)?.leaseToken === leaseToken) {
+        entries.delete(jobId)
+        version++
+      }
     },
     recordDownloader(status) {
       downloader = { status, at: now() }
@@ -169,7 +183,7 @@ export function createLiveStatsStore(
       prune()
       return [...entries].map(([jobId, entry]) => ({
         jobId,
-        stats: entry.stats,
+        ...entry.report,
         speedHistory: historyOf(entry),
       }))
     },

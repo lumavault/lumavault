@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -280,25 +279,6 @@ func TestUploadTicketManifestHash(t *testing.T) {
 	}
 	if got := codeOf(callCommit(h, bound(other), other)); got != "ok" {
 		t.Errorf("matching manifest: %s", got)
-	}
-}
-
-func TestUploadTicketWithoutManifestHash(t *testing.T) {
-	h := newAuthHarness(t)
-	_, commit := h.seed()
-	unbound := bearer(mint(t, ticket.Claims{Kind: ticket.KindUpload, Namespace: int32(commit.GetNamespace()), MaxSizeBytes: 1 << 40}))
-
-	err := callCommit(h, unbound, commit)
-	if got := codeOf(err); got != "permission_denied" {
-		t.Fatalf("commit with an unbound ticket: %s", got)
-	}
-	var cerr *connect.Error
-	if want := "storage ticket does not allow commits without a manifest hash"; !errors.As(err, &cerr) || cerr.Message() != want {
-		t.Errorf("error %v, want message %q", err, want)
-	}
-	// Only the commit needs the binding; checking chunks still works.
-	if _, err := h.client.HasChunks(unbound, &lumavaultv1.HasChunksRequest{ChunkHashes: commit.GetChunkHashes()}); err != nil {
-		t.Errorf("HasChunks with an unbound ticket: %v", err)
 	}
 }
 

@@ -8,17 +8,17 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Badge } from '@lumavault/ui/components/ui/badge'
 import { Button } from '@lumavault/ui/components/ui/button'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { Progress } from '@lumavault/ui/components/ui/progress'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
-import { formatSpeed, formatTimeLeft } from '@lumavault/ui/lib/format-speed'
 import { cn } from '@lumavault/ui/lib/utils'
 import {
   MODE_LABELS,
   STEP_LABELS,
 } from '#/components/admin/cinema/sources/download-job-labels'
+import { requestSummary } from '#/components/admin/cinema/sources/download-job-request'
 import {
   classifyQueueTier,
-  jobProgressPercent,
   targetBadgeLabel,
   tierMetaFor,
   type EnrichedJob,
@@ -27,6 +27,7 @@ import {
 } from '#/components/admin/cinema/sources/download-queue-model'
 import { DownloaderHealth } from '#/components/admin/cinema/sources/downloader-health'
 import { JobPoster } from '#/components/admin/cinema/sources/job-poster'
+import { runningJobProgress } from '#/components/admin/cinema/sources/running-job-progress'
 import {
   AlertTriangleIcon,
   CpuIcon,
@@ -202,9 +203,9 @@ function OccupiedSlotCard({
   onCancel,
 }: OccupiedSlotCardProps) {
   const { job, enrichment, artwork } = entry
-  const stats = live?.stats
   const tier = tierMetaFor(classifyQueueTier(job, enrichment))
-  const percent = jobProgressPercent(job)
+  const progress = runningJobProgress(job, live)
+  const percent = progress.percent
   const candidate = job.candidates[job.attempts]
   const targetLabel = targetBadgeLabel(job)
   const bgArt = artwork?.backdropUrl || artwork?.posterUrl
@@ -292,24 +293,23 @@ function OccupiedSlotCard({
 
         <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
           <div className="flex flex-col gap-0.5">
-            <h4 className="truncate text-sm leading-tight font-semibold">
-              {job.displayTitle}
+            <h4 className="text-sm leading-tight font-semibold">
+              <TruncatedText>{job.displayTitle}</TruncatedText>
             </h4>
-            <span className="truncate text-xs text-muted-foreground">
+            <TruncatedText className="text-xs text-muted-foreground">
               {candidate
                 ? `${candidate.sourceName}${candidate.resolutionHeight ? ` · ${candidate.resolutionHeight}p` : ''}${candidate.seeders !== undefined ? ` · ${candidate.seeders} seeds` : ''}`
                 : 'Selecting source...'}
-            </span>
+            </TruncatedText>
+            <TruncatedText className="text-xs text-muted-foreground">
+              {requestSummary(job)}
+            </TruncatedText>
           </div>
 
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between text-[11px] lv-num">
               <span className="truncate text-muted-foreground">
-                {job.totalBytes && job.totalBytes > 0n
-                  ? `${formatBytes(job.downloadedBytes)} / ${formatBytes(job.totalBytes)}`
-                  : job.downloadedBytes > 0n
-                    ? formatBytes(job.downloadedBytes)
-                    : 'Preparing...'}
+                {progress.label}
               </span>
               <span className="font-semibold">
                 {percent === null ? '—' : `${Math.round(percent)}%`}
@@ -319,12 +319,9 @@ function OccupiedSlotCard({
               value={percent ?? 0}
               aria-label={`Slot ${slotNumber} ${job.displayTitle} progress`}
             />
-            {stats ? (
+            {progress.detail ? (
               <span className="text-[11px] text-muted-foreground lv-num">
-                {formatSpeed(stats.bytesPerSecond)}
-                {stats.secondsLeft === undefined
-                  ? ''
-                  : ` · ${formatTimeLeft(stats.secondsLeft)}`}
+                {progress.detail}
               </span>
             ) : null}
           </div>

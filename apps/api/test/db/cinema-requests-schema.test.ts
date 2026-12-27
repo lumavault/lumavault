@@ -7,8 +7,8 @@ import {
   cinemaRequests,
 } from '#/db/schemas/cinema/requests.js'
 import {
+  createEmptyTestDatabase,
   createTestDatabase,
-  pushAllSchemas,
   type TestDatabase,
 } from '#test/support/db.js'
 import { eq, sql } from 'drizzle-orm'
@@ -21,7 +21,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {
@@ -54,7 +53,6 @@ describe('download_jobs table', () => {
       leaseToken: null,
       mode: 'when_ready',
       raceWinner: null,
-      servingFormat: null,
       servingStartedAt: null,
       stalledAt: null,
     })
@@ -66,14 +64,13 @@ describe('download_jobs table', () => {
       tmdbMovieId: 150,
       mode: 'asap',
       raceWinner: 2,
-      servingFormat: 'hls',
       servingStartedAt: now,
       stalledAt: now,
     })
     expect(row).toMatchObject({
       mode: 'asap',
       raceWinner: 2,
-      servingFormat: 'hls',
+      servingStartedAt: now,
     })
   })
 
@@ -81,19 +78,6 @@ describe('download_jobs table', () => {
     expect(
       await constraintOf(insertJob({ tmdbMovieId: 160, raceWinner: 3 })),
     ).toBe('download_jobs_race_winner_range')
-  })
-
-  it('requires serving format and start time together', async () => {
-    expect(
-      await constraintOf(
-        insertJob({ tmdbMovieId: 170, servingFormat: 'file' }),
-      ),
-    ).toBe('download_jobs_serving_set_together')
-    expect(
-      await constraintOf(
-        insertJob({ tmdbMovieId: 170, servingStartedAt: new Date() }),
-      ),
-    ).toBe('download_jobs_serving_set_together')
   })
 
   it('rejects a second active job for the same movie', async () => {
@@ -175,7 +159,7 @@ describe('requests table', () => {
 
 describe('migrations', () => {
   it('creates both tables via pnpm db:migrate', async () => {
-    const fresh = await createTestDatabase()
+    const fresh = await createEmptyTestDatabase()
     try {
       await execFileAsync('pnpm', ['run', 'db:migrate'], {
         cwd: API_DIR,
@@ -193,24 +177,19 @@ describe('migrations', () => {
       const columns = await fresh.db.execute<{ column_name: string }>(sql`
         select column_name from information_schema.columns
         where table_schema = 'cinema' and table_name = 'download_jobs'
-          and column_name in ('mode', 'race_winner', 'serving_format', 'serving_started_at', 'stalled_at')
+          and column_name in ('mode', 'race_winner', 'serving_started_at', 'stalled_at')
         order by column_name
       `)
       expect(columns.rows.map((r) => r.column_name)).toEqual([
         'mode',
         'race_winner',
-        'serving_format',
         'serving_started_at',
         'stalled_at',
       ])
       const modes = await fresh.db.execute<{ mode: string }>(sql`
         select unnest(enum_range(null::cinema.request_mode))::text as mode
       `)
-      expect(modes.rows.map((r) => r.mode)).toEqual([
-        'when_ready',
-        'asap',
-        'wait_for_quality',
-      ])
+      expect(modes.rows.map((r) => r.mode)).toEqual(['when_ready', 'asap'])
     } finally {
       await fresh.drop()
     }

@@ -9,11 +9,7 @@ import {
   cinemaSimilarTitles,
   cinemaTitleGenres,
 } from '#/db/schemas/cinema/discovery.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -22,7 +18,6 @@ let nextTmdbId = 1
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

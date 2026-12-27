@@ -1,25 +1,24 @@
 import * as React from 'react'
-import {
-  RequestMode,
-  RequestStatus,
-} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import { RequestStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { Button } from '@lumavault/ui/components/ui/button'
+import { DropdownMenuItem } from '@lumavault/ui/components/ui/dropdown-menu'
 import {
-  AudioLanguageDialog,
-  ORIGINAL_AUDIO,
-  type AudioChoice,
+  useAudioQuestion,
+  type AudioTitleKind,
+  type TitleAudio,
 } from '#/components/sources/audio-language-dialog'
+import { MoreMenu } from '#/components/sources/more-menu'
+import { cancelledLabel } from '#/components/sources/my-requests'
 import {
   RequestProgress,
   type JobProgress,
 } from '#/components/sources/request-progress'
-import type { RelayMode } from '#/components/sources/use-request-status'
 import {
   CheckIcon,
   PlayIcon,
   PlusIcon,
   RotateCcwIcon,
-  SparklesIcon,
+  XIcon,
 } from 'lucide-react'
 
 const SIZE_CLASS = {
@@ -29,91 +28,85 @@ const SIZE_CLASS = {
 
 interface RequestControlProps {
   status: RequestStatus | undefined
-  // Requests the title to watch once it is in the library.
-  onRequest: (audio: AudioChoice) => void
-  // Requests the title to watch through the watch page in Play now or Wait for quality. Left out
-  // for a season, which only waits.
-  onWatch?: (mode: RelayMode, audio: AudioChoice) => void
-  // What is running for the title, shown while it is on its way.
+  kind: AudioTitleKind
+  // The title's audio languages, which decide whether its request asks for one.
+  audio: TitleAudio | undefined
+  // Requests the title to watch once it is in the library. audioLanguage is the main audio to
+  // save for the title, empty to leave it as it is.
+  onRequest: (audioLanguage: string) => void
+  // Requests the title in Play now, to watch through the watch page. Left out for a season,
+  // which only downloads.
+  onWatch?: (audioLanguage: string) => void
+  // What is running for the title, shown while it is on its way. Once cancelled, it names who
+  // cancelled it.
   progress?: JobProgress
   // What the buttons act on for screen readers, such as "episode 3".
   label?: string
   disabled?: boolean
   size?: keyof typeof SIZE_CLASS
+  // Text of the Request button, such as Request again for a title whose file was removed.
+  requestText?: string
+  // Withdraws the viewer's own request while it is on its way. Left out when there is none.
+  onCancel?: () => void
+  // The viewer's request was queued for them automatically, so while it is on its way they can
+  // still make it their own, joining the job as it is. All but the first way sit in a menu.
+  autoQueued?: boolean
+  // Items for the title's menu, such as Mark watched. They join the auto-queued menu, so there is
+  // never more than one.
+  menuItems?: React.ReactNode
 }
 
-const RELAY_MODES: RelayMode[] = [
-  RequestMode.ASAP,
-  RequestMode.WAIT_FOR_QUALITY,
-]
-
-function WatchButton({
-  mode,
+function PlayNowButton({
   onWatch,
   label,
   disabled,
-  primary,
   sizeClass,
 }: {
-  mode: RelayMode
-  onWatch: (mode: RelayMode) => void
+  onWatch: () => void
   label?: string
   disabled: boolean
-  primary: boolean
   sizeClass: string
 }) {
-  const playNow = mode === RequestMode.ASAP
-  const ariaLabel = playNow
-    ? `Play ${label} now`
-    : `Wait for quality for ${label}`
   return (
     <Button
-      variant={primary ? 'default' : 'secondary'}
+      variant="default"
       disabled={disabled}
-      aria-label={label ? ariaLabel : undefined}
-      onClick={() => onWatch(mode)}
+      aria-label={label ? `Play ${label} now` : undefined}
+      onClick={onWatch}
       className={sizeClass}
     >
-      {playNow ? (
-        <PlayIcon aria-hidden className="size-4 fill-current" />
-      ) : (
-        <SparklesIcon aria-hidden className="size-4" />
-      )}
-      {playNow ? 'Play now' : 'Wait for quality'}
+      <PlayIcon aria-hidden className="size-4 fill-current" />
+      Play now
     </Button>
   )
 }
 
-function isRelayMode(mode: RequestMode): mode is RelayMode {
-  return RELAY_MODES.includes(mode as RelayMode)
+// The viewer's request is still coming: requested, or being prepared to play.
+export function isOnItsWay(status: RequestStatus | undefined) {
+  return (
+    status === RequestStatus.REQUESTED || status === RequestStatus.PREPARING
+  )
 }
 
-// Play now, Wait for quality, and When ready buttons, which ask for the audio language and then
-// turn into the request's status.
+// Play now and Request buttons, which ask for the main audio the first time a title is requested
+// and then turn into the request's status.
 export function RequestControl(props: RequestControlProps) {
-  const { onRequest, onWatch, label } = props
-  // The mode pressed while the audio language dialog is open.
-  const [pending, setPending] = React.useState<RequestMode>()
+  const { kind, audio, onRequest, onWatch, label, menuItems } = props
+  const queued = Boolean(props.autoQueued) && isOnItsWay(props.status)
+  const { ask, dialog } = useAudioQuestion(kind, audio)
   return (
     <>
       <RequestButtons
         {...props}
-        onRequest={() => setPending(RequestMode.WHEN_READY)}
-        onWatch={onWatch ? setPending : undefined}
-        onJoin={onWatch ? (mode) => onWatch(mode, ORIGINAL_AUDIO) : undefined}
+        onRequest={() => ask(onRequest)}
+        onWatch={onWatch ? () => ask(onWatch) : undefined}
+        onJoin={onWatch ? () => onWatch('') : undefined}
+        onKeep={() => onRequest('')}
       />
-      <AudioLanguageDialog
-        open={pending !== undefined}
-        label={label}
-        onClose={() => setPending(undefined)}
-        onConfirm={(audio) => {
-          if (pending !== undefined && isRelayMode(pending)) {
-            onWatch?.(pending, audio)
-          } else {
-            onRequest(audio)
-          }
-        }}
-      />
+      {menuItems && !queued ? (
+        <MoreMenu label={label}>{menuItems}</MoreMenu>
+      ) : null}
+      {dialog}
     </>
   )
 }
@@ -127,37 +120,80 @@ function RequestButtons({
   onJoin,
   disabled = false,
   size = 'lg',
-}: Omit<RequestControlProps, 'onRequest' | 'onWatch'> & {
+  requestText = 'Request',
+  onCancel,
+  autoQueued = false,
+  menuItems,
+  onKeep,
+}: Omit<RequestControlProps, 'kind' | 'audio' | 'onRequest' | 'onWatch'> & {
   onRequest: () => void
-  onWatch?: (mode: RelayMode) => void
+  onWatch?: () => void
   // Opens a job already on its way, which keeps its own audio language.
-  onJoin?: (mode: RelayMode) => void
+  onJoin?: () => void
+  // Makes an auto-queued request the viewer's own, keeping the job's language.
+  onKeep?: () => void
 }) {
   const sizeClass = SIZE_CLASS[size]
-  // The first relay mode a title's job gets keeps it, so only that one is left to join.
-  const joinMode = RELAY_MODES.find((mode) => mode === progress?.mode)
-  const modes = joinMode === undefined ? RELAY_MODES : [joinMode]
   const watchButtons = onWatch ? (
-    <>
-      {modes.map((mode, index) => (
-        <WatchButton
-          key={mode}
-          mode={mode}
-          onWatch={onWatch}
-          label={label}
-          // Waits for the status, so a title already on its way is never requested twice by mistake.
-          disabled={disabled || status === undefined}
-          primary={index === 0}
-          sizeClass={sizeClass}
-        />
-      ))}
-    </>
+    <PlayNowButton
+      onWatch={onWatch}
+      label={label}
+      // Waits for the status, so a title already on its way is never requested twice by mistake.
+      disabled={disabled || status === undefined}
+      sizeClass={sizeClass}
+    />
+  ) : null
+  const cancelButton = onCancel ? (
+    <Button
+      variant="secondary"
+      aria-label={label ? `Cancel ${label}` : undefined}
+      onClick={onCancel}
+      className={sizeClass}
+    >
+      <XIcon aria-hidden className="size-4" />
+      Cancel
+    </Button>
   ) : null
 
   switch (status) {
     case RequestStatus.REQUESTED:
     case RequestStatus.PREPARING: {
       const preparing = status === RequestStatus.PREPARING
+      if (autoQueued) {
+        return (
+          <span
+            data-request-status="auto-queued"
+            className="inline-flex flex-wrap items-center gap-3"
+          >
+            {onJoin ? (
+              <PlayNowButton
+                onWatch={onJoin}
+                label={label}
+                disabled={disabled}
+                sizeClass={sizeClass}
+              />
+            ) : null}
+            {/* On phones the progress takes its own line, under the button and the menu. */}
+            <RequestProgress
+              progress={progress}
+              className="max-sm:order-last"
+            />
+            <MoreMenu label={label}>
+              <DropdownMenuItem disabled={disabled} onClick={onKeep}>
+                <PlusIcon />
+                {requestText}
+              </DropdownMenuItem>
+              {onCancel ? (
+                <DropdownMenuItem onClick={onCancel}>
+                  <XIcon />
+                  Cancel
+                </DropdownMenuItem>
+              ) : null}
+              {menuItems}
+            </MoreMenu>
+          </span>
+        )
+      }
       return (
         <span
           data-request-status={preparing ? 'preparing' : 'requested'}
@@ -168,7 +204,7 @@ function RequestButtons({
               variant="default"
               disabled={disabled}
               aria-label={label ? `Play ${label}` : undefined}
-              onClick={() => onJoin(joinMode ?? RequestMode.ASAP)}
+              onClick={onJoin}
               className={sizeClass}
             >
               <PlayIcon aria-hidden className="size-4 fill-current" />
@@ -176,6 +212,7 @@ function RequestButtons({
             </Button>
           ) : null}
           <RequestProgress progress={progress} />
+          {cancelButton}
         </span>
       )
     }
@@ -190,13 +227,15 @@ function RequestButtons({
         </span>
       )
     case RequestStatus.UNAVAILABLE:
+    case RequestStatus.CANCELLED: {
+      const cancelled = status === RequestStatus.CANCELLED
       return (
         <span
-          data-request-status="unavailable"
+          data-request-status={cancelled ? 'cancelled' : 'unavailable'}
           className="inline-flex flex-wrap items-center gap-3"
         >
           <span className="text-sm font-medium text-muted-foreground">
-            Unavailable
+            {cancelled ? cancelledLabel(progress?.cancelledBy) : 'Unavailable'}
           </span>
           {watchButtons}
           <Button
@@ -211,6 +250,7 @@ function RequestButtons({
           </Button>
         </span>
       )
+    }
     default:
       return (
         <span
@@ -221,12 +261,12 @@ function RequestButtons({
           <Button
             variant={watchButtons ? 'secondary' : 'default'}
             disabled={disabled || status === undefined}
-            aria-label={label ? `Request ${label} when ready` : undefined}
+            aria-label={label ? `Request ${label}` : undefined}
             onClick={onRequest}
             className={sizeClass}
           >
             <PlusIcon aria-hidden className="size-4" />
-            When ready
+            {requestText}
           </Button>
         </span>
       )

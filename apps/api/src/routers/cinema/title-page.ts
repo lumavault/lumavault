@@ -13,12 +13,17 @@ import {
   getLibraryMovieById,
   getLibraryMovieByTmdbId,
 } from '#/data/cinema/movie/get-movie-page.js'
-import { getMyLatestRequestedJobs } from '#/data/cinema/request/get-request.js'
+import {
+  getMyAutoQueuedEpisodes,
+  getMyLatestRequestedJobs,
+  isMyMovieAutoQueued,
+} from '#/data/cinema/request/get-request.js'
 import {
   getLibrarySeriesById,
   getLibrarySeriesByTmdbId,
 } from '#/data/cinema/series/get-series-page.js'
 import { getSimilarTitles } from '#/data/cinema/similar-title/get-similar-title.js'
+import { recordUncheckedTitles } from '#/data/cinema/title-availability/create-title-availability.js'
 import type { TitleRef } from '#/data/cinema/title.js'
 import { getTitleTrailers } from '#/data/cinema/trailer/get-trailer.js'
 import type { DbOrTx } from '#/db/index.js'
@@ -27,6 +32,7 @@ import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import {
   fetchTitleDetails,
   getOutsideTitle,
+  keepAvailableSimilar,
 } from '#/services/cinema-titles/index.js'
 
 import { createCatalogImageUrlSigner } from './catalog-images.js'
@@ -61,7 +67,16 @@ async function getTitleDetails(
     getTitleTrailers(db, title),
     getSimilarTitles(db, title),
   ])
-  return { genres, credits, trailers, similar }
+  return {
+    genres,
+    credits,
+    trailers,
+    similar: await keepAvailableSimilar(
+      db,
+      similar,
+      (s) => s.libraryId === null,
+    ),
+  }
 }
 
 type GetTitleResponse = MessageInitShape<typeof GetTitleResponseSchema>
@@ -81,12 +96,13 @@ async function getMovieTitle(
     return null
   }
   const playable = movie.addedAt !== null
-  const [jobs, details] = await Promise.all([
+  const [jobs, autoQueued, details] = await Promise.all([
     playable
       ? []
       : getMyLatestRequestedJobs(ctx.db, userId, [
           { kind: 'movie', tmdbMovieId: movie.tmdbId },
         ]),
+    isMyMovieAutoQueued(ctx.db, userId, movie.tmdbId),
     getTitleDetails(ctx.db, { kind: 'movie', id: movie.id }),
   ])
   const artUrl = createArtUrlSigner(ctx)
@@ -94,7 +110,13 @@ async function getMovieTitle(
     kind: CatalogKind.MOVIE,
     tmdbId: movie.tmdbId,
     state: titleStateOf(playable, jobs[0]),
-    title: { case: 'movie', value: movieToWire(movie, artUrl) },
+    title: {
+      case: 'movie',
+      value: {
+        ...movieToWire(movie, artUrl),
+        autoQueued: autoQueued && !movie.progress?.finished,
+      },
+    },
     ...titleDetailsToWire(details, artUrl, createCatalogImageUrlSigner(ctx)),
   }
 }
@@ -119,7 +141,7 @@ async function getSeriesTitle(
   }
   // A playable episode is playable whatever its jobs say, so only the rest need a lookup.
   const missing = episodes.filter((ep) => ep.addedAt === null)
-  const [jobs, details, tmdb] = await Promise.all([
+  const [jobs, autoQueued, details, tmdb] = await Promise.all([
     getMyLatestRequestedJobs(
       ctx.db,
       userId,
@@ -130,6 +152,7 @@ async function getSeriesTitle(
         episodeNumber: ep.episodeNumber,
       })),
     ),
+    getMyAutoQueuedEpisodes(ctx.db, userId, series.tmdbId),
     getTitleDetails(ctx.db, { kind: 'series', id: series.id }),
     // Only the season list comes from TMDB; stored episodes list without it.
     fetchTitleDetails(ctx, 'series', series.tmdbId),
@@ -145,6 +168,12 @@ async function getSeriesTitle(
       titleStateOf(ep.addedAt !== null, jobByEpisode.get(episodeKey(ep))),
     ]),
   )
+  const autoKeys = new Set(autoQueued.map(episodeKey))
+  const autoQueuedIds = new Set(
+    episodes
+      .filter((ep) => autoKeys.has(episodeKey(ep)) && !ep.progress?.finished)
+      .map((ep) => ep.id),
+  )
   const artUrl = createArtUrlSigner(ctx)
   return {
     kind: CatalogKind.SERIES,
@@ -152,7 +181,7 @@ async function getSeriesTitle(
     state: seriesStateOf(episodes, states),
     title: {
       case: 'series',
-      value: seriesToWire(series, episodes, artUrl, states),
+      value: seriesToWire(series, episodes, artUrl, states, autoQueuedIds),
     },
     ...titleDetailsToWire(details, artUrl, createCatalogImageUrlSigner(ctx)),
     seasons: catalogSeasonSummariesToWire(tmdb?.seasons ?? []),
@@ -222,6 +251,14 @@ export const module: ApiModule = {
           getOutsideTitle(ctx, lookup.kind, lookup.tmdbId),
         )
         if (outside) {
+          // Titles TMDB lists live are never stored, so the sweep learns of them here.
+          const outsideSimilar = outside.similar.filter((s) => !s.libraryId)
+          await recordUncheckedTitles(ctx.db, outsideSimilar)
+          outside.similar = await keepAvailableSimilar(
+            ctx.db,
+            outside.similar,
+            (s) => !s.libraryId,
+          )
           return outsideTitleToWire(outside, imageUrl)
         }
       }

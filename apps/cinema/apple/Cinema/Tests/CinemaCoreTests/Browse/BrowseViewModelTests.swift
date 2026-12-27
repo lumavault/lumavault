@@ -34,6 +34,37 @@ struct BrowseViewModelTests {
         #expect(viewModel.loadMoreError == nil)
     }
 
+    @Test @MainActor func refreshRereadsThePagesOnScreen() async {
+        let client = FakeBrowseCinemaClient()
+        let viewModel = CinemaBrowseViewModel(
+            client: client,
+            initialSegment: .movies,
+            pageSize: 2,
+            debounceDuration: .zero
+        )
+
+        // Before the first load there is nothing on screen to reread.
+        await viewModel.refresh()
+        #expect(client.kinds().isEmpty)
+
+        await viewModel.loadIfNeeded()
+        await viewModel.loadMore()
+        #expect(viewModel.items.map(\.title) == ["Arrival", "Blade Runner", "Dune"])
+        #expect(viewModel.items.first?.menu == .movie(id: "m-1", tmdbID: 0, watchState: .unwatched, isAvailable: false))
+
+        // Both loaded pages are read again, so the list keeps its length and place.
+        await viewModel.refresh()
+        #expect(client.kinds().count == 4)
+        #expect(viewModel.items.map(\.title) == ["Arrival", "Blade Runner", "Dune"])
+        #expect(viewModel.hasMore == false)
+
+        // A failed reread keeps what is shown.
+        client.setFailNextPage2(true)
+        await viewModel.refresh()
+        #expect(viewModel.items.map(\.title) == ["Arrival", "Blade Runner", "Dune"])
+        #expect(viewModel.hasMore == false)
+    }
+
     @Test @MainActor func switchesSegmentsAndDebouncedSearchResetsPagination() async throws {
         let client = FakeBrowseCinemaClient()
         let viewModel = CinemaBrowseViewModel(
@@ -180,6 +211,20 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
         Lumavault_Cinema_V1_GetPlaybackResponse()
     }
 
+    func getDownloadOptions(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_GetDownloadOptionsResponse {
+        Lumavault_Cinema_V1_GetDownloadOptionsResponse()
+    }
+
+    func startDownload(
+        target: PlaybackTarget,
+        capabilities: Lumavault_Cinema_V1_PlaybackCapabilities
+    ) async throws -> Lumavault_Cinema_V1_StartDownloadResponse {
+        Lumavault_Cinema_V1_StartDownloadResponse()
+    }
+
     func getPlaybackFile(target: PlaybackTarget) async throws -> String {
         ""
     }
@@ -187,7 +232,8 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
     func reportProgress(
         target: PlaybackTarget,
         positionMs: UInt64,
-        durationMs: UInt64
+        durationMs: UInt64,
+        watchedAt: Date?
     ) async throws -> Lumavault_Cinema_V1_ReportProgressResponse {
         Lumavault_Cinema_V1_ReportProgressResponse()
     }
@@ -198,4 +244,12 @@ private final class FakeBrowseCinemaClient: CinemaLibraryClient, @unchecked Send
     ) async throws -> Lumavault_Cinema_V1_SetWatchedResponse {
         Lumavault_Cinema_V1_SetWatchedResponse()
     }
+
+    func getMyListIDs() async throws -> Lumavault_Cinema_V1_GetMyListIdsResponse {
+        Lumavault_Cinema_V1_GetMyListIdsResponse()
+    }
+
+    func addToMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
+
+    func removeFromMyList(title: Lumavault_Cinema_V1_TmdbTitleRef) async throws {}
 }

@@ -1,4 +1,9 @@
-import { keysetBeforeTz, keysetOrderDesc, type PageCursor } from '#/data/sql.js'
+import {
+  keysetBeforeTz,
+  keysetOrderDesc,
+  likeContains,
+  type PageCursor,
+} from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
@@ -7,14 +12,14 @@ import {
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import { cinemaEvictions } from '#/db/schemas/cinema/storage.js'
-import { eq } from 'drizzle-orm'
+import { and, eq, ilike } from 'drizzle-orm'
 
 import type { EvictionListItem } from './types.js'
 
 /** One page of evictions, newest first, with the TMDB IDs of titles still in the catalog. */
 export async function getEvictionPage(
   db: DbOrTx,
-  page: { after?: PageCursor; limit: number },
+  page: { query?: string; after?: PageCursor; limit: number },
 ): Promise<EvictionListItem[]> {
   const t = cinemaEvictions
   return db
@@ -32,7 +37,12 @@ export async function getEvictionPage(
     .leftJoin(cinemaEpisodes, eq(cinemaEpisodes.id, t.episodeId))
     .leftJoin(cinemaSeries, eq(cinemaSeries.id, cinemaEpisodes.seriesId))
     .where(
-      page.after ? keysetBeforeTz(t.evictedAt, t.id, page.after) : undefined,
+      and(
+        page.query
+          ? ilike(t.displayTitle, likeContains(page.query))
+          : undefined,
+        page.after ? keysetBeforeTz(t.evictedAt, t.id, page.after) : undefined,
+      ),
     )
     .orderBy(...keysetOrderDesc(t.evictedAt, t.id))
     .limit(page.limit)

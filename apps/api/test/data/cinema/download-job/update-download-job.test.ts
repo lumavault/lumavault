@@ -19,11 +19,7 @@ import {
   cinemaDownloadJobs,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -86,7 +82,6 @@ async function queue(
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {
@@ -128,7 +123,7 @@ describe('raiseDownloadJobToRelayMode', () => {
     const job = await queue('low')
     await database.db
       .update(cinemaDownloadJobs)
-      .set({ leaseExpirations: 2 })
+      .set({ leaseExpirations: 2, targetPreset: '4k' })
       .where(eq(cinemaDownloadJobs.id, job.id))
     const raised = await raiseDownloadJobToRelayMode(
       database.db,
@@ -138,35 +133,14 @@ describe('raiseDownloadJobToRelayMode', () => {
     expect(raised).toMatchObject({
       mode: 'asap',
       candidates: null,
+      // The preset the old candidates were ranked for goes with them.
+      targetPreset: null,
       attempts: 0,
       leaseExpirations: 0,
       raceWinner: null,
     })
     expect(
       await raiseDownloadJobToRelayMode(database.db, job.id, 'asap'),
-    ).toBeNull()
-  })
-
-  it('keeps the first relay mode a job gets', async () => {
-    const quality = await queue('low')
-    expect(
-      await raiseDownloadJobToRelayMode(
-        database.db,
-        quality.id,
-        'wait_for_quality',
-      ),
-    ).toMatchObject({ mode: 'wait_for_quality', candidates: null })
-    expect(
-      await raiseDownloadJobToRelayMode(database.db, quality.id, 'asap'),
-    ).toBeNull()
-
-    const asap = await queue('low', { mode: 'asap' })
-    expect(
-      await raiseDownloadJobToRelayMode(
-        database.db,
-        asap.id,
-        'wait_for_quality',
-      ),
     ).toBeNull()
   })
 
@@ -181,10 +155,10 @@ describe('raiseDownloadJobToRelayMode', () => {
     const raised = await raiseDownloadJobToRelayMode(
       database.db,
       claimed.id,
-      'wait_for_quality',
+      'asap',
     )
     expect(raised).toMatchObject({
-      mode: 'wait_for_quality',
+      mode: 'asap',
       status: 'downloading',
       candidates: CANDIDATES,
       raceWinner: 1,
@@ -200,14 +174,14 @@ describe('lockNextQueuedDownloadJob and claimQueuedDownloadJob', () => {
     expect(first?.id).toBe(asap.id)
   })
 
-  it('claims Wait for quality in the same tier as Play now, ahead of an older When ready job', async () => {
+  it('claims Play now jobs by priority, all ahead of an older Download job', async () => {
     await queue('high')
-    const asap = await queue('medium', { mode: 'asap' })
-    const quality = await queue('high', { mode: 'wait_for_quality' })
+    const medium = await queue('medium', { mode: 'asap' })
+    const high = await queue('high', { mode: 'asap' })
     const first = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
     const second = await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT)
-    expect(first?.id).toBe(quality.id)
-    expect(second?.id).toBe(asap.id)
+    expect(first?.id).toBe(high.id)
+    expect(second?.id).toBe(medium.id)
   })
 
   it('hands out the highest priority first, then the oldest, skipping jobs without candidates', async () => {
@@ -272,6 +246,43 @@ describe('lockNextQueuedDownloadJob and claimQueuedDownloadJob', () => {
     ).toMatchObject({ kind: 'redownload', status: 'downloading' })
   })
 
+  it('hands out a season queued at once in season and episode order, after older titles', async () => {
+    const older = await queue('high')
+    // One transaction, as a season request queues its episodes, so they share a created time.
+    await database.db.transaction(async (tx) => {
+      for (const [seasonNumber, episodeNumber] of [
+        [2, 1],
+        [1, 3],
+        [1, 1],
+        [1, 2],
+      ] as const) {
+        await createDownloadJobIfNoneActive(tx, {
+          target: {
+            kind: 'episode',
+            tmdbSeriesId: 7,
+            seasonNumber,
+            episodeNumber,
+          },
+          displayTitle: 'Series',
+          priority: 'high',
+          mode: 'when_ready',
+          candidates: CANDIDATES,
+        })
+      }
+    })
+
+    const claimed = []
+    for (let i = 0; i < 5; i++) {
+      claimed.push(await claimNextDownloadJob(database.db, LEASE_EXPIRES_AT))
+    }
+    expect(claimed[0]?.id).toBe(older.id)
+    expect(
+      claimed
+        .slice(1)
+        .map((row) => `S${row?.seasonNumber}E${row?.episodeNumber}`),
+    ).toEqual(['S1E1', 'S1E2', 'S1E3', 'S2E1'])
+  })
+
   it('never gives the same job to two concurrent claims', async () => {
     await queue('high')
     await queue('high')
@@ -312,14 +323,12 @@ describe('lockNextQueuedDownloadJob and claimQueuedDownloadJob', () => {
       }),
     ).toBeNull()
     const asap = await queue('low', { mode: 'asap' })
-    const quality = await queue('low', { mode: 'wait_for_quality' })
+    const other = await queue('low', { mode: 'asap' })
     const claimed = await Promise.all([
       claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, { relayOnly: true }),
       claimNextDownloadJob(database.db, LEASE_EXPIRES_AT, { relayOnly: true }),
     ])
-    expect(claimed.map((c) => c?.id).sort()).toEqual(
-      [asap.id, quality.id].sort(),
-    )
+    expect(claimed.map((c) => c?.id).sort()).toEqual([asap.id, other.id].sort())
   })
 })
 
@@ -423,6 +432,7 @@ describe('clearQueuedSiblingCandidates', () => {
     candidates: StoredCandidate[] | null
     attempts?: number
     status?: 'queued' | 'downloading' | 'ready'
+    kind?: 'redownload'
   }): Promise<DownloadJobRow> {
     const [row] = await database.db
       .insert(cinemaDownloadJobs)
@@ -435,7 +445,9 @@ describe('clearQueuedSiblingCandidates', () => {
         mode: 'when_ready',
         status: options.status ?? 'queued',
         candidates: options.candidates,
+        targetPreset: '1080p',
         attempts: options.attempts ?? 0,
+        ...(options.kind ? { kind: options.kind } : {}),
       })
       .returning()
     return row!
@@ -498,13 +510,55 @@ describe('clearQueuedSiblingCandidates', () => {
     })
 
     expect(cleared).toEqual([ep2.id])
-    expect((await byId(ep2.id)).candidates).toBeNull()
+    expect(await byId(ep2.id)).toMatchObject({
+      candidates: null,
+      targetPreset: null,
+    })
     expect((await byId(ep1.id)).candidates).not.toBeNull()
+    expect((await byId(ep1.id)).targetPreset).toBe('1080p')
     expect((await byId(ep3.id)).candidates).not.toBeNull()
     expect((await byId(ep4Downloading.id)).candidates).not.toBeNull()
     expect((await byId(ep5AlreadyPast.id)).candidates).not.toBeNull()
     expect((await byId(season2.id)).candidates).not.toBeNull()
     expect((await byId(otherSeries.id)).candidates).not.toBeNull()
+  })
+
+  it('drops only the failed releases from a queued re-download, so it keeps its own target', async () => {
+    const failedPack = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 1,
+      candidates: [torrent('a')],
+    })
+    const redownload = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 2,
+      candidates: [torrent('c'), torrent('a'), torrent('b')],
+      attempts: 1,
+      kind: 'redownload',
+    })
+    const emptied = await queueEpisode({
+      seasonNumber: 1,
+      episodeNumber: 3,
+      candidates: [torrent('a')],
+      kind: 'redownload',
+    })
+
+    const changed = await clearQueuedSiblingCandidates(database.db, {
+      tmdbSeriesId: SERIES_ID,
+      seasonNumber: 1,
+      failedInfoHashes: ['a'.repeat(40)],
+      excludeJobId: failedPack.id,
+    })
+
+    expect(changed.sort()).toEqual([redownload.id, emptied.id].sort())
+    expect(await byId(redownload.id)).toMatchObject({
+      attempts: 1,
+      candidates: [torrent('c'), torrent('b')].map((c) =>
+        expect.objectContaining({ infoHash: c.infoHash }),
+      ),
+    })
+    // With nothing left to try, the next claim ends it.
+    expect((await byId(emptied.id)).candidates).toEqual([])
   })
 
   it('clears matching queued episodes across all seasons when seasonNumber is null', async () => {

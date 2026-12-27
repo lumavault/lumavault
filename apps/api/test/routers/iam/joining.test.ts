@@ -20,11 +20,7 @@ import {
   TEST_WEB_ORIGIN,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -143,7 +139,6 @@ async function signUpFromLink(address: string): Promise<TestUser> {
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database)
   app = createApp(ctx, await loadModules())
   superAdmin = await signUp(ctx, 'root@example.com')

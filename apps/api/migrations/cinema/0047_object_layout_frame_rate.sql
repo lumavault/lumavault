@@ -1,0 +1,1 @@
+ALTER TABLE "cinema"."object_layouts" ADD COLUMN "frame_rate" real;

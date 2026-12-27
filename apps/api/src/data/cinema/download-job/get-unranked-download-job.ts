@@ -2,12 +2,12 @@ import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { and, asc, eq, isNull, lte, or } from 'drizzle-orm'
 
-import { whenReadyLast } from './get-download-job.js'
+import { episodeOrder, whenReadyLast } from './get-download-job.js'
 import type { DownloadJobRow } from './types.js'
 
 /**
  * Queued jobs with no candidates chosen yet whose next ranking is due: Play now and Wait for
- * quality first, then highest priority and oldest.
+ * quality first, then highest priority and oldest, then season and episode, matching the claim.
  */
 export async function getUnrankedDownloadJobs(
   db: DbOrTx,
@@ -24,6 +24,11 @@ export async function getUnrankedDownloadJobs(
         or(isNull(t.nextRankAt), lte(t.nextRankAt, options.now)),
       ),
     )
-    .orderBy(whenReadyLast(), asc(t.priority), asc(t.createdAt), asc(t.id))
+    .orderBy(
+      whenReadyLast(),
+      asc(t.priority),
+      asc(t.createdAt),
+      ...episodeOrder(),
+    )
     .limit(options.limit)
 }

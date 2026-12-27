@@ -4,16 +4,20 @@ import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaAudioTracks,
   cinemaMediaFiles,
+  cinemaObjectLayouts,
   cinemaSubtitleTracks,
   cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
-import { eq, isNotNull, sql } from 'drizzle-orm'
+import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { and, asc, desc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { unionAll, type AnyPgColumn } from 'drizzle-orm/pg-core'
 
+import type { StoredMediaFileObject } from './types.js'
+
 /**
- * Every Storage Gateway object a media file owns, one row each: the stored MP4, every video
- * variant, every audio rendition and its AAC fallback, and every subtitle. Columns are
- * mediaFileId, objectId, and isVideo, true for the MP4 and the video variants. Join it to
+ * Every Storage Gateway object a media file owns, one row each: the stored MP4 when it has one,
+ * every video variant, every audio rendition and its AAC fallback, and every subtitle. Columns
+ * are mediaFileId, objectId, and isVideo, true for the MP4 and the video variants. Join it to
  * object claims to size a file, so sizes and eviction count the same objects. Column aliases
  * are unique because Drizzle writes them unqualified, so a name shared with a joined table
  * would be ambiguous.
@@ -31,7 +35,10 @@ export function mediaFileObjects(db: DbOrTx) {
     isVideo: sql<boolean>`${sql.raw(String(isVideo))}`.as('owned_is_video'),
   })
   return unionAll(
-    db.select(objects(f.id, f.objectId, true)).from(f),
+    db
+      .select(objects(f.id, f.objectId, true))
+      .from(f)
+      .where(isNotNull(f.objectId)),
     db
       .select(
         objects(
@@ -73,4 +80,78 @@ export async function listMediaFileObjectIds(
     .where(eq(objects.mediaFileId, uuid(mediaFileId)))
     .catch(noRowsOnBadUuid)
   return rows.map((row) => row.objectId)
+}
+
+/**
+ * Every object one media file owns with its claimed size, which eviction sizes the file by, or
+ * null once released. Video variants come first, oldest first, so the original leads, then the
+ * whole MP4, then each audio track followed by its fallback, then subtitles. Empty for a missing
+ * file or a bad ID.
+ */
+export async function listStoredMediaFileObjects(
+  db: DbOrTx,
+  mediaFileId: string,
+): Promise<StoredMediaFileObject[]> {
+  const objects = mediaFileObjects(db)
+  const v = cinemaVideoVariants
+  const a = cinemaAudioTracks
+  const s = cinemaSubtitleTracks
+  const isAacFallback = sql<boolean>`${a.aacFallbackObjectId} is not distinct from ${objects.objectId}`
+  return db
+    .select({
+      sizeBytes: iamObjectClaims.bytes,
+      variant: { id: v.id },
+      // Drizzle reads a joined group as null when its first column is, so each leads with its ID.
+      audio: {
+        id: a.id,
+        language: a.language,
+        label: a.label,
+        codec: a.codec,
+        channels: a.channels,
+      },
+      isAacFallback,
+      subtitle: {
+        id: s.id,
+        language: s.language,
+        label: s.label,
+        isForced: s.isForced,
+      },
+      layout: {
+        codec: cinemaObjectLayouts.codec,
+        width: cinemaObjectLayouts.width,
+        height: cinemaObjectLayouts.height,
+      },
+    })
+    .from(objects)
+    .leftJoin(
+      iamObjectClaims,
+      and(
+        eq(iamObjectClaims.objectId, objects.objectId),
+        isNull(iamObjectClaims.releasedAt),
+      ),
+    )
+    .leftJoin(v, eq(v.objectId, objects.objectId))
+    .leftJoin(
+      a,
+      or(
+        eq(a.objectId, objects.objectId),
+        eq(a.aacFallbackObjectId, objects.objectId),
+      ),
+    )
+    .leftJoin(s, eq(s.objectId, objects.objectId))
+    .leftJoin(
+      cinemaObjectLayouts,
+      eq(cinemaObjectLayouts.objectId, objects.objectId),
+    )
+    .where(eq(objects.mediaFileId, uuid(mediaFileId)))
+    .orderBy(
+      desc(objects.isVideo),
+      asc(v.createdAt),
+      asc(v.id),
+      asc(a.streamIndex),
+      asc(isAacFallback),
+      asc(s.addedAt),
+      asc(s.id),
+    )
+    .catch(noRowsOnBadUuid)
 }

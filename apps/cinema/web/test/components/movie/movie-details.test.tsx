@@ -1,3 +1,4 @@
+import { TitleState } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { screen } from '@testing-library/react'
 import { MovieDetails } from '#/components/movie/movie-details'
 import { makeMovie } from '#test/support/cinema-catalog'
@@ -11,6 +12,7 @@ describe('MovieDetails', () => {
     renderComponent(
       <MovieDetails
         movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
         details={NO_DETAILS}
         extraAction={<button type="button">Save movie</button>}
       />,
@@ -31,6 +33,7 @@ describe('MovieDetails', () => {
           ageRating: 'PG-13',
           score: 7.84,
         })}
+        state={TitleState.PLAYABLE}
         details={makeDetails()}
       />,
     )
@@ -52,6 +55,7 @@ describe('MovieDetails', () => {
     renderComponent(
       <MovieDetails
         movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
         details={NO_DETAILS}
       />,
     )
@@ -66,6 +70,7 @@ describe('MovieDetails', () => {
     renderComponent(
       <MovieDetails
         movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
         details={makeDetails()}
       />,
     )
@@ -79,10 +84,37 @@ describe('MovieDetails', () => {
     renderComponent(
       <MovieDetails
         movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
         details={NO_DETAILS}
       />,
     )
     await screen.findByRole('link', { name: 'Play' })
     expect(screen.queryByRole('button', { name: 'Trailer' })).toBeNull()
+  })
+
+  it('labels a playable movie queued when the viewer saved it', async () => {
+    const { unmount } = renderComponent(
+      <MovieDetails
+        movie={makeMovie({ id: 'm1', title: 'Arrival', autoQueued: true })}
+        state={TitleState.PLAYABLE}
+        details={NO_DETAILS}
+      />,
+    )
+    expect(
+      await screen.findByText('Automatically queued for you'),
+    ).toBeInTheDocument()
+    unmount()
+
+    renderComponent(
+      <MovieDetails
+        movie={makeMovie({ id: 'm1', title: 'Arrival' })}
+        state={TitleState.PLAYABLE}
+        details={NO_DETAILS}
+      />,
+    )
+    expect(await screen.findByRole('link', { name: 'Play' })).toBeVisible()
+    expect(
+      screen.queryByText('Automatically queued for you'),
+    ).not.toBeInTheDocument()
   })
 })

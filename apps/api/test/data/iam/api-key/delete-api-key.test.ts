@@ -6,11 +6,7 @@ import { user } from '#/db/schemas/auth.js'
 import { iamApiKeys } from '#/db/schemas/iam.js'
 import { newApiKeyRow } from '#test/support/api-keys.js'
 import { createTestContext, signUp } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -19,7 +15,6 @@ let ownerId: string
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ownerId = (await signUp(createTestContext(database), 'admin@example.com')).id
 })
 

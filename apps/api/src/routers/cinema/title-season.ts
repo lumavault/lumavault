@@ -3,7 +3,10 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaService } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { getLibraryEpisodesBySeriesId } from '#/data/cinema/episode/get-episode.js'
-import { getMyLatestRequestedJobs } from '#/data/cinema/request/get-request.js'
+import {
+  getMyAutoQueuedEpisodes,
+  getMyLatestRequestedJobs,
+} from '#/data/cinema/request/get-request.js'
 import { getLibrarySeriesByTmdbId } from '#/data/cinema/series/get-series-page.js'
 import {
   nonNegativeIntSchema,
@@ -46,17 +49,20 @@ export const module: ApiModule = {
         throw new ConnectError('season not found', Code.NotFound)
       }
       // A playable episode is playable whatever its jobs say, so only the rest need a lookup.
-      const jobs = await getMyLatestRequestedJobs(
-        ctx.db,
-        viewer.userId,
-        entries
-          .filter((e) => !('stored' in e) || e.stored.addedAt === null)
-          .map((e) => ({
-            kind: 'episode' as const,
-            tmdbSeriesId,
-            ...seasonEntryJobKey(e, seasonNumber),
-          })),
-      )
+      const [jobs, autoQueued] = await Promise.all([
+        getMyLatestRequestedJobs(
+          ctx.db,
+          viewer.userId,
+          entries
+            .filter((e) => !('stored' in e) || e.stored.addedAt === null)
+            .map((e) => ({
+              kind: 'episode' as const,
+              tmdbSeriesId,
+              ...seasonEntryJobKey(e, seasonNumber),
+            })),
+        ),
+        getMyAutoQueuedEpisodes(ctx.db, viewer.userId, tmdbSeriesId),
+      ])
       const key = (e: {
         seasonNumber: number | null
         episodeNumber: number | null
@@ -69,11 +75,17 @@ export const module: ApiModule = {
           .filter((e) => 'stored' in e && e.stored.addedAt === null)
           .map((e) => key(seasonEntryJobKey(e, seasonNumber))),
       )
+      const autoKeys = new Set(autoQueued.map(key))
       const episodes = entries.map((entry) => {
         const k = key(seasonEntryJobKey(entry, seasonNumber))
-        const job =
-          'stored' in entry || !storedKeys.has(k) ? jobByKey.get(k) : undefined
-        return seasonEntryToWire(entry, seasonNumber, job, artUrl, imageUrl)
+        const own = 'stored' in entry || !storedKeys.has(k)
+        const job = own ? jobByKey.get(k) : undefined
+        // The label stays once the episode is in the library, until the viewer finishes it.
+        const finished = 'stored' in entry && entry.stored.progress?.finished
+        return {
+          ...seasonEntryToWire(entry, seasonNumber, job, artUrl, imageUrl),
+          autoQueued: own && autoKeys.has(k) && !finished,
+        }
       })
       return { seasonNumber, episodes, checked: tmdb !== undefined }
     })

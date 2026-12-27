@@ -1,23 +1,35 @@
 import { create, toJson } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
+  ConversionProgressSchema,
+  CopyKind,
+  CopyProgressSchema,
   DownloaderStatusSchema,
   DownloadJobStatsSchema,
   DownloadStep,
+  MyRequestSchema,
   TitleDownloadStatsSchema,
+  TitleRequestStatusSchema,
   ViewerStep,
   WatchDownloadStatsResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
+import type { MyRequestItem } from '#/data/cinema/request/types.js'
 import {
+  conversionProgressFromWire,
+  copyProgressFromWire,
   downloaderStatusFromWire,
+  downloadJobEventToWire,
   downloadJobStatsFromWire,
   downloadStatsToWire,
   downloadStepFromWire,
   downloadStepToWire,
+  myRequestToWire,
   titleDownloadStatsToWire,
+  titleRequestStatusToWire,
   viewerStepFor,
   type DownloaderStatusValue,
+  type DownloadJobStatsValue,
   type LiveJobStats,
 } from '#/routers/cinema-sources/convert.js'
 import { describe, expect, it } from 'vitest'
@@ -40,22 +52,25 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     priority: 'high',
     status: 'downloading',
     candidates: null,
+    targetPreset: null,
     originalLanguage: null,
     audioLanguage: null,
     requestedAudioLanguage: null,
+    redownloadReason: null,
     whenAudioMissing: 'fall_back_to_english',
     audioCheck: true,
     attempts: 0,
     leaseExpirations: 0,
     rankFailures: 0,
     nextRankAt: null,
+    releaseAt: null,
     downloadedBytes: 250n,
     totalBytes: 1000n,
+    copyTicketBytes: 0n,
     error: null,
     downloaderStep: 'downloading',
     mode: 'when_ready',
     raceWinner: null,
-    servingFormat: null,
     servingStartedAt: null,
     stalledAt: null,
     waitReason: null,
@@ -70,7 +85,7 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
   }
 }
 
-function torrentLive(): LiveJobStats {
+function torrentLive(): LiveJobStats & { stats: DownloadJobStatsValue } {
   return {
     stats: {
       bytesPerSecond: 2_000_000,
@@ -89,6 +104,19 @@ function torrentLive(): LiveJobStats {
       bytesPerSecond: [1_000_000, 2_000_000],
       newestAt: NEWEST_AT,
     },
+    conversion: null,
+    copy: null,
+    saving: null,
+  }
+}
+
+function convertingLive(): LiveJobStats {
+  return {
+    stats: null,
+    speedHistory: { bytesPerSecond: [], newestAt: null },
+    conversion: { percent: 42, secondsLeft: 3_900 },
+    copy: null,
+    saving: null,
   }
 }
 
@@ -105,6 +133,7 @@ const STATUS: DownloaderStatusValue = {
   conversionsRunning: 1,
   conversionsWaiting: 2,
   oldestConversionWaitSeconds: 40,
+  copyQueue: [],
 }
 
 function codeOf(fn: () => unknown): Code | 'ok' {
@@ -160,14 +189,70 @@ describe('downloadJobStatsFromWire', () => {
   })
 })
 
+describe('conversionProgressFromWire', () => {
+  it('returns null when the report carries no conversion progress', () => {
+    expect(conversionProgressFromWire(undefined)).toBeNull()
+  })
+
+  it('reads the percent and time left, which stays unset until known', () => {
+    expect(
+      conversionProgressFromWire(
+        create(ConversionProgressSchema, { percent: 42, secondsLeft: 3_900 }),
+      ),
+    ).toEqual({ percent: 42, secondsLeft: 3_900 })
+    expect(
+      conversionProgressFromWire(create(ConversionProgressSchema, {})),
+    ).toEqual({ percent: 0, secondsLeft: null })
+  })
+
+  it('rejects a percent over 100', () => {
+    const wire = create(ConversionProgressSchema, { percent: 101 })
+    expect(codeOf(() => conversionProgressFromWire(wire))).toBe(
+      Code.InvalidArgument,
+    )
+  })
+})
+
+describe('copyProgressFromWire', () => {
+  it('reads the copy kind, percent and time left', () => {
+    expect(copyProgressFromWire(undefined)).toBeNull()
+    expect(
+      copyProgressFromWire(
+        create(CopyProgressSchema, { kind: CopyKind.H264_720P, percent: 30 }),
+      ),
+    ).toEqual({ kind: 'h264_720p', percent: 30, secondsLeft: null })
+  })
+
+  it('rejects an unset kind or a percent over 100', () => {
+    expect(
+      codeOf(() =>
+        copyProgressFromWire(create(CopyProgressSchema, { percent: 1 })),
+      ),
+    ).toBe(Code.InvalidArgument)
+    expect(
+      codeOf(() =>
+        copyProgressFromWire(
+          create(CopyProgressSchema, {
+            kind: CopyKind.H264_720P,
+            percent: 101,
+          }),
+        ),
+      ),
+    ).toBe(Code.InvalidArgument)
+  })
+})
+
 describe('downloaderStatusFromWire', () => {
   it('returns null when the request carries no status', () => {
-    expect(downloaderStatusFromWire(undefined)).toBeNull()
+    expect(downloaderStatusFromWire(undefined, [])).toBeNull()
   })
 
   it('reads every field', () => {
     expect(
-      downloaderStatusFromWire(create(DownloaderStatusSchema, STATUS)),
+      downloaderStatusFromWire(
+        create(DownloaderStatusSchema, { ...STATUS, copyQueue: [] }),
+        [],
+      ),
     ).toEqual(STATUS)
   })
 })
@@ -191,6 +276,39 @@ describe('downloadStatsToWire', () => {
     )
     expect(wire.downloader?.publicIp).toBe('203.0.113.7')
     expect(wire.downloader?.diskFloorBytes).toBe(50_000_000_000n)
+  })
+
+  it('carries a converting job with its progress and no stats', () => {
+    const wire = create(
+      WatchDownloadStatsResponseSchema,
+      downloadStatsToWire([{ jobId: 'job-1', ...convertingLive() }], null),
+    )
+    expect(wire.jobs[0]?.stats).toBeUndefined()
+    expect(wire.jobs[0]?.conversion?.percent).toBe(42)
+    expect(wire.jobs[0]?.conversion?.secondsLeft).toBe(3_900)
+  })
+
+  it('carries a copying job with its copy progress', () => {
+    const wire = create(
+      WatchDownloadStatsResponseSchema,
+      downloadStatsToWire(
+        [
+          {
+            jobId: 'job-1',
+            ...convertingLive(),
+            conversion: null,
+            copy: { kind: 'h264_480p', percent: 5, secondsLeft: null },
+          },
+        ],
+        null,
+      ),
+    )
+    expect(wire.jobs[0]?.conversion).toBeUndefined()
+    expect(wire.jobs[0]?.copy).toMatchObject({
+      kind: CopyKind.H264_480P,
+      percent: 5,
+    })
+    expect(wire.jobs[0]?.copy?.secondsLeft).toBeUndefined()
   })
 
   it('leaves the downloader unset and history time unset when empty', () => {
@@ -264,6 +382,20 @@ describe('titleDownloadStatsToWire', () => {
     expect(wire.live).toBeUndefined()
   })
 
+  it('keeps conversion progress from viewers, who see Finishing up', () => {
+    const wire = create(
+      TitleDownloadStatsSchema,
+      titleDownloadStatsToWire(
+        MOVIE,
+        jobRow({ downloaderStep: 'converting' }),
+        convertingLive(),
+        null,
+      ),
+    )
+    expect(wire.step).toBe(ViewerStep.FINISHING_UP)
+    expect(wire.live).toBeUndefined()
+  })
+
   it('leaves live stats unset for a downloading job with none yet', () => {
     const wire = create(
       TitleDownloadStatsSchema,
@@ -289,6 +421,78 @@ describe('titleDownloadStatsToWire', () => {
   })
 })
 
+describe('waiting for release', () => {
+  const EPISODE = {
+    kind: 'episode',
+    tmdbSeriesId: 1399,
+    seasonNumber: 8,
+    episodeNumber: 6,
+  } as const
+  // Searching starts 00:00 UTC the day before the air date.
+  const releaseAt = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
+  const airDate = new Date(releaseAt.getTime() + 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10)
+  const waiting = jobRow({
+    tmdbMovieId: null,
+    tmdbSeriesId: 1399,
+    seasonNumber: 8,
+    episodeNumber: 6,
+    displayTitle: 'Show S08E06',
+    status: 'queued',
+    downloaderStep: null,
+    releaseAt,
+  })
+
+  it('shows Waiting for release and the air date on the request status', () => {
+    const wire = create(
+      TitleRequestStatusSchema,
+      titleRequestStatusToWire(EPISODE, false, waiting),
+    )
+    expect(wire.step).toBe(ViewerStep.WAITING_FOR_RELEASE)
+    expect(wire.airDate).toBe(airDate)
+  })
+
+  it("shows the air date on the viewer's own request", () => {
+    const item: MyRequestItem = {
+      request: {
+        id: 'req-1',
+        userId: 'user-1',
+        jobId: waiting.id,
+        priority: 'high',
+        mode: 'when_ready',
+        autoQueued: false,
+        createdAt: NEWEST_AT,
+      },
+      job: waiting,
+      libraryId: null,
+      finished: false,
+    }
+    const wire = create(
+      MyRequestSchema,
+      myRequestToWire(item, () => ''),
+    )
+    expect(wire.step).toBe(ViewerStep.WAITING_FOR_RELEASE)
+    expect(wire.airDate).toBe(airDate)
+  })
+
+  it('leaves the air date empty once the release time passed', () => {
+    const released = { ...waiting, releaseAt: new Date(Date.now() - 60_000) }
+    const wire = create(
+      TitleRequestStatusSchema,
+      titleRequestStatusToWire(EPISODE, false, released),
+    )
+    expect(wire.step).toBe(ViewerStep.FINDING_A_COPY)
+    expect(wire.airDate).toBe('')
+  })
+
+  it('shows Waiting for release ahead of Low storage', () => {
+    expect(viewerStepFor({ ...waiting, waitReason: 'low_storage' })).toBe(
+      ViewerStep.WAITING_FOR_RELEASE,
+    )
+  })
+})
+
 describe('waiting for disk', () => {
   it('round-trips the step between the wire and storage', () => {
     expect(downloadStepFromWire(DownloadStep.WAITING_FOR_DISK)).toBe(
@@ -303,5 +507,70 @@ describe('waiting for disk', () => {
     expect(viewerStepFor(jobRow({ downloaderStep: 'waiting_for_disk' }))).toBe(
       ViewerStep.WAITING_FOR_SPACE,
     )
+  })
+})
+
+describe('conversion steps', () => {
+  it.each([
+    ['waiting_for_conversion', DownloadStep.WAITING_FOR_CONVERSION],
+    ['converting_audio', DownloadStep.CONVERTING_AUDIO],
+    ['extracting_subtitles', DownloadStep.EXTRACTING_SUBTITLES],
+  ] as const)(
+    'round-trips %s and shows viewers Finishing up',
+    (value, wire) => {
+      expect(downloadStepFromWire(wire)).toBe(value)
+      expect(downloadStepToWire(value)).toBe(wire)
+      expect(viewerStepFor(jobRow({ downloaderStep: value }))).toBe(
+        ViewerStep.FINISHING_UP,
+      )
+    },
+  )
+})
+
+describe('copying', () => {
+  it.each([
+    ['copying', DownloadStep.COPYING],
+    ['waiting_for_copies', DownloadStep.WAITING_FOR_COPIES],
+  ] as const)(
+    'round-trips %s and shows viewers Finishing up',
+    (value, wire) => {
+      expect(downloadStepFromWire(wire)).toBe(value)
+      expect(downloadStepToWire(value)).toBe(wire)
+      expect(viewerStepFor(jobRow({ downloaderStep: value }))).toBe(
+        ViewerStep.FINISHING_UP,
+      )
+    },
+  )
+
+  it('stops showing Low storage once a copy gave up waiting', () => {
+    const waited = {
+      status: 'downloading' as const,
+      downloaderStep: 'copying' as const,
+      waitReason: 'low_storage' as const,
+      waitingSince: NEWEST_AT,
+    }
+    expect(viewerStepFor(jobRow({ ...waited, notBefore: NEWEST_AT }))).toBe(
+      ViewerStep.LOW_STORAGE,
+    )
+    expect(viewerStepFor(jobRow({ ...waited, notBefore: null }))).toBe(
+      ViewerStep.FINISHING_UP,
+    )
+  })
+})
+
+describe('downloadJobEventToWire', () => {
+  it('opens a serving started event stored with the old relay format', () => {
+    const wire = downloadJobEventToWire({
+      event: {
+        id: 7,
+        jobId: 'job-1',
+        kind: 'serving_started',
+        details: { format: 'RELAY_STREAM_FORMAT_FILE' },
+        userId: null,
+        occurredAt: NEWEST_AT,
+      },
+      user: null,
+    })
+    expect(wire.details?.case).toBe('servingStarted')
   })
 })

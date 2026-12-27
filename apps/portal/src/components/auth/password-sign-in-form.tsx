@@ -14,6 +14,8 @@ export interface PasswordSignInFormProps {
   autoFocusEmail?: boolean
   isSubmitting?: boolean
   submitLabel?: string
+  // Where to go after signing in, carried along if the visitor resets their password first.
+  returnTo?: string | null
   onSubmit: (values: PasswordSignInValues) => Promise<void> | void
 }
 
@@ -22,6 +24,7 @@ export function PasswordSignInForm({
   autoFocusEmail = false,
   isSubmitting = false,
   submitLabel = 'Sign in',
+  returnTo,
   onSubmit,
 }: PasswordSignInFormProps) {
   const form = useAppForm({
@@ -74,6 +77,7 @@ export function PasswordSignInForm({
           <div className="flex justify-end">
             <Link
               to="/forgot-password"
+              search={returnTo ? { returnTo } : undefined}
               className="text-xs text-muted-foreground underline-offset-4 hover:underline"
             >
               Forgot password?

@@ -12,7 +12,6 @@ import {
   DownloadStep,
   QualityPreset,
   RelayPlaybackState,
-  RelayStreamFormat,
   RequestMode,
   RequestStatus,
   VideoCodec,
@@ -29,10 +28,12 @@ import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
 import {
+  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import {
   cinemaDownloadJobs,
@@ -40,20 +41,17 @@ import {
 } from '#/db/schemas/cinema/requests.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
 import { createTmdbClient } from '#/lib/tmdb/index.js'
-import { RPC_PREFIX } from '#/routes.js'
+import { CINEMA_HLS_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { claimObject } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
   TEST_ENV,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { startTestGateway, type TestGateway } from '#test/support/gateway.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
@@ -147,7 +145,7 @@ function candidate(n: number): StoredCandidate {
 async function queueJob(
   options: {
     episode?: [number, number]
-    mode?: 'when_ready' | 'asap' | 'wait_for_quality'
+    mode?: 'when_ready' | 'asap'
   } = {},
 ): Promise<string> {
   const [row] = await ctx.db
@@ -204,14 +202,10 @@ async function claimAndWin(): Promise<DownloadTask> {
   return task!
 }
 
-function startServing(
-  task: DownloadTask,
-  format = RelayStreamFormat.FILE,
-): Promise<unknown> {
+function startServing(task: DownloadTask): Promise<unknown> {
   return sourcesClient(admin.headers).startServingDownload({
     jobId: task.jobId,
     leaseToken: task.leaseToken,
-    format,
   })
 }
 
@@ -244,6 +238,22 @@ async function finish(task: DownloadTask): Promise<string> {
     },
   })
   return mediaFileId
+}
+
+// Gives a finished file the video variant and stored audio track GetPlayback needs.
+async function addHlsCopies(mediaFileId: string): Promise<void> {
+  await database.db.insert(cinemaVideoVariants).values({
+    mediaFileId,
+    objectId: await claimObject(database, 64n),
+  })
+  await database.db.insert(cinemaAudioTracks).values({
+    mediaFileId,
+    streamIndex: 1,
+    codec: 'aac',
+    channels: 2,
+    isDefault: true,
+    objectId: await claimObject(database, 64n),
+  })
 }
 
 // Stores a WebVTT track on the Gateway and attaches it, as the downloader does after finishing.
@@ -287,7 +297,6 @@ beforeAll(async () => {
     createTestDatabase(),
     startTestGateway(),
   ])
-  await pushAllSchemas(database)
   const tmdb = {
     ...createTmdbClient({ apiKey: 'unused' }),
     async getMovie(id: number) {
@@ -296,6 +305,7 @@ beforeAll(async () => {
         title: 'The Matrix',
         overview: '',
         releaseYear: 1999,
+        releaseDate: '1999-03-31',
         runtimeMinutes: 136,
         posterPath: null,
         backdropPath: null,
@@ -381,11 +391,10 @@ describe('GetRelayPlayback', () => {
     const res = await relayPlayback(viewer)
     expect(res.state).toBe(RelayPlaybackState.READY)
     expect(res.mode).toBe(RequestMode.ASAP)
-    expect(res.stream?.format).toBe(RelayStreamFormat.FILE)
 
     const url = new URL(res.stream!.url)
     expect(url.origin).toBe(TEST_ENV.LUMAVAULT_RELAY_URL)
-    expect(url.pathname).toBe(`/v1/jobs/${jobId}/stream`)
+    expect(url.pathname).toBe(`/v1/jobs/${jobId}/index.m3u8`)
     const token = url.searchParams.get('token')!
     const claims = verifyRelayTicket(ctx.config.relaySecret, token)
     expect(claims).toMatchObject({ jobId, userId: viewer.id })
@@ -405,26 +414,6 @@ describe('GetRelayPlayback', () => {
     expect(verifyRelayTicket(ctx.config.relaySecret, otherToken).userId).toBe(
       otherViewer.id,
     )
-  })
-
-  it('serves a Wait for quality job the same way', async () => {
-    const jobId = await queueJob({ mode: 'wait_for_quality' })
-    expect(await relayPlayback(viewer)).toMatchObject({
-      state: RelayPlaybackState.PREPARING,
-      mode: RequestMode.WAIT_FOR_QUALITY,
-    })
-    const task = await claimAndWin()
-    expect(task.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    await startServing(task)
-
-    const res = await relayPlayback(viewer)
-    expect(res.state).toBe(RelayPlaybackState.READY)
-    expect(res.mode).toBe(RequestMode.WAIT_FOR_QUALITY)
-    const token = new URL(res.stream!.url).searchParams.get('token')!
-    expect(verifyRelayTicket(ctx.config.relaySecret, token)).toMatchObject({
-      jobId,
-      userId: viewer.id,
-    })
   })
 
   it('adds the title to the library with no file when the job starts serving', async () => {
@@ -447,13 +436,12 @@ describe('GetRelayPlayback', () => {
     ).toBe(0)
   })
 
-  it('serves an HLS job from its playlist and names the library episode', async () => {
+  it('serves an episode job from its playlist and names the library episode', async () => {
     const jobId = await queueJob({ episode: [1, 2] })
     const task = await claimAndWin()
-    await startServing(task, RelayStreamFormat.HLS)
+    await startServing(task)
 
     const res = await relayPlayback(viewer, episodeTarget(1, 2))
-    expect(res.stream?.format).toBe(RelayStreamFormat.HLS)
     expect(new URL(res.stream!.url).pathname).toBe(
       `/v1/jobs/${jobId}/index.m3u8`,
     )
@@ -619,13 +607,10 @@ describe('GetRelayPlayback', () => {
 })
 
 describe('StartServingDownload', () => {
-  it('refuses a When ready job, an unspecified format, a stale lease, and viewers', async () => {
+  it('refuses a Download job, a stale lease, and viewers', async () => {
     await queueJob({ mode: 'when_ready' })
     const { task } = await sourcesClient(admin.headers).claimDownloadJob({})
     expect(await codeOf(startServing(task!))).toBe(Code.FailedPrecondition)
-    expect(
-      await codeOf(startServing(task!, RelayStreamFormat.UNSPECIFIED)),
-    ).toBe(Code.InvalidArgument)
     expect(
       await codeOf(
         startServing({
@@ -639,7 +624,6 @@ describe('StartServingDownload', () => {
         sourcesClient(viewer.headers).startServingDownload({
           jobId: task!.jobId,
           leaseToken: task!.leaseToken,
-          format: RelayStreamFormat.FILE,
         }),
       ),
     ).toBe(Code.PermissionDenied)
@@ -650,10 +634,9 @@ describe('StartServingDownload', () => {
     const task = await claimAndWin()
     await startServing(task)
     const first = (await jobRow(jobId)).servingStartedAt
-    await startServing(task, RelayStreamFormat.HLS)
+    await startServing(task)
     const row = await jobRow(jobId)
     expect(row.servingStartedAt).toEqual(first)
-    expect(row.servingFormat).toBe('hls')
   })
 })
 
@@ -686,7 +669,8 @@ describe('a served title with no file yet', () => {
     await queueJob()
     const task = await claimAndWin()
     await startServing(task)
-    await finish(task)
+    const mediaFileId = await finish(task)
+    await addHlsCopies(mediaFileId)
     const { libraryTarget } = await relayPlayback(viewer)
 
     const playback = await cinemaClient(viewer.headers).getPlayback({
@@ -694,7 +678,9 @@ describe('a served title with no file yet', () => {
     })
     expect(playback.sources.length).toBeGreaterThan(0)
     for (const source of playback.sources) {
-      expect(new URL(source.url).origin).toBe(new URL(gw.baseUrl).origin)
+      expect(new URL(source.url).pathname).toBe(
+        `${CINEMA_HLS_PATH}/${mediaFileId}/master.m3u8`,
+      )
       expect(source.url).not.toContain(TEST_ENV.LUMAVAULT_RELAY_URL)
     }
   })

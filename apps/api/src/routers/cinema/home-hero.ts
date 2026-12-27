@@ -1,16 +1,20 @@
 // Home's hero carousel, mixed from the shelves already built.
 import { HOME_HERO_LIMIT } from './constants.js'
-import { entryKey, type CatalogEntry } from './home-convert.js'
+import {
+  entryKey,
+  type CatalogEntry,
+  type SimilarEntry,
+} from './home-convert.js'
 
 /**
  * One title each from Recently Added, My List, the first Because you watched shelf and the
  * first genre shelf, then filled from Recently Added. Each source gives its first unpicked
- * title with a backdrop, otherwise its first unpicked title.
+ * title with a backdrop, otherwise its first unpicked title. Outside titles are never picked.
  */
 export function buildHeroes(sources: {
   recentlyAdded: CatalogEntry[]
   myList: CatalogEntry[]
-  becauseYouWatched: CatalogEntry[]
+  becauseYouWatched: SimilarEntry[]
   genre: CatalogEntry[]
 }): CatalogEntry[] {
   const picked = new Map<string, CatalogEntry>()
@@ -23,7 +27,11 @@ export function buildHeroes(sources: {
   }
   pickFrom(sources.recentlyAdded)
   pickFrom(sources.myList)
-  pickFrom(sources.becauseYouWatched)
+  pickFrom(
+    sources.becauseYouWatched.filter(
+      (entry): entry is CatalogEntry => entry.kind !== 'outsideTitle',
+    ),
+  )
   pickFrom(sources.genre)
   while (picked.size < HOME_HERO_LIMIT) {
     const before = picked.size

@@ -4,15 +4,12 @@ import {
 } from '#/data/cinema/release-history/get-release-history.js'
 import {
   recordReleaseFailure,
+  recordReleaseMissingAudio,
   recordReleaseSuccess,
 } from '#/data/cinema/release-history/upsert-release-history.js'
 import { cinemaReleaseHistory } from '#/db/schemas/cinema/release-history.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -25,7 +22,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {
@@ -66,7 +62,6 @@ describe('release history data layer', () => {
       releaseType: 'web',
       releaseGroup: 'FLUX',
       bingeGroup: 'torrentio|1080p|FLUX',
-      servingFormat: 'file',
       now: t1,
     })
 
@@ -87,11 +82,10 @@ describe('release history data layer', () => {
       releaseType: 'web',
       releaseGroup: 'FLUX',
       bingeGroup: 'torrentio|1080p|FLUX',
-      servingFormat: 'file',
       lastUsedAt: t1,
     })
 
-    // A second success without servingFormat or releaseGroup keeps earlier confirmed metadata.
+    // A second success without releaseGroup keeps earlier confirmed metadata.
     const second = await recordReleaseSuccess(database.db, {
       target: { kind: 'movie', tmdbMovieId: 603 },
       infoHash: HASH_UPPER.toLowerCase(),
@@ -110,7 +104,6 @@ describe('release history data layer', () => {
       trackers: ['udp://tracker.one:80'],
       matchedPreset: '4k',
       releaseGroup: 'FLUX',
-      servingFormat: 'file',
       lastUsedAt: t2,
     })
   })
@@ -291,5 +284,29 @@ describe('release history data layer', () => {
     const surviving = rows.find((r) => r.id === linked.id)
     expect(surviving).toBeDefined()
     expect(surviving!.sourceId).toBeNull()
+  })
+
+  it('adds up the languages a release lacks without judging it, and keeps them when it is', async () => {
+    const release = {
+      target: { kind: 'movie' as const, tmdbMovieId: 603 },
+      infoHash: HASH_A,
+    }
+    const row = async () =>
+      (await getReleaseHistoryForTarget(database.db, release.target))[0]!
+
+    await recordReleaseMissingAudio(database.db, {
+      ...release,
+      languages: ['en'],
+    })
+    await recordReleaseMissingAudio(database.db, {
+      ...release,
+      languages: ['hi', 'en'],
+    })
+    expect((await row()).status).toBeNull()
+    expect((await row()).missingAudio.sort()).toEqual(['en', 'hi'])
+
+    await recordReleaseSuccess(database.db, release)
+    expect((await row()).status).toBe('good')
+    expect((await row()).missingAudio.sort()).toEqual(['en', 'hi'])
   })
 })

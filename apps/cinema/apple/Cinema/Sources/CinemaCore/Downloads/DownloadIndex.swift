@@ -17,6 +17,8 @@ public enum DownloadStopReason: String, Codable, Sendable, CaseIterable {
     case missingObject
     case fileChanged
     case removedFromDevice
+    // It finished, but iOS never named a place for it that the app recognises.
+    case notSaved
 
     public var message: String {
         switch self {
@@ -25,6 +27,7 @@ public enum DownloadStopReason: String, Codable, Sendable, CaseIterable {
         case .missingObject: return "This title is no longer in the library."
         case .fileChanged: return "This title was updated. Download it again."
         case .removedFromDevice: return "Removed from this device. Download it again."
+        case .notSaved: return "This download couldn't be saved. Download it again."
         }
     }
 }
@@ -116,9 +119,14 @@ public struct OfflineDetails: Codable, Equatable, Sendable {
     }
 }
 
+// Saved with each download by its raw value, such as 720p.
+extension QualityCap: Codable {}
+
 public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
     public var target: PlaybackTarget
     public var mediaFileID: String
+    // What StartDownload was asked for, so Download again asks for the same.
+    public var quality: QualityCap
     public var state: DownloadState
     // Set only while the state is stopped.
     public var stopReason: DownloadStopReason?
@@ -129,7 +137,8 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
     public var progress: Double
     public var bytesDownloaded: Int64
     // Relative to the home folder, because the app container path changes across updates
-    // and restores. Empty until the download session names the asset.
+    // and restores. Empty while the location is unknown: before the download session names the
+    // asset, or when it names a place outside the home folder.
     public var assetPath: String
     // Relative to the person's downloads folder. Empty when no poster was saved.
     public var posterPath: String
@@ -140,6 +149,7 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
     public init(
         target: PlaybackTarget,
         mediaFileID: String,
+        quality: QualityCap,
         state: DownloadState,
         stopReason: DownloadStopReason? = nil,
         sourceURL: URL? = nil,
@@ -152,6 +162,7 @@ public struct DownloadEntry: Codable, Equatable, Identifiable, Sendable {
     ) {
         self.target = target
         self.mediaFileID = mediaFileID
+        self.quality = quality
         self.state = state
         self.stopReason = stopReason
         self.sourceURL = sourceURL
@@ -171,6 +182,8 @@ public struct DownloadIndexStore: Sendable {
     public static let indexFileName = "index.json"
     // iOS spells the container path with or without this prefix.
     static let privatePrefix = "/private"
+    // From iOS 27, download locations start with this, before any /private.
+    static let nofollowPrefix = "/.nofollow"
     // Where AVAssetDownloadURLSession puts downloaded assets, under Library.
     static let systemAssetFolderPrefix = "com.apple.UserManagedAssets"
 
@@ -216,6 +229,21 @@ public struct DownloadIndexStore: Sendable {
     }
 
     public func save(_ entries: [DownloadEntry]) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try write(encoder.encode(entries), to: indexURL)
+    }
+
+    // Saves a poster beside the index and returns its path for the entry. Each poster gets a
+    // fresh name, because starting a title over deletes the old entry's poster after the new
+    // one is written.
+    public func savePoster(_ data: Data) throws -> String {
+        let name = "poster-\(UUID().uuidString)"
+        try write(data, to: folder.appending(path: name, directoryHint: .notDirectory))
+        return name
+    }
+
+    func write(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(
             at: folder,
             withIntermediateDirectories: true,
@@ -225,13 +253,7 @@ public struct DownloadIndexStore: Sendable {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try folderURL.setResourceValues(values)
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(entries).write(
-            to: indexURL,
-            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        )
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     // Removes the asset first, then the poster, then the entry, so a failed delete never
@@ -259,8 +281,9 @@ public struct DownloadIndexStore: Sendable {
     }
 
     // The path to save for an asset the download session placed, or nil when it lies
-    // outside the home folder. iOS reports the container as /private/var or /var depending
-    // on the API, and the asset may not exist yet, so both paths drop the /private prefix.
+    // outside the home folder. iOS spells the container as /var, /private/var or either behind
+    // /.nofollow, depending on the API and version, and the asset may not exist yet, so both
+    // paths drop those prefixes.
     public func relativeAssetPath(for assetURL: URL) -> String? {
         let home = Self.canonicalPath(homeDirectory)
         let asset = Self.canonicalPath(assetURL)
@@ -269,14 +292,15 @@ public struct DownloadIndexStore: Sendable {
         return String(asset.dropFirst(prefix.count))
     }
 
-    // Asset paths every person folder on the device lists, or nil when an index can't be read,
-    // so the sweep never deletes assets it can't account for.
+    // Asset paths every person folder on the device lists, or nil when an index can't be read or
+    // a download has no known location, so the sweep never deletes assets it can't account for.
     static func listedAssetPaths(homeDirectory: URL, userIDs: [String]) -> Set<String>? {
         var listed = Set<String>()
         for userID in userIDs {
             guard let store = DownloadIndexStore(userID: userID, homeDirectory: homeDirectory),
-                  let entries = try? store.load() else { return nil }
-            listed.formUnion(entries.map(\.assetPath).filter { !$0.isEmpty })
+                  let entries = try? store.load(),
+                  !entries.contains(where: \.assetPath.isEmpty) else { return nil }
+            listed.formUnion(entries.map(\.assetPath))
         }
         return listed
     }
@@ -303,8 +327,13 @@ public struct DownloadIndexStore: Sendable {
     }
 
     private static func canonicalPath(_ url: URL) -> String {
-        let path = url.resolvingSymlinksInPath().path
-        return path.hasPrefix(privatePrefix + "/") ? String(path.dropFirst(privatePrefix.count)) : path
+        // Dropped first, because no symlink behind it would resolve.
+        let plain = dropPrefix(nofollowPrefix, from: url.path)
+        return dropPrefix(privatePrefix, from: URL(fileURLWithPath: plain).resolvingSymlinksInPath().path)
+    }
+
+    private static func dropPrefix(_ prefix: String, from path: String) -> String {
+        path.hasPrefix(prefix + "/") ? String(path.dropFirst(prefix.count)) : path
     }
 
     private func removeIfPresent(_ url: URL) throws {

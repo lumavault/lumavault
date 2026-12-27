@@ -4,13 +4,18 @@ import {
   GetTitleResponseSchema,
   OutsideTitleSchema,
   TitleState,
+  type CatalogSeasonSummary,
   type GetTitleResponse,
   type Movie,
   type Series,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import type { TitleCredits } from '#/components/title/cast-and-crew'
 
-type TitleInit = Partial<TitleCredits> & { state?: TitleState }
+type TitleInit = Partial<TitleCredits> & {
+  state?: TitleState
+  // Every season TMDB lists for a series.
+  seasons?: CatalogSeasonSummary[]
+}
 
 // The title call's answer for a library movie.
 export function movieTitle(

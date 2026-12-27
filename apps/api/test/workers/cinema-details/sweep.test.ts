@@ -8,11 +8,7 @@ import type { ModuleContext } from '#/server/modules.js'
 import { fetchDueCinemaDetails } from '#/workers/cinema-details/index.js'
 import { titleDetails } from '#test/support/cinema-details.js'
 import { createTestContext } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ZodError } from 'zod'
@@ -78,7 +74,6 @@ describe('cinema-details worker', () => {
 
   beforeAll(async () => {
     database = await createTestDatabase()
-    await pushAllSchemas(database)
   })
 
   afterAll(async () => {

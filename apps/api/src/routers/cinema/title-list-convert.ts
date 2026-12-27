@@ -1,17 +1,71 @@
 // Conversions for the title list RPCs between CinemaService wire types and the API's own values.
 import { createHash } from 'node:crypto'
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CatalogKind,
   TitleSort,
+  type CrewRole,
+  type PersonCreditSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { MISSING_SCORE_SORT } from '#/data/cinema/constants.js'
+import type { PersonTitleCredit } from '#/data/cinema/credit/types.js'
+import type { TitleListEntry } from '#/data/cinema/get-title-list.js'
 import type { TitleCursor, TitleSortKind } from '#/data/cinema/title-sort.js'
 import type { PageCursor } from '#/data/sql.js'
 import { parseInput, uuidSchema } from '#/lib/validation.js'
 import { z } from 'zod'
 
 import { TITLE_LIST_FINGERPRINT_LENGTH } from './constants.js'
+import { titleKey } from './home-convert.js'
+import { CREW_ROLE_TO_WIRE } from './title-page-convert.js'
+
+/**
+ * One person's credits as a PersonCredit per title, keyed by titleKey. A title the person is
+ * not credited on has no entry.
+ */
+export function personCreditsToWire(
+  credits: PersonTitleCredit[],
+): Map<string, MessageInitShape<typeof PersonCreditSchema>> {
+  const byTitle = new Map<
+    string,
+    { cast: boolean; character: string; crewRoles: CrewRole[] }
+  >()
+  for (const credit of credits) {
+    const key = credit.movieId
+      ? titleKey({ kind: 'movie', id: credit.movieId })
+      : titleKey({ kind: 'series', id: credit.seriesId! })
+    const wire = byTitle.get(key) ?? {
+      cast: false,
+      character: '',
+      crewRoles: [],
+    }
+    if (credit.role === 'cast') {
+      wire.cast = true
+      wire.character = credit.character ?? ''
+    } else {
+      wire.crewRoles.push(CREW_ROLE_TO_WIRE[credit.role])
+    }
+    byTitle.set(key, wire)
+  }
+  return byTitle
+}
+
+/** The movie and series IDs on a page of the title list, for looking up credits on them. */
+export function titleIdsOf(entries: TitleListEntry[]): {
+  movieIds: string[]
+  seriesIds: string[]
+} {
+  const ids = { movieIds: [] as string[], seriesIds: [] as string[] }
+  for (const entry of entries) {
+    if (entry.kind === 'movie') {
+      ids.movieIds.push(entry.movie.id)
+    } else {
+      ids.seriesIds.push(entry.series.id)
+    }
+  }
+  return ids
+}
 
 /** Validates that a decoded page cursor carries a UUID ID. */
 export function assertUuidCursor(after: PageCursor | undefined): void {

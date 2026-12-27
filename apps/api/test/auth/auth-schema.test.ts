@@ -6,11 +6,7 @@ import { HOUSEHOLD_OWNER_ROLE } from '#/auth/constants.js'
 import { allowSignUp } from '#/auth/sign-up-gate.js'
 import * as authTables from '#/db/schemas/auth.js'
 import { toAuthSchema } from '#/tools/generate-auth-schema.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -20,7 +16,6 @@ let database: TestDatabase
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
 })
 
 afterAll(async () => {

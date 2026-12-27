@@ -4,21 +4,36 @@ import { join } from 'node:path'
 import { DB_SCHEMAS } from '#/db/constants.js'
 import { loadSchemaModules, parseSchemaName } from '#/db/index.js'
 import * as namespaces from '#/db/schemas/namespaces.js'
-import { createTestDatabase, pushAllSchemas } from '#test/support/db.js'
+import {
+  createEmptyTestDatabase,
+  createTestDatabase,
+} from '#test/support/db.js'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 describe('test databases', () => {
-  it('can be filled with every declared schema', async () => {
+  it('hold every declared schema', async () => {
     const fresh = await createTestDatabase()
     try {
-      await pushAllSchemas(fresh)
       const res = await fresh.db.execute<{ nspname: string }>(
         sql`select nspname from pg_namespace`,
       )
       expect(res.rows.map((r) => r.nspname)).toEqual(
         expect.arrayContaining([...DB_SCHEMAS]),
       )
+    } finally {
+      await fresh.drop()
+    }
+  })
+
+  it('can start empty for migration tests', async () => {
+    const fresh = await createEmptyTestDatabase()
+    try {
+      const res = await fresh.db.execute<{ nspname: string }>(
+        sql`select nspname from pg_namespace`,
+      )
+      const names = res.rows.map((r) => r.nspname)
+      expect(DB_SCHEMAS.filter((schema) => names.includes(schema))).toEqual([])
     } finally {
       await fresh.drop()
     }

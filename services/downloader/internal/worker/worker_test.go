@@ -56,7 +56,8 @@ type fakeAPI struct {
 	reports   int
 	// downloaded is the last byte count each job reported.
 	downloaded map[string]uint64
-	finished   map[string]string
+	// finished holds the HLS video object each finish named.
+	finished map[string]string
 	// quality holds the stored quality each finish carried, and finishes the whole request.
 	quality  map[string]*cinemav1.StoredQuality
 	finishes map[string]*cinemav1.FinishDownloadJobRequest
@@ -66,12 +67,11 @@ type fakeAPI struct {
 	onWinner func(jobID string)
 	badAuth  int
 	done     chan string
-	// serving counts StartServingDownload calls per job, servingFormat holds its last format,
-	// and stalled holds each job's last reported stall flag.
-	serving       map[string]int
-	servingFormat map[string]cinemav1.RelayStreamFormat
-	stalled       map[string]bool
-	released      []string
+	// serving counts StartServingDownload calls per job, and stalled holds each job's last
+	// reported stall flag.
+	serving  map[string]int
+	stalled  map[string]bool
+	released []string
 	// events logs, per job in call order, each change of reported step as "step:NAME" and each
 	// race winner as "winner". racers holds the stats each winner report carried, choices the
 	// file choices progress reports carried, and failSteps the step each failure reported.
@@ -87,6 +87,8 @@ type fakeAPI struct {
 	failKinds map[string][]cinemav1.DownloadFailureKind
 	// refuseFinish is how many FinishDownloadJob calls to fail as unavailable.
 	refuseFinish int
+	// duplicate answers every FinishDownloadJob as a file the title did not take.
+	duplicate bool
 	// claims counts ClaimDownloadJob calls that handed out a task.
 	claims int
 	// claimStatus is the downloader status the last claim carried, and statuses those each
@@ -104,32 +106,50 @@ type fakeAPI struct {
 	waits       map[string][]string
 	giveUpAfter int
 	onWait      func(jobID string)
+	// plan is what every PlanCopies call answers, and probed the video each job sent with it.
+	plan   []*cinemav1.PlannedCopy
+	probed map[string]*cinemav1.ProbedVideo
+	// copyCalls lists every AddCopy and SkipCopy call as "add KIND" or "skip KIND REASON", and
+	// copyObjects and copyJobs the object and job each AddCopy named. addErrs fails the next
+	// AddCopy calls in turn, and refuseCopies refuses these kinds for space.
+	copyCalls    []string
+	copyObjects  []string
+	copyJobs     []string
+	addErrs      []error
+	refuseCopies []cinemav1.CopyKind
+	// copyReports holds the copy progress each job reported, without repeats. While dropReports is
+	// set, every progress report fails. finishErrs fails the next FinishDownloadJob calls in turn.
+	copyReports map[string][]string
+	dropReports bool
+	finishErrs  []error
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
 	return &fakeAPI{
-		queue:         tasks,
-		nextTasks:     map[string][]*cinemav1.DownloadTask{},
-		cancelled:     map[string]bool{},
-		downloaded:    map[string]uint64{},
-		finished:      map[string]string{},
-		quality:       map[string]*cinemav1.StoredQuality{},
-		finishes:      map[string]*cinemav1.FinishDownloadJobRequest{},
-		failures:      map[string][]string{},
-		winners:       map[string][]uint32{},
-		done:          make(chan string, 16),
-		serving:       map[string]int{},
-		servingFormat: map[string]cinemav1.RelayStreamFormat{},
-		stalled:       map[string]bool{},
-		events:        map[string][]string{},
-		lastStep:      map[string]cinemav1.DownloadStep{},
-		racers:        map[string][]*cinemav1.RacerStats{},
-		choices:       map[string][]*cinemav1.TorrentFileChoice{},
-		failSteps:     map[string][]cinemav1.DownloadStep{},
-		stats:         map[string][]*cinemav1.DownloadJobStats{},
-		failKinds:     map[string][]cinemav1.DownloadFailureKind{},
-		waits:         map[string][]string{},
-		manifests:     map[string][]string{},
+		queue:      tasks,
+		nextTasks:  map[string][]*cinemav1.DownloadTask{},
+		cancelled:  map[string]bool{},
+		downloaded: map[string]uint64{},
+		finished:   map[string]string{},
+		quality:    map[string]*cinemav1.StoredQuality{},
+		finishes:   map[string]*cinemav1.FinishDownloadJobRequest{},
+		failures:   map[string][]string{},
+		winners:    map[string][]uint32{},
+		done:       make(chan string, 16),
+		serving:    map[string]int{},
+		stalled:    map[string]bool{},
+		events:     map[string][]string{},
+		lastStep:   map[string]cinemav1.DownloadStep{},
+		racers:     map[string][]*cinemav1.RacerStats{},
+		choices:    map[string][]*cinemav1.TorrentFileChoice{},
+		failSteps:  map[string][]cinemav1.DownloadStep{},
+		stats:      map[string][]*cinemav1.DownloadJobStats{},
+		failKinds:  map[string][]cinemav1.DownloadFailureKind{},
+		waits:      map[string][]string{},
+		manifests:  map[string][]string{},
+		probed:     map[string]*cinemav1.ProbedVideo{},
+
+		copyReports: map[string][]string{},
 	}
 }
 
@@ -185,6 +205,15 @@ func (a *fakeAPI) ReportDownloadProgress(ctx context.Context, req *cinemav1.Repo
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.dropReports {
+		return nil, connect.NewError(connect.CodeUnavailable, "restarting")
+	}
+	if c := req.GetCopy(); c != nil {
+		seen := a.copyReports[req.GetJobId()]
+		if line := fmt.Sprintf("%s %d%%", c.GetKind(), c.GetPercent()); !slices.Contains(seen, line) {
+			a.copyReports[req.GetJobId()] = append(seen, line)
+		}
+	}
 	a.reports++
 	a.statuses = append(a.statuses, req.GetDownloader())
 	a.downloaded[req.GetJobId()] = req.GetDownloadedBytes()
@@ -235,8 +264,8 @@ func (a *fakeAPI) PrepareDownloadUpload(ctx context.Context, req *cinemav1.Prepa
 	}
 	a.mu.Lock()
 	a.manifests[req.GetJobId()] = append(a.manifests[req.GetJobId()], req.GetManifestHash())
-	refuse := a.refusePrepare > 0
-	if refuse {
+	refuse := a.refusePrepare > 0 || slices.Contains(a.refuseCopies, req.GetCopyKind())
+	if a.refusePrepare > 0 {
 		a.refusePrepare--
 	}
 	a.mu.Unlock()
@@ -277,12 +306,18 @@ func (a *fakeAPI) FinishDownloadJob(ctx context.Context, req *cinemav1.FinishDow
 		a.mu.Unlock()
 		return nil, connect.NewError(connect.CodeUnavailable, "database restarting")
 	}
-	a.finished[req.GetJobId()] = req.GetObjectId()
+	if len(a.finishErrs) > 0 {
+		err := a.finishErrs[0]
+		a.finishErrs = a.finishErrs[1:]
+		a.mu.Unlock()
+		return nil, err
+	}
+	a.finished[req.GetJobId()] = req.GetHlsVideoObjectId()
 	a.quality[req.GetJobId()] = req.GetQuality()
 	a.finishes[req.GetJobId()] = req
 	a.mu.Unlock()
 	a.done <- req.GetJobId()
-	return &cinemav1.FinishDownloadJobResponse{MediaFileId: "file-" + req.GetJobId()}, nil
+	return &cinemav1.FinishDownloadJobResponse{MediaFileId: "file-" + req.GetJobId(), Duplicate: a.duplicate}, nil
 }
 
 func (a *fakeAPI) FailDownloadJob(ctx context.Context, req *cinemav1.FailDownloadJobRequest) (*cinemav1.FailDownloadJobResponse, error) {
@@ -319,6 +354,7 @@ func task(jobID, url string) *cinemav1.DownloadTask {
 }
 
 type harness struct {
+	worker  *Worker
 	api     *fakeAPI
 	gateway *fakegateway.Gateway
 	dir     string
@@ -326,34 +362,41 @@ type harness struct {
 	stopped chan struct{}
 }
 
-// copyConverter stands in for ffmpeg by copying the source unchanged, and writing an HLS video
-// piece and one audio piece for copyAudio.
+// copyConverter stands in for ffmpeg by copying the source unchanged as the HLS video piece, and
+// writing one audio piece for copyAudio.
 type copyConverter struct{}
 
-func (copyConverter) Convert(_ context.Context, src, dst, hlsDir, _ string) (convert.HLS, error) {
+func (copyConverter) Convert(ctx context.Context, src, dir, _ string) (convert.HLS, error) {
+	convert.EnterStage(ctx, convert.StageEncoding)
+	convert.EnterStage(ctx, convert.StageAudio)
+	return writeHLS(src, dir, []convert.AudioTrack{copyAudio})
+}
+
+// writeHLS writes src as the video piece and one audio piece per track into dir, as Convert
+// does.
+func writeHLS(src, dir string, tracks []convert.AudioTrack) (convert.HLS, error) {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return convert.HLS{}, err
 	}
-	if err := os.WriteFile(dst, data, 0o600); err != nil {
-		return convert.HLS{}, err
-	}
-	return writeHLS(hlsDir, []convert.AudioTrack{copyAudio})
-}
-
-// writeHLS writes a video piece and one audio piece per track into dir, as Convert does.
-func writeHLS(dir string, tracks []convert.AudioTrack) (convert.HLS, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return convert.HLS{}, err
 	}
 	out := convert.HLS{VideoPath: filepath.Join(dir, "video.mp4")}
-	if err := os.WriteFile(out.VideoPath, []byte("video only"), 0o600); err != nil {
+	if err := os.WriteFile(out.VideoPath, data, 0o600); err != nil {
 		return convert.HLS{}, err
 	}
 	for _, track := range tracks {
 		track.Path = filepath.Join(dir, "audio."+strconv.Itoa(track.StreamIndex)+".mp4")
 		if err := os.WriteFile(track.Path, []byte("audio "+track.Language), 0o600); err != nil {
 			return convert.HLS{}, err
+		}
+		// Like the real rule, every track that is not AAC gets an AAC fallback.
+		if track.Codec != "aac" {
+			track.FallbackPath = filepath.Join(dir, "audio."+strconv.Itoa(track.StreamIndex)+".aac.mp4")
+			if err := os.WriteFile(track.FallbackPath, []byte("fallback "+track.Language), 0o600); err != nil {
+				return convert.HLS{}, err
+			}
 		}
 		out.Tracks = append(out.Tracks, track)
 	}
@@ -367,7 +410,7 @@ func (copyConverter) Subtitles(context.Context, string, string) ([]convert.Subti
 // copyQuality is what copyConverter reports every file probes as: a 2-hour 1080p H.264 copy.
 var copyQuality = convert.Quality{Width: 1920, Height: 800, Codec: "h264", Duration: 2 * time.Hour, SizeBytes: 8 << 30}
 
-func (copyConverter) Quality(context.Context, string) (convert.Quality, error) {
+func (copyConverter) Quality(context.Context, convert.HLS) (convert.Quality, error) {
 	return copyQuality, nil
 }
 
@@ -376,6 +419,10 @@ var copyAudio = convert.AudioTrack{StreamIndex: 1, Language: "en", Codec: "aac",
 
 func (copyConverter) Queue() convert.Queue {
 	return convert.Queue{}
+}
+
+func (copyConverter) StartCopies(context.Context, string, string, []convert.Copy) (*convert.Copies, error) {
+	return nil, errors.New("copyConverter makes no quality copies")
 }
 
 // subtitleConverter copies the source and writes the given subtitle tracks into dir, then
@@ -479,6 +526,11 @@ type options struct {
 	finishRetryDelays []time.Duration
 	// log defaults to discarding every line.
 	log *slog.Logger
+	// startCopies stands in for the converter's, and copyBudget for the copy queue's budget.
+	startCopies func(ctx context.Context, video, dir string, copies []convert.Copy) (copyRun, error)
+	copyBudget  uint64
+	// uploader wraps the real one, so a test can fail an upload.
+	uploader func(Uploader) Uploader
 }
 
 // fakeTunnel is up until set down, and leaves through exit while up.
@@ -553,9 +605,18 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 		Relay:             opt.relay,
 	}, opt.log)
 	w.disk = fakeDisk(1 << 30)
+	if opt.startCopies != nil {
+		w.startCopies = opt.startCopies
+	}
+	if opt.uploader != nil {
+		w.uploader = opt.uploader(w.uploader)
+	}
+	if opt.copyBudget > 0 {
+		w.copies.budget = opt.copyBudget
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &harness{api: fake, gateway: gw, dir: dir, stop: cancel, stopped: make(chan struct{})}
+	h := &harness{worker: w, api: fake, gateway: gw, dir: dir, stop: cancel, stopped: make(chan struct{})}
 	go func() {
 		w.Run(ctx)
 		close(h.stopped)
@@ -598,6 +659,50 @@ func (h *harness) assertTempEmpty(t *testing.T) {
 	}
 }
 
+// storedCodecs probes a finished job's stored video piece and audio pieces, in that order.
+func (h *harness) storedCodecs(t *testing.T, finish *cinemav1.FinishDownloadJobRequest) []string {
+	t.Helper()
+	ids := []string{finish.GetHlsVideoObjectId()}
+	for _, track := range finish.GetAudioTracks() {
+		ids = append(ids, track.GetObjectId())
+	}
+	var codecs []string
+	for _, id := range ids {
+		_, stored, ok := h.gateway.Object(id)
+		if !ok {
+			t.Fatalf("object %q was not stored", id)
+		}
+		out := filepath.Join(t.TempDir(), "stored.mp4")
+		if err := os.WriteFile(out, stored, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		streams, err := convert.Probe(context.Background(), out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range streams {
+			codecs = append(codecs, s.Codec)
+		}
+	}
+	return codecs
+}
+
+func TestConvertedNameIsOneTheAPITakes(t *testing.T) {
+	long := strings.Repeat("é", 125)
+	for src, want := range map[string]string{
+		"/tmp/Movie.2160p.mkv":    "Movie.2160p.mp4",
+		"/tmp/.mkv":               "video.mp4",
+		"/tmp/ Show\\S01E02 .mkv": "Show_S01E02.mp4",
+		// The longest name that fits in 255 bytes, then one whose last character the cut splits.
+		"/tmp/a" + long + ".ts": "a" + long + ".mp4",
+		"/tmp/é" + long + ".m":  long + ".mp4",
+	} {
+		if got := convertedName(src); got != want {
+			t.Errorf("convertedName(%q) = %q, want %q", src, got, want)
+		}
+	}
+}
+
 func localFile(t *testing.T, size int) (string, []byte) {
 	t.Helper()
 	data := make([]byte, size)
@@ -625,13 +730,16 @@ func TestJobWithLocalFileEndsFinishedAndStored(t *testing.T) {
 	if !ok {
 		t.Fatalf("finished with object %q, which the Gateway does not have", objectID)
 	}
-	if !bytes.Equal(stored, data) || obj.GetFilename() != "movie.mp4" || obj.GetMimeType() != "video/mp4" {
-		t.Errorf("stored %d bytes as %s (%s), want the local file", len(stored), obj.GetFilename(), obj.GetMimeType())
+	if !bytes.Equal(stored, data) || obj.GetMimeType() != "video/mp4" {
+		t.Errorf("stored %d bytes (%s), want the local file", len(stored), obj.GetMimeType())
 	}
-	// One ticket each for the MP4, its HLS video piece, and its one audio piece.
 	finish := api.finishes["job-1"]
+	if finish.GetObjectId() != "" || finish.GetFilename() != "movie.mp4" {
+		t.Errorf("finished with MP4 %q named %q, want no MP4 and movie.mp4", finish.GetObjectId(), finish.GetFilename())
+	}
+	// One ticket each for the HLS video piece and its one audio piece, and none for an MP4.
 	var want []string
-	for _, id := range []string{objectID, finish.GetHlsVideoObjectId(), finish.GetAudioTracks()[0].GetObjectId()} {
+	for _, id := range []string{objectID, finish.GetAudioTracks()[0].GetObjectId()} {
 		piece, _, ok := h.gateway.Object(id)
 		if !ok {
 			t.Fatalf("object %q was not stored", id)
@@ -669,6 +777,24 @@ func TestFinishedJobAttachesItsSubtitles(t *testing.T) {
 		if got[i] != tracks[i] {
 			t.Errorf("track %d = %+v, want %+v", i, got[i], tracks[i])
 		}
+	}
+	h.assertTempEmpty(t)
+}
+
+func TestDuplicateFinishAttachesNoSubtitles(t *testing.T) {
+	path, _ := localFile(t, 1024)
+	api := newFakeAPI(task("job-1", "https://example.com/movie.mp4"))
+	api.duplicate = true
+	attacher := newFakeAttacher(nil)
+	h := start(t, api, localFetcher{path}, 1, options{
+		converter: subtitleConverter{tracks: []convert.Subtitle{{Language: "en"}}},
+		subtitles: attacher,
+	})
+	h.waitDone(t, 1)
+	h.shutdown()
+
+	if got := len(attacher.attached); got != 0 {
+		t.Errorf("attached subtitles to %d media files, want none", got)
 	}
 	h.assertTempEmpty(t)
 }
@@ -912,9 +1038,9 @@ func TestRunDeletesLeftoversFromACrash(t *testing.T) {
 	h.shutdown()
 }
 
-// TestHTTPSJobEndsWithStandardMP4 runs a job end to end: a local HTTPS server serves an MKV that
-// browsers cannot play, and the Gateway ends up with an H.264 and AAC MP4.
-func TestHTTPSJobEndsWithStandardMP4(t *testing.T) {
+// TestHTTPSJobEndsWithHLSPieces runs a job end to end: a local HTTPS server serves an MKV that
+// browsers cannot play, and the Gateway ends up with an H.264 video piece and an AC-3 audio piece.
+func TestHTTPSJobEndsWithHLSPieces(t *testing.T) {
 	if err := convert.CheckTools(); err != nil {
 		t.Skipf("skipping: %v (install ffmpeg to run the end-to-end conversion test)", err)
 	}
@@ -948,27 +1074,12 @@ func TestHTTPSJobEndsWithStandardMP4(t *testing.T) {
 	if f := api.failures["job-1"]; len(f) != 0 {
 		t.Fatalf("job failed: %v", f)
 	}
-	obj, stored, ok := h.gateway.Object(api.finished["job-1"])
-	if !ok {
-		t.Fatal("no object stored")
+	if name := api.finishes["job-1"].GetFilename(); name != "movie.mp4" {
+		t.Errorf("stored %s, want movie.mp4", name)
 	}
-	if obj.GetFilename() != "movie.mp4" || obj.GetMimeType() != "video/mp4" {
-		t.Errorf("stored %s (%s)", obj.GetFilename(), obj.GetMimeType())
-	}
-	out := filepath.Join(t.TempDir(), "stored.mp4")
-	if err := os.WriteFile(out, stored, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	streams, err := convert.Probe(context.Background(), out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var codecs []string
-	for _, s := range streams {
-		codecs = append(codecs, s.Codec)
-	}
-	if !slices.Equal(codecs, []string{"h264", "aac"}) {
-		t.Errorf("stored codecs %v, want h264 and aac", codecs)
+	codecs := h.storedCodecs(t, api.finishes["job-1"])
+	if !slices.Equal(codecs, []string{"h264", "ac3"}) {
+		t.Errorf("stored codecs %v, want h264 and ac3", codecs)
 	}
 	h.assertTempEmpty(t)
 }

@@ -3,6 +3,8 @@ export interface CinemaConfig {
   portalUrl: string
   cinemaUrl: string
   allowedOrigins: string[]
+  // The Google Cast application ID of this deployment's receiver. Empty turns Chromecast off.
+  castAppId: string
 }
 
 // Same shape Portal reads, so the web container writes one config.js for both apps.
@@ -15,6 +17,7 @@ export interface RuntimeCinemaConfig {
     cinema?: string
     arcade?: string
   }
+  castAppId?: string
 }
 
 export interface CinemaEnv {
@@ -22,6 +25,7 @@ export interface CinemaEnv {
   readonly VITE_API_URL?: string
   readonly VITE_PORTAL_URL?: string
   readonly VITE_CINEMA_URL?: string
+  readonly VITE_CAST_APP_ID?: string
 }
 
 declare global {
@@ -64,6 +68,7 @@ export function resolveCinemaConfig(
     portalUrl,
     cinemaUrl,
     allowedOrigins: [portalUrl, cinemaUrl],
+    castAppId: firstNonEmpty(runtime?.castAppId, env.VITE_CAST_APP_ID, ''),
   }
 }
 

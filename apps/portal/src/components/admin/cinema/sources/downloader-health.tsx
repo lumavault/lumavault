@@ -1,17 +1,18 @@
 import type * as React from 'react'
 import type { DownloaderStatus } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { StatStrip } from '@lumavault/ui/components/ui/custom/stat-strip'
+import { TruncatedText } from '@lumavault/ui/components/ui/custom/truncated-text'
 import { formatBytes } from '@lumavault/ui/lib/format-bytes'
 import { formatMinutes } from '@lumavault/ui/lib/format-speed'
 
 function Value({ main, detail }: { main: string; detail?: string }) {
   return (
     <span className="flex flex-col">
-      <span className="truncate">{main}</span>
+      <TruncatedText>{main}</TruncatedText>
       {detail ? (
-        <span className="truncate text-xs font-normal text-muted-foreground">
+        <TruncatedText className="text-xs font-normal text-muted-foreground">
           {detail}
-        </span>
+        </TruncatedText>
       ) : null}
     </span>
   )

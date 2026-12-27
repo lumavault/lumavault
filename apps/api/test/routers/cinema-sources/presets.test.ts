@@ -21,11 +21,7 @@ import {
   signUp,
   type TestUser,
 } from '#test/support/context.js'
-import {
-  createTestDatabase,
-  pushAllSchemas,
-  type TestDatabase,
-} from '#test/support/db.js'
+import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -63,13 +59,11 @@ async function codeOf(promise: Promise<unknown>): Promise<Code | 'ok'> {
 
 const DEFAULTS = {
   whenReady: QualityPreset.QUALITY_PRESET_4K,
-  waitForQuality: QualityPreset.QUALITY_PRESET_1080P,
   upgrade: QualityPreset.QUALITY_PRESET_4K,
 }
 
 beforeAll(async () => {
   database = await createTestDatabase()
-  await pushAllSchemas(database)
   ctx = createTestContext(database)
   app = createApp(ctx, await loadModules())
 
@@ -112,7 +106,6 @@ describe('quality presets', () => {
     expect((await client.getQualityPresets({})).presets).toMatchObject(next)
     expect(await getQualitySettings(ctx.db)).toMatchObject({
       whenReadyPreset: '1080p',
-      waitForQualityPreset: '1080p',
       upgradePreset: '4k_remux',
     })
   })
@@ -125,7 +118,7 @@ describe('quality presets', () => {
         client.setQualityPresets({
           presets: {
             ...DEFAULTS,
-            waitForQuality: QualityPreset.QUALITY_PRESET_PLAY_NOW,
+            whenReady: QualityPreset.QUALITY_PRESET_PLAY_NOW,
           },
         }),
       ),

@@ -28,7 +28,7 @@ final class AudioTrackSelector {
     }
 
     // The language the stream should start in, before its audio options have loaded.
-    func expectedLanguage(for stream: ActivePlaybackStream) -> String {
+    private func expectedLanguage(for stream: ActivePlaybackStream) -> String {
         AudioSelection.expectedLanguage(
             recorded: stream.audioTracks,
             titleChoice: preference.language(forTitle: stream.titleKey),

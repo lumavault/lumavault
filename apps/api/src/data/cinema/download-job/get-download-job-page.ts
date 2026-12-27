@@ -1,8 +1,13 @@
-import { keysetBeforeTz, keysetOrderDesc, type PageCursor } from '#/data/sql.js'
+import {
+  keysetBeforeTz,
+  keysetOrderDesc,
+  likeContains,
+  type PageCursor,
+} from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, inArray } from 'drizzle-orm'
+import { and, ilike, inArray } from 'drizzle-orm'
 
 import type { DownloadJobRow, DownloadJobStatusValue } from './types.js'
 
@@ -13,6 +18,8 @@ export async function getDownloadJobPage(
     after?: PageCursor
     limit: number
     statuses?: DownloadJobStatusValue[]
+    /** Matches part of the job's title, ignoring case. */
+    query?: string
   },
 ): Promise<DownloadJobRow[]> {
   const t = cinemaDownloadJobs
@@ -23,6 +30,9 @@ export async function getDownloadJobPage(
       and(
         page.after ? keysetBeforeTz(t.createdAt, t.id, page.after) : undefined,
         page.statuses?.length ? inArray(t.status, page.statuses) : undefined,
+        page.query
+          ? ilike(t.displayTitle, likeContains(page.query))
+          : undefined,
       ),
     )
     .orderBy(...keysetOrderDesc(t.createdAt, t.id))

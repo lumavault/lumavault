@@ -2,14 +2,15 @@ import * as React from 'react'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createClient } from '@connectrpc/connect'
 import {
+  CatalogKind,
   CinemaService,
   type GetPlaybackResponse,
   type PlayableRef,
+  type QualityTier,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
   RelayPlaybackState,
-  RelayStreamFormat,
   ViewerStep,
   type GetRelayPlaybackResponse,
   type SourceTarget,
@@ -24,9 +25,9 @@ import {
 } from '#/components/player/player'
 import type { NowPlaying } from '#/components/player/player-controls'
 import { PlayerMessage } from '#/components/player/player-message'
+import { CastAllowedContext } from '#/components/player/use-cast'
 import { toRefreshedPlayback } from '#/components/player/watch-player'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
-import { useCachedCatalogResult } from '#/components/sources/discover'
 import {
   PreparingScreen,
   useMyActiveRequestId,
@@ -44,35 +45,43 @@ function toPlayerSource(
   return {
     url: stream.url,
     expiresAt: stream.expiresAt ? timestampDate(stream.expiresAt) : undefined,
-    format: stream.format === RelayStreamFormat.HLS ? 'hls' : 'file',
   }
 }
 
-// Title from the cached Discover search, when the viewer came from there.
+// The title's name from the title call, shared with the title page the viewer came from.
 function useNowPlaying(target: SourceTarget): NowPlaying | undefined {
   const { case: kind, value } = target.target
-  const result = useCachedCatalogResult(
-    kind === 'episode' ? 'series' : 'movie',
-    kind === 'episode' ? value.tmdbSeriesId : (value ?? Number.NaN),
+  const title = useQuery(
+    CinemaService.method.getTitle,
+    {
+      title: {
+        case: 'tmdb',
+        value:
+          kind === 'episode'
+            ? { kind: CatalogKind.SERIES, tmdbId: value.tmdbSeriesId }
+            : { kind: CatalogKind.MOVIE, tmdbId: value },
+      },
+    },
+    { enabled: kind !== undefined, staleTime: Infinity },
   )
-  if (!result) {
+  const name = title.data?.title.value?.title
+  if (!name) {
     return undefined
   }
   return kind === 'episode'
     ? {
-        title: result.title,
+        title: name,
         detail: episodeCode(value.seasonNumber, value.episodeNumber),
       }
-    : { title: result.title }
+    : { title: name }
 }
 
-// Waits until a Play now or Wait for quality title can be watched, then plays it, saving progress to its library
+// Waits until a Play now title can be watched, then plays it, saving progress to its library
 // title. Once the download is stored, it moves to the library copy at the same position.
 export function RelayWatch({ target }: { target: SourceTarget }) {
   const transport = useTransport()
   const client = createClient(CinemaSourcesService, transport)
   const cinema = createClient(CinemaService, transport)
-  const [capabilities] = React.useState(detectPlaybackCapabilities)
   // The relay stops answering once the job is stored, so the library title is kept from its replies.
   const libraryTargetRef = React.useRef<PlayableRef | undefined>(undefined)
   const storedRef = React.useRef(false)
@@ -113,7 +122,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
       return (
         <PlayerMessage
           title="This title isn't ready to play."
-          description="Request it again from Discover to watch it."
+          description="Request it again from its title page to watch it."
         />
       )
     }
@@ -141,7 +150,9 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
 
   libraryTargetRef.current ??= playback.data.libraryTarget
 
-  const refreshPlayback = async (): Promise<RefreshedPlayback> => {
+  const refreshPlayback = async (
+    maxQuality: QualityTier,
+  ): Promise<RefreshedPlayback> => {
     if (!storedRef.current) {
       try {
         const response = await client.getRelayPlayback({ target })
@@ -150,7 +161,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
         if (!fresh) {
           throw new Error('relay link not ready')
         }
-        return { sources: [fresh], subtitles: response.subtitles }
+        return { sources: [fresh] }
       } catch (err) {
         if (
           !libraryTargetRef.current ||
@@ -162,7 +173,7 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
     }
     const response = await cinema.getPlayback({
       target: libraryTargetRef.current,
-      capabilities,
+      capabilities: { ...detectPlaybackCapabilities(), maxQuality },
     })
     const fresh = toRefreshedPlayback(response)
     storedRef.current = true
@@ -184,29 +195,30 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
   }
 
   return (
-    <Player
-      relay={!library}
-      initialSources={[source]}
-      initialSubtitles={playback.data.subtitles}
-      originalLanguage={library?.originalLanguage}
-      resumePositionMs={0n}
-      nowPlaying={nowPlaying}
-      timings={library ? undefined : timings}
-      onReportProgress={(report) => {
-        const libraryTarget = libraryTargetRef.current
-        if (libraryTarget) {
-          reportProgress({ target: libraryTarget, ...report })
+    <CastAllowedContext value={false}>
+      <Player
+        relay={!library}
+        initialSources={[source]}
+        originalLanguage={library?.originalLanguage}
+        resumePositionMs={0n}
+        nowPlaying={nowPlaying}
+        timings={library ? undefined : timings}
+        onReportProgress={(report) => {
+          const libraryTarget = libraryTargetRef.current
+          if (libraryTarget) {
+            reportProgress({ target: libraryTarget, ...report })
+          }
+        }}
+        onRefreshPlayback={refreshPlayback}
+        onCheckFile={checkFile}
+        onCheckWaiting={
+          library
+            ? undefined
+            : async () =>
+                (await client.getRelayPlayback({ target })).state ===
+                RelayPlaybackState.STILL_PREPARING
         }
-      }}
-      onRefreshPlayback={refreshPlayback}
-      onCheckFile={checkFile}
-      onCheckWaiting={
-        library
-          ? undefined
-          : async () =>
-              (await client.getRelayPlayback({ target })).state ===
-              RelayPlaybackState.STILL_PREPARING
-      }
-    />
+      />
+    </CastAllowedContext>
   )
 }

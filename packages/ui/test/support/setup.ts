@@ -8,7 +8,8 @@ afterEach(() => {
 })
 
 // jsdom does not implement matchMedia, which next-themes and useIsMobile read on mount.
-if (!window.matchMedia) {
+// Node-environment tests, such as the Vite proxy test, have no window at all.
+if (typeof window !== 'undefined' && !window.matchMedia) {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
@@ -33,6 +34,6 @@ if (!globalThis.ResizeObserver) {
   }
 }
 
-if (!Element.prototype.scrollIntoView) {
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {}
 }

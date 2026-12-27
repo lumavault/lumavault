@@ -7,6 +7,7 @@ import {
 } from '#/auth/constants.js'
 import { MAX_PG_BIGINT, MAX_PG_INT } from '#/db/constants.js'
 import { API_KEY_KINDS } from '#/iam/constants.js'
+import { MAX_FILENAME_LENGTH } from '#/lib/constants.js'
 import { z } from 'zod'
 
 export const emailSchema = z.email()
@@ -25,6 +26,15 @@ export function requiredUuidSchema(field: string) {
     )
 }
 
+/** Schema for a repeated field of one to max UUIDs, with repeats dropped. */
+export function requiredUuidListSchema(field: string, max: number) {
+  return z
+    .array(z.uuid(`${field} must all be valid IDs`))
+    .min(1, `${field} is required`)
+    .max(max, `${field} must have at most ${max} entries`)
+    .transform((ids) => [...new Set(ids)])
+}
+
 /** Schema for a required, trimmed absolute URL string field. */
 export function requiredUrlSchema(field: string) {
   return z
@@ -34,6 +44,10 @@ export function requiredUrlSchema(field: string) {
     .refine((value) => URL.canParse(value), `${field} is not a valid link`)
 }
 
+function hasNoPathSeparator(value: string): boolean {
+  return !/[/\\]/.test(value)
+}
+
 /** Schema for a required, trimmed Storage Gateway object ID without path separators. */
 export function requiredObjectIdSchema(field = 'object_id') {
   return z
@@ -41,9 +55,18 @@ export function requiredObjectIdSchema(field = 'object_id') {
     .trim()
     .min(1, `${field} is required`)
     .refine(
-      (value) => value !== '.' && value !== '..' && !/[/\\]/.test(value),
+      (value) => value !== '.' && value !== '..' && hasNoPathSeparator(value),
       `${field} is not valid`,
     )
+}
+
+/** Schema for an optional file name: trimmed, not too long, with no path separators. */
+export function optionalFilenameSchema(field: string) {
+  return z
+    .string()
+    .trim()
+    .max(MAX_FILENAME_LENGTH, `${field} is too long`)
+    .refine(hasNoPathSeparator, `${field} is not valid`)
 }
 
 /** Schema for a required lowercase hex SHA-256 field. */
@@ -134,6 +157,25 @@ export const audioLanguageSchema = z
 export const watchedAtSchema = z
   .date('watched_at must be a valid time')
   .min(new Date(0), 'watched_at must not be before 1970')
+
+function millisecondsSchema(field: string) {
+  return z
+    .number({ error: `${field} must be a whole number` })
+    .int(`${field} must be a whole number`)
+    .min(0, `${field} must be non-negative`)
+}
+
+/**
+ * The JSON body a signed progress link accepts: a position and a length in whole milliseconds.
+ * Keys it does not know are dropped, so a newer player can send more.
+ */
+export const progressLinkBodySchema = z.object(
+  {
+    positionMs: millisecondsSchema('positionMs'),
+    durationMs: millisecondsSchema('durationMs'),
+  },
+  { error: 'body must be a JSON object' },
+)
 
 /** Parses value with schema or throws an InvalidArgument ConnectError. */
 export function parseInput<T extends z.ZodType>(

@@ -1,9 +1,27 @@
-import { keysetBeforeTz, keysetOrderDesc, type PageCursor } from '#/data/sql.js'
+import {
+  keysetBeforeTz,
+  keysetOrderDesc,
+  likeContains,
+  type PageCursor,
+} from '#/data/sql.js'
 import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import { user } from '#/db/schemas/auth.js'
 import { iamWorkerRuns } from '#/db/schemas/iam.js'
-import { and, count, desc, eq, gt, gte, isNull, lt, max, or } from 'drizzle-orm'
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  max,
+  or,
+} from 'drizzle-orm'
 
 import type {
   WorkerRunFilter,
@@ -75,6 +93,7 @@ export async function getWorkerRunPage(
   page: WorkerRunFilter & { after?: PageCursor; limit: number },
 ): Promise<WorkerRunListItem[]> {
   const t = iamWorkerRuns
+  const pattern = page.query ? likeContains(page.query) : undefined
   return db
     .select({ run: t, actor: { email: user.email } })
     .from(t)
@@ -82,6 +101,15 @@ export async function getWorkerRunPage(
     .where(
       and(
         page.workerId ? eq(t.workerId, page.workerId) : undefined,
+        pattern
+          ? or(
+              ilike(t.workerId, pattern),
+              ilike(t.summary, pattern),
+              page.queryWorkerIds?.length
+                ? inArray(t.workerId, page.queryWorkerIds)
+                : undefined,
+            )
+          : undefined,
         page.status ? eq(t.status, page.status) : undefined,
         page.since ? gte(t.startedAt, page.since) : undefined,
         page.until ? lt(t.startedAt, page.until) : undefined,

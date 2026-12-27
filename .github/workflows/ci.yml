@@ -8,14 +8,121 @@ on:
 permissions:
   contents: read
 
+# A pull request's new push cancels its older run. Each push to main gets a group of its own, so
+# it starts at once instead of queueing behind the previous one, and upgrade.sh can see its result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    name: Buf, Go & JavaScript workspace
+  changes:
+    name: Detect changes
     runs-on: ubuntu-latest
+    outputs:
+      swift: ${{ steps.diff.outputs.swift }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # Swift builds the SDK, the Apple packages and the Cinema apps from the protos, and its
+      # integration tests run the Gateway from core, so a change to any of those runs it. When the
+      # changed files cannot be listed, Swift runs anyway.
+      - name: List changed files
+        id: diff
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          base=HEAD^1
+          if [ -n "$BEFORE" ]; then
+            base=$BEFORE
+            git fetch --quiet --depth=1 origin "$base" || base=
+          fi
+          swift=true
+          if [ -n "$base" ] && files=$(git diff --name-only "$base" HEAD); then
+            echo "$files"
+            grep -qE '^(sdk/swift/|sdk/testdata/|packages/apple/|apps/cinema/apple/|Package\.|proto/|buf\.|core/|go\.work|Makefile$|\.github/workflows/ci\.yml$)' <<<"$files" || swift=false
+          fi
+          echo "swift=$swift" >> "$GITHUB_OUTPUT"
+
+  go:
+    name: Buf & Go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: bufbuild/buf-setup-action@v1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      # The downloader's relay and conversion tests generate sample media with ffmpeg.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Generate Protobuf stubs
+        run: make proto
+
+      - name: Lint
+        run: make lint-go
+
+      - name: Test
+        run: make test-go
+
+      - name: Build
+        run: go build -o bin/lumavault ./core/cmd/lumavault
+
+  js-lint:
+    name: JavaScript typecheck & build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: bufbuild/buf-setup-action@v1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Reads the pnpm version from packageManager in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: pnpm
+
+      - name: Generate Protobuf stubs
+        run: make proto
+
+      - name: Typecheck
+        run: make lint-js
+
+      - name: Build
+        run: pnpm -r --if-present run build
+
+      - name: Verify compiled API loads in Node ESM
+        run: make check-api-dist
+
+  # The slowest test suites each get a runner of their own, so the whole set takes about as long
+  # as the API's tests alone.
+  js-test:
+    name: JavaScript tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: API
+            filter: --filter @lumavault/api
+          - name: Portal
+            filter: --filter @lumavault/portal
+          - name: Cinema web
+            filter: --filter @lumavault/cinema
+          - name: other packages
+            filter: --filter '!@lumavault/api' --filter '!@lumavault/portal' --filter '!@lumavault/cinema'
     services:
       # API tests each run in their own throwaway schemas on this database.
       postgres:
@@ -40,12 +147,6 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: core/go.mod
-          cache-dependency-path: core/go.sum
-
-      # Reads the pnpm version from packageManager in package.json.
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
@@ -53,26 +154,12 @@ jobs:
           node-version: '26'
           cache: pnpm
 
-      # The downloader's relay and conversion tests generate sample media with ffmpeg.
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-
-      - name: Generate Protobuf stubs
-        run: make proto
-
-      - name: Lint
-        run: make lint-go lint-js
+      # Generates the stubs, installs dependencies and builds the SDK the packages import.
+      - name: Build SDK
+        run: make sdk/web/dist/index.js
 
       - name: Test
-        run: make test-go test-js
-
-      - name: Build
-        run: |
-          go build -o bin/lumavault ./core/cmd/lumavault
-          pnpm -r --if-present run build
-
-      - name: Verify compiled API loads in Node ESM
-        run: make check-api-dist
+        run: pnpm -r --if-present ${{ matrix.filter }} run test
 
   portal-e2e:
     name: Portal End-to-End (Playwright)
@@ -157,6 +244,8 @@ jobs:
 
   swift:
     name: Swift SDK
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

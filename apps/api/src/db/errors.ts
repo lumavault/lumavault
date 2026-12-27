@@ -3,8 +3,6 @@
 const INVALID_TEXT_REPRESENTATION = '22P02'
 const FOREIGN_KEY_VIOLATION = '23503'
 const UNIQUE_VIOLATION = '23505'
-const DUPLICATE_TABLE = '42P07'
-const DUPLICATE_OBJECT = '42710'
 // Raised when statement_timeout fires or a query is cancelled.
 const QUERY_CANCELED = '57014'
 
@@ -58,12 +56,6 @@ export function isQueryCanceled(err: unknown): boolean {
 
 export function isUniqueViolation(err: unknown): boolean {
   return pgErrorCode(err) === UNIQUE_VIOLATION
-}
-
-/** True when Postgres rejected DDL because a table, type, or constraint already exists. */
-export function isDuplicateSchemaObject(err: unknown): boolean {
-  const code = pgErrorCode(err)
-  return code === DUPLICATE_TABLE || code === DUPLICATE_OBJECT
 }
 
 /** True when err is a Postgres foreign key violation, optionally scoped to specific constraints. */

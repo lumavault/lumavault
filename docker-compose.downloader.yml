@@ -48,7 +48,8 @@ services:
       # Checks Play now relay links; must match the API's.
       LUMAVAULT_RELAY_SECRET: ${LUMAVAULT_RELAY_SECRET:?set LUMAVAULT_RELAY_SECRET to the API's relay secret}
       LUMAVAULT_RELAY_PORT: "8081"
-      # Job and conversion limits; the defaults match the downloader's own.
+      # Limits on jobs and on light conversions, which copy the video or read picture subtitles.
+      # Encodes always run one at a time. The defaults match the downloader's own.
       LUMAVAULT_DOWNLOADER_JOBS: ${LUMAVAULT_DOWNLOADER_JOBS:-6}
       LUMAVAULT_DOWNLOADER_CONVERSIONS: ${LUMAVAULT_DOWNLOADER_CONVERSIONS:-1}
     # Keeps encodes from starving the other containers: a low CPU weight (1024 is the default)

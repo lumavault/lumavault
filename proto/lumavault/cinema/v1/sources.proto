@@ -45,12 +45,27 @@ service CinemaSourcesService {
   // Requests. Viewer, requires Cinema access.
 
   // Requests a movie, an episode, or every episode of a season. Joins the title's active
-  // download job or starts one. Fails with ALREADY_EXISTS when the title is in the library, and
-  // with RESOURCE_EXHAUSTED when the shared library is at or over its storage cap.
+  // download job or starts one. A single episode that has not aired yet queues a job that waits
+  // for its release; a season queues only aired episodes. Fails with ALREADY_EXISTS when the
+  // title is in the library, and with RESOURCE_EXHAUSTED when the shared library is at or over
+  // its storage cap. Fails with FAILED_PRECONDITION for Play now on an episode that has not
+  // aired or whose job still waits for its release, for an unaired episode with no air date,
+  // and for a movie not released yet.
   rpc RequestTitle(RequestTitleRequest) returns (RequestTitleResponse);
 
   // Returns the request status of each given movie or episode, in the same order.
   rpc GetRequestStatuses(GetRequestStatusesRequest) returns (GetRequestStatusesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Saves the main audio language of a movie, or of every episode of a series, for the whole
+  // instance. Replaces a saved one. Queued downloads switch to it. Running ones finish as they
+  // are, and stored copies without it are replaced later, once a release has it.
+  rpc SetTitleAudio(SetTitleAudioRequest) returns (SetTitleAudioResponse);
+
+  // Counts the downloads on their way that SetTitleAudio would affect with the same title and
+  // language, so a viewer can be warned first. Changes nothing.
+  rpc CheckTitleAudioChange(CheckTitleAudioChangeRequest) returns (CheckTitleAudioChangeResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
@@ -59,9 +74,8 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Returns whether a Play now or Wait for quality title can be watched yet and, once it can,
-  // a signed relay link. Fails with NOT_FOUND when the viewer has no active Play now or Wait
-  // for quality job for the title.
+  // Returns whether a Play now title can be watched yet and, once it can, a signed relay link.
+  // Fails with NOT_FOUND when the viewer has no active Play now job for the title.
   rpc GetRelayPlayback(GetRelayPlaybackRequest) returns (GetRelayPlaybackResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -98,7 +112,8 @@ service CinemaSourcesService {
   }
 
   // Lists queued jobs from the front of the line, in the order downloaders claim them. Jobs
-  // still finding a copy and jobs held for space keep their place.
+  // still finding a copy and jobs held for space keep their place. Jobs waiting for their
+  // release are left out.
   rpc ListQueuedDownloadJobs(ListQueuedDownloadJobsRequest) returns (ListQueuedDownloadJobsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -128,6 +143,17 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Counts the quality copies the library still wants, has, and could not make.
+  rpc GetCopyStats(GetCopyStatsRequest) returns (GetCopyStatsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Lists every stored object of one media file with its size. Fails with NOT_FOUND when the
+  // file does not exist.
+  rpc GetMediaFileStorage(GetMediaFileStorageRequest) returns (GetMediaFileStorageResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
   // Quality presets. Restricted to Super-Admins.
 
   // Returns the preset each mode downloads at. Play now always uses the Play now preset.
@@ -143,8 +169,9 @@ service CinemaSourcesService {
   // the job and its lease token; a stale token means the downloader must stop that job.
 
   // Claims the highest-priority queued job with a lease and returns the candidate to try, or
-  // for a Play now or Wait for quality job the candidates to race. Returns no task when the
-  // queue is empty.
+  // for a Play now job the candidates to race. A Download job waits while another job is
+  // downloading from the same torrent, and jobs behind it go first. Returns no task when no
+  // queued job can start.
   rpc ClaimDownloadJob(ClaimDownloadJobRequest) returns (ClaimDownloadJobResponse);
 
   // Reports which raced candidate was fastest. The others do not count as failed attempts.
@@ -154,34 +181,60 @@ service CinemaSourcesService {
   // lease lost, so the downloader stops and deletes its temp files.
   rpc ReportDownloadProgress(ReportDownloadProgressRequest) returns (ReportDownloadProgressResponse);
 
-  // Marks a Play now or Wait for quality job as ready to serve from the relay, and says
-  // whether the relay serves it as a file or as HLS.
+  // Marks a Play now job as ready to serve from the relay.
   rpc StartServingDownload(StartServingDownloadRequest) returns (StartServingDownloadResponse);
 
   // Returns a Gateway upload ticket for one of the job's finished objects: the file, or one of
-  // its HLS copies. Call it once per object. Stored objects record no uploader.
+  // its HLS copies. Call it once per object. Stored objects record no uploader. With copy_kind
+  // set it is for a quality copy. Under a downloading job's live lease the copy goes into
+  // FinishDownloadJob's copies: it must fit whole, and its size then holds room until the job
+  // finishes or ends. Under the
+  // lease token a finished job ended with, it is for a copy AddCopy adds to the file the job
+  // stored, and is refused with FailedPrecondition once that file was removed or replaced or no
+  // longer waits for that copy, and with ResourceExhausted when the copy does not fit, which
+  // skips it.
   rpc PrepareDownloadUpload(PrepareDownloadUploadRequest) returns (PrepareDownloadUploadResponse);
 
   // Adds the uploaded file to the library with its probed quality and audio tracks, linked to
   // the requested movie or episode, and marks the job ready. The file also carries its HLS
   // video copy and one HLS audio copy per audio track. An upgrade job's file replaces the
-  // stored copy.
+  // stored copy. Quality copies sent with the file join it in the same swap, so players move
+  // from the old file only once they exist.
   rpc FinishDownloadJob(FinishDownloadJobRequest) returns (FinishDownloadJobResponse);
 
+  // Adds one uploaded quality copy as a video variant of the file a finished job stored, under
+  // that job's lease token. Fails with FailedPrecondition when the job stored no file, the file
+  // was removed or replaced since, or it no longer waits for that copy because the copy was
+  // never planned, already added or skipped, and then deletes the upload.
+  rpc AddCopy(AddCopyRequest) returns (AddCopyResponse);
+
+  // Ends a planned copy of the file a finished job stored without adding it: one that failed
+  // for good is not wanted for that file again, one refused for space is only dropped. Does
+  // nothing once the file is gone.
+  rpc SkipCopy(SkipCopyRequest) returns (SkipCopyResponse);
+
   // Records a failed candidate. Returns the next candidate under the same lease, or no task
-  // when the job has used its attempts and is now unavailable.
+  // when the job has used its attempts and is now unavailable, or went back to the queue: after a
+  // retryable failure, because another job is downloading from its next candidate's torrent, or
+  // to be ranked again in another audio language.
   rpc FailDownloadJob(FailDownloadJobRequest) returns (FailDownloadJobResponse);
 
   // Records that the job's finished file was refused for space, by PrepareDownloadUpload or
   // the Gateway, without counting a failed attempt. The downloader keeps the lease and the file
   // and tries the upload again at the returned time. Once the job has waited 24 hours it ends
-  // unavailable and the reply says to give up.
+  // unavailable and the reply says to give up. For a quality copy the job never ends: once it
+  // has waited 24 hours the reply says to give up that copy, which FinishDownloadJob then names
+  // as skipped for space, and the job goes on. A re-download never gives up.
   rpc WaitForStorage(WaitForStorageRequest) returns (WaitForStorageResponse);
 
   // Puts a leased job back in the queue without counting a failed attempt, used when the
-  // downloader preempts a When ready job to make room for a Play now job, and for each
+  // downloader preempts a Download job to make room for a Play now job, and for each
   // unfinished job when the downloader shuts down.
   rpc ReleaseDownloadJob(ReleaseDownloadJobRequest) returns (ReleaseDownloadJobResponse);
+
+  // Returns the quality copies to make from the leased job's converted video, in the order to
+  // make them, from what the downloader probed. Empty when the video gets no copies.
+  rpc PlanCopies(PlanCopiesRequest) returns (PlanCopiesResponse);
 }
 
 // A movie or episode identified by its catalog IDs, as SearchCatalog returns them.
@@ -262,10 +315,19 @@ message RemoveSourceRequest {
 
 message RemoveSourceResponse {}
 
+// Asks the sources about a job's title now and judges the offers by one class of job's rules.
+// A class is a kind plus, for a request, a mode. The job's own audio choice is always used.
 message ListCandidatesRequest {
-  SourceTarget target = 1;
-  // Ranking rules to judge the offers by. Unspecified is treated as When ready.
+  reserved 1;
+  reserved "target";
+  // The request mode to judge by, read only when the kind is a request. Unspecified is the job's
+  // own mode.
   RequestMode mode = 2;
+  string job_id = 3;
+  // The kind of job whose rules judge the offers. Unspecified is the job's own kind. Upgrade and
+  // re-download rules rank by the preset such a job aims at, and skip the checks those jobs run
+  // against the stored copy after ranking.
+  DownloadJobKind kind = 4;
 }
 
 message ListCandidatesResponse {
@@ -279,7 +341,7 @@ enum CandidateOutcome {
   CANDIDATE_OUTCOME_KEPT = 1;
   // Ranked, but past the candidates a job stores.
   CANDIDATE_OUTCOME_NOT_STORED = 2;
-  // Stored only because nothing passed the Play now rules and ranking fell back to When ready
+  // Stored only because nothing passed the Play now rules and ranking fell back to Download
   // rules.
   CANDIDATE_OUTCOME_KEPT_BY_FALLBACK = 3;
   // Removed by a rule, named by the verdict's drop reason.
@@ -308,6 +370,9 @@ message CandidateVerdict {
   optional uint32 rank = 2;
   // Set only when the outcome is dropped.
   CandidateDropReason drop_reason = 3;
+  // True for a ranked offer that is too small per hour of runtime for the quality its
+  // resolution names, so it counts for no quality tier and ranks after all of them.
+  bool below_size_floor = 4;
 }
 
 // One offered stream with what ranking did with it.
@@ -349,31 +414,21 @@ enum RequestStatus {
   REQUEST_STATUS_PREPARING = 3;
   // In the library.
   REQUEST_STATUS_READY = 4;
-  // No copy could be stored, or the download was cancelled. The title can be requested again.
+  // No copy could be stored. The title can be requested again.
   REQUEST_STATUS_UNAVAILABLE = 5;
+  // The download was cancelled before it finished. The title can be requested again.
+  REQUEST_STATUS_CANCELLED = 6;
 }
 
-// How soon a viewer wants a title. Unspecified is treated as When ready.
+// How soon a viewer wants a title. Unspecified is treated as Download.
 enum RequestMode {
   REQUEST_MODE_UNSPECIFIED = 0;
-  // Download, convert, and store before the viewer can watch.
+  // Download: download, convert, and store before the viewer can watch.
   REQUEST_MODE_WHEN_READY = 1;
   // Play now: watch from the relay while the title downloads. Movies and single episodes only.
   REQUEST_MODE_ASAP = 2;
-  // Watch from the relay once the download stays far enough ahead to play to the end without
-  // stalling, at a better quality than Play now. Movies and single episodes only. Claimed in
-  // the same tier as Play now.
-  REQUEST_MODE_WAIT_FOR_QUALITY = 3;
-}
-
-// What a job does when no release has the audio language the viewer asked for.
-enum MissingAudio {
-  // Treated as FALL_BACK_TO_ENGLISH.
-  MISSING_AUDIO_UNSPECIFIED = 0;
-  // Download the best English release instead.
-  MISSING_AUDIO_FALL_BACK_TO_ENGLISH = 1;
-  // End the job as unavailable.
-  MISSING_AUDIO_STOP = 2;
+  reserved 3;
+  reserved "REQUEST_MODE_WAIT_FOR_QUALITY";
 }
 
 // A fixed download quality. A mode downloads at its preset, and picking steps down to lower
@@ -395,6 +450,39 @@ enum VideoCodec {
   VIDEO_CODEC_H264 = 1;
   VIDEO_CODEC_HEVC = 2;
   VIDEO_CODEC_AV1 = 3;
+}
+
+// Dynamic range of a probed video.
+enum VideoRange {
+  VIDEO_RANGE_UNSPECIFIED = 0;
+  VIDEO_RANGE_SDR = 1;
+  // HDR10 and other PQ video.
+  VIDEO_RANGE_PQ = 2;
+  VIDEO_RANGE_HLG = 3;
+}
+
+// A quality copy of a stored file: an H.264 copy at one quality tier, or an HEVC 10-bit copy
+// that keeps the range of a 4K HEVC original. An HEVC or AV1 original's own-size H.264 copy is
+// the H.264 kind of its own tier.
+enum CopyKind {
+  COPY_KIND_UNSPECIFIED = 0;
+  COPY_KIND_H264_1080P = 1;
+  COPY_KIND_H264_720P = 2;
+  COPY_KIND_H264_480P = 3;
+  COPY_KIND_HEVC_4K = 4;
+  COPY_KIND_HEVC_1080P = 5;
+  COPY_KIND_HEVC_720P = 6;
+}
+
+// How a copy maps the source's dynamic range.
+enum ToneMap {
+  TONE_MAP_UNSPECIFIED = 0;
+  // Keep the source's range.
+  TONE_MAP_NONE = 1;
+  // Map PQ to standard range, BT.709.
+  TONE_MAP_PQ_TO_SDR = 2;
+  // Map HLG to standard range, BT.709.
+  TONE_MAP_HLG_TO_SDR = 3;
 }
 
 enum RequestPriority {
@@ -424,6 +512,18 @@ enum DownloadJobKind {
   DOWNLOAD_JOB_KIND_REDOWNLOAD = 3;
 }
 
+// Why a re-download was queued.
+enum RedownloadReason {
+  // Not a re-download, or one queued before reasons were stored.
+  REDOWNLOAD_REASON_UNSPECIFIED = 0;
+  // The stored copy was made by an older conversion rule.
+  REDOWNLOAD_REASON_CONVERSION_RULE = 1;
+  // The stored copy lacks an audio language its title wants.
+  REDOWNLOAD_REASON_MISSING_AUDIO = 2;
+  // The stored copy lacks quality copies.
+  REDOWNLOAD_REASON_MISSING_COPIES = 3;
+}
+
 // The step a request is at, in the words a viewer sees. Separate from DownloadStep so admin
 // steps never reach viewers.
 enum ViewerStep {
@@ -439,7 +539,7 @@ enum ViewerStep {
   // Converting and saving to the library.
   VIEWER_STEP_FINISHING_UP = 6;
   VIEWER_STEP_READY = 7;
-  // No copy could be stored, or the job was cancelled.
+  // No copy could be stored.
   VIEWER_STEP_UNAVAILABLE = 8;
   // An earlier copy failed and the next one has not started downloading yet.
   VIEWER_STEP_TRYING_ANOTHER_COPY = 9;
@@ -451,9 +551,17 @@ enum ViewerStep {
   // The downloader has no room to fetch the copy yet, so it waits for running downloads to
   // finish. Separate from low storage, which is about the library.
   VIEWER_STEP_WAITING_FOR_SPACE = 12;
+  // The job was cancelled before it finished. A viewer who withdraws their own request no
+  // longer has one, so this is a job someone else stopped.
+  VIEWER_STEP_CANCELLED = 13;
+  // The episode has not aired yet, so no source is asked for it until its release time. It
+  // holds no place in line.
+  VIEWER_STEP_WAITING_FOR_RELEASE = 14;
 }
 
 message TitleRequestStatus {
+  reserved 6;
+  reserved "audio_language";
   SourceTarget target = 1;
   RequestStatus status = 2;
   // Unset when the title is not requested.
@@ -463,10 +571,20 @@ message TitleRequestStatus {
   // Mode of the title's queued or downloading job, so every viewer sees what is running.
   // Unspecified when no job is active.
   RequestMode mode = 5;
-  // Audio language of the title's queued or downloading job as an ISO 639-1 code, so a viewer
-  // who joins sees the language they get. Empty when no job is active, or when the job follows
-  // the title's original language and has not looked it up yet.
-  string audio_language = 6;
+  // Name of the account that cancelled the download. Empty unless the status is cancelled, or
+  // when that account is gone.
+  string cancelled_by = 7;
+  // TMDB air date of the episode as YYYY-MM-DD, set only at the Waiting for release step.
+  string air_date = 8;
+  // Original language of the movie or series as an ISO 639-1 code, empty when unknown.
+  string original_language = 9;
+  // Main audio language saved for the movie or series, shared by every viewer. Empty when nobody
+  // has chosen one, so the original language is used.
+  string main_audio_language = 10;
+  // Languages of the stored copy's audio tracks, in the same codes as the two fields above, each
+  // listed once and without commentary tracks. "und" stands for a track that does not say its
+  // language. Empty when no copy is stored or the copy has no audio.
+  repeated string stored_audio_languages = 11;
 }
 
 // One of the caller's own requests.
@@ -492,6 +610,15 @@ message MyRequest {
   string poster_url = 11;
   // Episode still link served through the API image proxy, empty for a movie or when unknown.
   string still_url = 12;
+  // True for a title queued automatically, that the caller has not finished watching: an episode
+  // after one the caller played or asked for, or a title the caller saved to My List. Requesting
+  // the title makes it the caller's own.
+  bool auto_queued = 13;
+  // Name of the account that cancelled the download. Empty unless the step is cancelled, or
+  // when that account is gone.
+  string cancelled_by = 14;
+  // TMDB air date of the episode as YYYY-MM-DD, set only at the Waiting for release step.
+  string air_date = 15;
 }
 
 message ListMyRequestsRequest {}
@@ -528,19 +655,46 @@ message ReportPlayNowPlaybackRequest {
 message ReportPlayNowPlaybackResponse {}
 
 message RequestTitleRequest {
+  reserved 4;
+  reserved "when_audio_missing";
   RequestTarget target = 1;
   RequestMode mode = 2;
-  // Audio language to download as a lowercase ISO 639-1 code, such as "hi". Empty asks for the
-  // title's original language. A viewer who joins an active download gets that job's language.
+  // Main audio language to save for the movie or whole show as a lowercase ISO 639-1 code, such as
+  // "hi". Ignored once the title has one saved. Saving one also switches the title's queued
+  // downloads to it. Empty saves nothing, and downloads in the saved language or else the original
+  // one. A viewer who joins an active download gets that job's language.
   string audio_language = 3;
-  // What to do when no release has the audio language. A joined job keeps its own choice.
-  MissingAudio when_audio_missing = 4;
 }
 
 message RequestTitleResponse {
   // One entry per movie or episode queued for the caller, including a next episode queued
   // with the one asked for; a season lists every episode.
   repeated TitleRequestStatus titles = 1;
+}
+
+message SetTitleAudioRequest {
+  // The movie or series, in the library or not.
+  TmdbTitleRef title = 1;
+  // Lowercase ISO 639-1 code, such as "hi". Required.
+  string audio_language = 2;
+}
+
+message SetTitleAudioResponse {}
+
+message CheckTitleAudioChangeRequest {
+  // The movie or series, in the library or not. A series covers every episode.
+  TmdbTitleRef title = 1;
+  // The language to change to, as a lowercase ISO 639-1 code, such as "hi". Required.
+  string audio_language = 2;
+}
+
+// Counts downloads any viewer has a request on. Background upgrades and re-downloads that nobody
+// requested, and downloads already in the language, are left out.
+message CheckTitleAudioChangeResponse {
+  // Queued downloads, which switch to the language.
+  uint32 waiting_downloads = 1;
+  // Running downloads, which finish in the language they are in.
+  uint32 running_downloads = 2;
 }
 
 message GetRequestStatusesRequest {
@@ -551,7 +705,7 @@ message GetRequestStatusesResponse {
   repeated TitleRequestStatus titles = 1;
 }
 
-// What a viewer sees about a Play now or Wait for quality title. Never names the source.
+// What a viewer sees about a Play now title. Never names the source.
 enum RelayPlaybackState {
   RELAY_PLAYBACK_STATE_UNSPECIFIED = 0;
   // Not ready to watch yet.
@@ -562,21 +716,13 @@ enum RelayPlaybackState {
   RELAY_PLAYBACK_STATE_READY = 3;
 }
 
-// How the relay serves a file.
-enum RelayStreamFormat {
-  RELAY_STREAM_FORMAT_UNSPECIFIED = 0;
-  // The file itself, with HTTP byte ranges.
-  RELAY_STREAM_FORMAT_FILE = 1;
-  // An HLS playlist of short segments, for files the browser cannot play as they are.
-  RELAY_STREAM_FORMAT_HLS = 2;
-}
-
-// A signed relay link for one viewer and one job.
+// A signed relay link to one job's HLS playlist, for one viewer.
 message RelayStream {
-  // Carries its token in the query string, so a video element can use it as is.
+  // Carries its token in the query string, so a player can use it as is.
   string url = 1;
   google.protobuf.Timestamp expires_at = 2;
-  RelayStreamFormat format = 3;
+  reserved 3;
+  reserved "format";
 }
 
 message GetRelayPlaybackRequest {
@@ -596,7 +742,7 @@ message GetRelayPlaybackResponse {
   // Subtitles attached to the library file, set only when the state is ready. Empty while the
   // title is still downloading, since tracks are attached once the download finishes.
   repeated SubtitleTrack subtitles = 6;
-  // Mode of the job being served: Play now or Wait for quality.
+  // Mode of the job being served.
   RequestMode mode = 7;
 }
 
@@ -637,6 +783,27 @@ message DownloadJob {
   // Last step the downloader reported, unset when no downloader holds the job.
   DownloadStep step = 14;
   DownloadJobKind kind = 15;
+  // True while a queued job waits for another job to finish downloading from the same torrent.
+  // Set only by ListQueuedDownloadJobs.
+  bool waiting_for_torrent = 16;
+  // Fastest mode among the job's requests. Download for an upgrade or a re-download.
+  RequestMode mode = 17;
+  // Set for a re-download only.
+  RedownloadReason redownload_reason = 18;
+  // The audio language the job downloads in, as an ISO 639-1 code. Empty for the title's
+  // original language.
+  string audio_language = 19;
+  // The audio language first asked for, which differs from audio_language once the job has
+  // fallen back. Empty for the title's original language.
+  string requested_audio_language = 20;
+  // The title's original language as ranking saw it. Empty until ranked or when TMDB did not say.
+  string original_language = 21;
+  // Names of the viewers who requested the job or joined it, in the order they did. Empty for
+  // an upgrade or a re-download. A viewer whose account is gone is left out.
+  repeated string requester_names = 22;
+  // The quality preset the job's candidates were ranked for. Unset until ranked, and for jobs
+  // ranked before it was saved.
+  QualityPreset target_preset = 23;
 }
 
 message ListDownloadJobsRequest {
@@ -644,6 +811,8 @@ message ListDownloadJobsRequest {
   string page_token = 2;
   // Only jobs in these statuses. Empty lists jobs in every status.
   repeated DownloadJobStatus statuses = 3;
+  // Matches the job's title, case-insensitively. Empty lists every job.
+  string query = 4;
 }
 
 message ListDownloadJobsResponse {
@@ -700,11 +869,27 @@ enum DownloadStep {
   // Play now only: the start of the file is on disk and the relay is checking it before
   // StartServingDownload.
   DOWNLOAD_STEP_PREPARING_PLAYBACK = 3;
+  // Writing the video piece, a copy or an encode, from the moment the job holds a conversion
+  // slot.
   DOWNLOAD_STEP_CONVERTING = 4;
-  // Uploading the converted file and adding it to the library.
+  // Hashing and uploading the converted file and its pieces, and adding them to the library.
   DOWNLOAD_STEP_SAVING = 5;
   // The scratch disk has no room for the file yet, so the job waits before it fetches.
   DOWNLOAD_STEP_WAITING_FOR_DISK = 6;
+  // An upgrade or re-download is encoding the converted file's quality copies, which finish
+  // brings in with the file, so players keep the old file until every copy exists.
+  DOWNLOAD_STEP_COPYING = 7;
+  // The file is fetched and the job waits for a free conversion slot.
+  DOWNLOAD_STEP_WAITING_FOR_CONVERSION = 8;
+  // The video piece is written: writing each audio track's HLS piece and AAC fallback, then
+  // probing the quality.
+  DOWNLOAD_STEP_CONVERTING_AUDIO = 9;
+  // Writing the text subtitles to WebVTT, then reading English picture subtitles with OCR when
+  // no full English text track exists.
+  DOWNLOAD_STEP_EXTRACTING_SUBTITLES = 10;
+  // An upgrade or re-download waits for its turn in the copy queue: until its first encode, and
+  // whenever other work goes ahead of it. It can last days.
+  DOWNLOAD_STEP_WAITING_FOR_COPIES = 11;
 }
 
 message GetDownloadJobEventsRequest {
@@ -745,6 +930,7 @@ message DownloadJobEvent {
     FirstFrameEvent first_frame = 22;
     BufferingEvent buffering = 23;
     StorageWaitEvent storage_wait = 24;
+    CopyStartedEvent copy_started = 25;
   }
 }
 
@@ -753,7 +939,7 @@ message RankedEvent {
   // Mode whose rules ranked the offers.
   RequestMode mode = 1;
   repeated RankedCandidate candidates = 2;
-  // True when nothing passed the Play now rules and When ready rules were used instead.
+  // True when nothing passed the Play now rules and Download rules were used instead.
   bool fallback_used = 3;
   // Sources that failed or timed out during the lookup.
   repeated SourceLookupError source_errors = 4;
@@ -812,7 +998,8 @@ message AttemptFailedEvent {
 message ReleasedEvent {}
 
 message ServingStartedEvent {
-  RelayStreamFormat format = 1;
+  reserved 1;
+  reserved "format";
 }
 
 // The relay's player started waiting on data, or the torrent lost its peers.
@@ -832,9 +1019,15 @@ message UnavailableEvent {
 }
 
 // The finished file was refused for space and the downloader waits to try the upload again.
+// Unset retry_at means a quality copy gave up waiting and is skipped.
 message StorageWaitEvent {
   string error = 1;
   google.protobuf.Timestamp retry_at = 2;
+}
+
+// At the Copying step, the downloader started making one quality copy.
+message CopyStartedEvent {
+  CopyKind kind = 1;
 }
 
 // The job was stopped. The event's user is who stopped it.
@@ -894,10 +1087,9 @@ message Eviction {
   // Latest of when the file was added and when a link to it was last handed out.
   google.protobuf.Timestamp last_activity_at = 5;
   google.protobuf.Timestamp evicted_at = 6;
-  // The file's keep score when it was chosen; higher means keep. Unset on evictions from
-  // before eviction was ranked by score.
-  optional double keep_score = 7;
-  // What made up the keep score. Empty when keep_score is unset.
+  // The file's keep score when it was chosen; higher means keep.
+  double keep_score = 7;
+  // What made up the keep score.
   repeated EvictionFactor factors = 8;
 }
 
@@ -931,6 +1123,8 @@ message EvictionFactor {
 message ListEvictionsRequest {
   uint32 page_size = 1;
   string page_token = 2;
+  // Matches the evicted title, case-insensitively. Empty lists every eviction.
+  string query = 3;
 }
 
 message ListEvictionsResponse {
@@ -938,10 +1132,85 @@ message ListEvictionsResponse {
   string next_page_token = 2;
 }
 
+message GetCopyStatsRequest {}
+
+// Quality copies across the library. A title is one movie or episode with a stored file.
+message GetCopyStatsResponse {
+  // Titles with at least one copy still to make.
+  uint32 waiting_titles = 1;
+  // Titles whose stored video has not been read yet, so the copies they want are unknown.
+  uint32 unchecked_titles = 2;
+  // Bytes every stored copy uses, originals left out.
+  uint64 copy_bytes = 3;
+  // Titles with copies that failed for good, newest file first.
+  repeated FailedCopies failed = 4;
+  // Dolby Vision profile 5 titles, which get no copies, newest file first.
+  repeated string dolby_vision_5_titles = 5;
+}
+
+// The copies that failed for one title.
+message FailedCopies {
+  string display_title = 1;
+  repeated CopyKind kinds = 2;
+}
+
+message GetMediaFileStorageRequest {
+  string media_file_id = 1;
+}
+
+message GetMediaFileStorageResponse {
+  // Sum of every object's size, the bytes evicting the file would free.
+  uint64 total_bytes = 1;
+  // Video first, original before copies, then audio, each track before its fallback, then
+  // subtitles.
+  repeated StoredObject objects = 2;
+}
+
+// One object a media file owns in storage.
+message StoredObject {
+  uint64 size_bytes = 1;
+  oneof object {
+    StoredMp4 mp4 = 2;
+    StoredVideo video = 3;
+    StoredAudio audio = 4;
+    StoredSubtitle subtitle = 5;
+  }
+}
+
+// The whole MP4 of an older file, with its video and audio in one object.
+message StoredMp4 {}
+
+// A video-only stream: the original or a quality copy of it.
+message StoredVideo {
+  bool is_copy = 1;
+  // Codec and tier are unspecified until the stored video has been read.
+  VideoCodec codec = 2;
+  QualityTier tier = 3;
+}
+
+// An audio track, or its AAC fallback for players that cannot decode the track.
+message StoredAudio {
+  // BCP-47 language code, empty when unknown.
+  string language = 1;
+  string label = 2;
+  // Codec and channels of the track itself, also on its fallback.
+  string codec = 3;
+  uint32 channels = 4;
+  bool is_aac_fallback = 5;
+}
+
+message StoredSubtitle {
+  // BCP-47 language code, empty when unknown.
+  string language = 1;
+  string label = 2;
+  bool is_forced = 3;
+}
+
 // The preset each mode downloads at. Upgrades replace stored copies below the upgrade preset.
 message QualityPresets {
   QualityPreset when_ready = 1;
-  QualityPreset wait_for_quality = 2;
+  reserved 2;
+  reserved "wait_for_quality";
   QualityPreset upgrade = 3;
 }
 
@@ -984,7 +1253,7 @@ message DownloadTask {
   DownloadLocation location = 5;
   // Size the source reported, unset when it did not say.
   optional uint64 size_bytes = 6;
-  // Set for Play now and Wait for quality jobs: race these candidates, keep the fastest, and
+  // Set for Play now jobs: race these candidates, keep the fastest, and
   // report it with ReportRaceWinner. Location and size are unset when this is set.
   repeated RaceCandidate race = 7;
   // The job's mode. Play now jobs give up on a candidate sooner when it makes no progress.
@@ -999,6 +1268,9 @@ message DownloadTask {
   // When set, the downloader fails a release with WRONG_AUDIO if none of its audio tracks is in
   // audio_language. Never set when audio_language is empty.
   bool check_audio = 11;
+  // Why the job exists. A re-download's conversion waits behind every other job waiting for the
+  // same conversion lane.
+  DownloadJobKind kind = 12;
 }
 
 // The stored copy an upgrade job replaces.
@@ -1017,7 +1289,7 @@ message StoredQuality {
   QualityPreset matched_preset = 4;
 }
 
-// One candidate in a Play now or Wait for quality race.
+// One candidate in a Play now race.
 message RaceCandidate {
   // Position in the job's ranked candidates.
   uint32 candidate_index = 1;
@@ -1052,7 +1324,7 @@ message ReportRaceWinnerResponse {
 
 message ClaimDownloadJobRequest {
   // When true, only claims a Play now job, used when all slots are full and the downloader
-  // will preempt a running When ready job to make room.
+  // will preempt a running Download job to make room.
   bool asap_only = 1;
   DownloaderStatus downloader = 2;
 }
@@ -1073,9 +1345,57 @@ message ReportDownloadProgressRequest {
   DownloadStep step = 6;
   // Sent once, on the first report after a torrent's file is chosen.
   TorrentFileChoice file_choice = 7;
-  // Unset until a Play now or Wait for quality race has a winner.
+  // Unset until a Play now race has a winner.
   DownloadJobStats stats = 8;
   DownloaderStatus downloader = 9;
+  // Set only while a conversion step measures its work: writing the video, the audio tracks or
+  // the text subtitles of a source of known length.
+  ConversionProgress conversion = 10;
+  // Set at the Copying step for the copy being made, and at the Waiting for copies step once an
+  // encode began. A new kind records a copy started event.
+  CopyProgress copy = 11;
+  // Set only at the Saving step.
+  SavingProgress saving = 12;
+}
+
+// How far the job's current conversion step is: Converting, Converting audio or Extracting
+// subtitles. Each step starts again from 0. Never sent to viewers.
+message ConversionProgress {
+  // Whole percent of the step's work done, 0 to 100. Converting audio counts every track and
+  // fallback together.
+  uint32 percent = 1;
+  // Unset until the step's speed is known.
+  optional uint32 seconds_left = 2;
+}
+
+// Which pass over the job's files saving is in. Every file is hashed before any is uploaded.
+enum SavingPhase {
+  SAVING_PHASE_UNSPECIFIED = 0;
+  SAVING_PHASE_HASHING = 1;
+  // Sending the chunks the Storage Gateway lacks. Chunks it already has count as done.
+  SAVING_PHASE_UPLOADING = 2;
+}
+
+// How far the Saving step is through the files it stores: every file of a job together, or one file
+// of a title in the copy queue. Never sent to viewers.
+message SavingProgress {
+  SavingPhase phase = 1;
+  // Bytes done in this phase, out of the size of those files.
+  uint64 done_bytes = 2;
+  uint64 total_bytes = 3;
+  // Speed over the last few seconds.
+  uint64 bytes_per_second = 4;
+  // Unset until the speed is known.
+  optional uint32 seconds_left = 5;
+}
+
+// How far the quality copy being made is, also while its encode waits. Never sent to viewers.
+message CopyProgress {
+  CopyKind kind = 1;
+  // Whole percent of the copy made, 0 to 100.
+  uint32 percent = 2;
+  // Unset until the encode speed is known, and while the encode waits for its turn.
+  optional uint32 seconds_left = 3;
 }
 
 // Live stats for one job, measured from the job's own bytes so jobs sharing a torrent do not
@@ -1125,7 +1445,60 @@ message DownloaderStatus {
   uint32 conversions_waiting = 11;
   // How long the oldest waiting download has waited, 0 when none waits.
   uint32 oldest_conversion_wait_seconds = 12;
+  // Titles whose quality copies are not all in the library yet, in the order they are made.
+  repeated CopyQueueEntry copy_queue = 13;
 }
+
+// What the downloader does now with a title in its copy queue.
+enum CopyQueueStep {
+  COPY_QUEUE_STEP_UNSPECIFIED = 0;
+  // Waiting for its turn, before or in the middle of an encode.
+  COPY_QUEUE_STEP_WAITING = 1;
+  COPY_QUEUE_STEP_ENCODING = 2;
+  // Storing finished copies. An upgrade or re-download stores its original with them.
+  COPY_QUEUE_STEP_SAVING = 3;
+}
+
+// One title in the downloader's copy queue: a new title, already in the library, or an upgrade or
+// re-download, whose job stays open until its copies are made.
+message CopyQueueEntry {
+  // The download job that brought the title's file.
+  string job_id = 1;
+  // Filled in by the API from the job. The downloader leaves it empty.
+  string display_title = 2;
+  CopyQueueStep step = 3;
+  // Every copy of the title, from its first encode until the title leaves the queue: made ones first,
+  // then those still to be made. A copy that will not come leaves the list. At the Saving step of an
+  // upgrade or re-download, its original comes first.
+  repeated CopyQueueFile files = 4;
+}
+
+// How far one file of a title in the copy queue is.
+message CopyQueueFile {
+  // Unset for an upgrade's or re-download's original, which counts its audio too.
+  CopyKind kind = 1;
+  // Unset for a copy whose encode has not started, and for an original that waits for its save.
+  oneof state {
+    CopyEncoding encoding = 2;
+    CopyMade made = 3;
+    // The file is hashed or uploaded, each counted from 0.
+    SavingProgress saving = 4;
+    // The file is stored. How long hashing and uploading took, without the waits.
+    uint32 stored_in_ms = 5;
+  }
+}
+
+// An encode under way. It stays while the encode waits for its turn between two chunks. Copies made
+// in one ffmpeg run are always equally far.
+message CopyEncoding {
+  // Whole percent done, 0 to 100. Drops when the encode starts over.
+  uint32 percent = 1;
+  // Unset until the speed is known, and while the encode waits.
+  optional uint32 seconds_left = 2;
+}
+
+// The copy is made and waits for its save, for storage room, or for another try.
+message CopyMade {}
 
 // A job's average speed per 5 seconds over the last 10 minutes.
 message SpeedHistory {
@@ -1147,8 +1520,15 @@ message WatchDownloadStatsResponse {
 
 message LiveDownloadJob {
   string job_id = 1;
+  // Unset while the job's fetch is not live, such as while it converts.
   DownloadJobStats stats = 2;
   SpeedHistory speed_history = 3;
+  // Set only while the job's current conversion step reports progress.
+  ConversionProgress conversion = 4;
+  // Set only while the job reports a copy's progress, also while its encode waits.
+  CopyProgress copy = 5;
+  // Set only while the job saves its files.
+  SavingProgress saving = 6;
 }
 
 message WatchRequestStatsRequest {
@@ -1168,7 +1548,8 @@ message TitleDownloadStats {
   ViewerStep step = 2;
   // Whole percent downloaded, set only while downloading with a known total size.
   optional uint32 percent = 3;
-  // Position in the download queue counting from 1, set only while queued.
+  // Position in the download queue counting from 1, set only while queued and not waiting for
+  // release.
   optional uint32 place_in_line = 4;
   // Set only while the download reports live stats.
   TitleLiveStats live = 5;
@@ -1218,7 +1599,8 @@ message ReportDownloadProgressResponse {
 message StartServingDownloadRequest {
   string job_id = 1;
   string lease_token = 2;
-  RelayStreamFormat format = 3;
+  reserved 3;
+  reserved "format";
 }
 
 message StartServingDownloadResponse {}
@@ -1230,6 +1612,9 @@ message PrepareDownloadUploadRequest {
   // Lowercase hex SHA-256 of the one manifest the ticket may commit, computed the same way as
   // IamService PrepareUpload's manifest_hash. Required.
   string manifest_hash = 4;
+  // Set for a quality copy: one for FinishDownloadJob's copies under a downloading job's
+  // lease, or one for AddCopy under a finished job's.
+  CopyKind copy_kind = 5;
 }
 
 message PrepareDownloadUploadResponse {
@@ -1240,7 +1625,8 @@ message PrepareDownloadUploadResponse {
 message FinishDownloadJobRequest {
   string job_id = 1;
   string lease_token = 2;
-  // Object ID returned by StorageService.CommitObject.
+  // Object ID of the whole MP4 returned by StorageService.CommitObject, empty for a file stored
+  // only as HLS pieces, which then needs hls_video_object_id and filename.
   string object_id = 3;
   StoredQuality quality = 4;
   // Every audio track of the file, in stream order.
@@ -1248,6 +1634,37 @@ message FinishDownloadJobRequest {
   // Object ID of the video-only fragmented MP4 used for HLS playback. When set, every audio
   // track carries its HLS audio copy, and a file with no audio has no tracks.
   string hls_video_object_id = 6;
+  // The conversion rule the downloader made the file with. The API downloads files made by an
+  // older rule again.
+  uint32 conversion_rule_version = 7;
+  // The quality copies the downloader will add later with AddCopy, from PlanCopies. Their
+  // estimated size counts toward the library until each is added or skipped, for 7 days at
+  // most.
+  repeated CopyKind planned_copies = 8;
+  // The name the library shows for the file. When empty the MP4's stored filename is used, so
+  // it is required when object_id is empty.
+  string filename = 9;
+  // Quality copies made before finish, as an upgrade or re-download does, added as video
+  // variants in the same swap as the file. Needs hls_video_object_id. A kind appears at most
+  // once across copies, skipped_copies and planned_copies.
+  repeated FinishedCopy copies = 10;
+  // Planned copies that end without being made, as with SkipCopy. They never hold up the swap.
+  repeated SkippedCopy skipped_copies = 11;
+}
+
+// One quality copy uploaded with a finish.
+message FinishedCopy {
+  CopyKind kind = 1;
+  // Object ID of the copy's video-only fragmented MP4, from StorageService.CommitObject.
+  string object_id = 2;
+}
+
+// One planned copy a finish names as not made.
+message SkippedCopy {
+  CopyKind kind = 1;
+  CopySkipReason reason = 2;
+  // The last error, for the log.
+  string error = 3;
 }
 
 // One audio stream of a downloaded file.
@@ -1260,12 +1677,18 @@ message DownloadedAudioTrack {
   uint32 channels = 5;
   bool is_default = 6;
   // Object ID of the track's audio-only fragmented MP4 used for HLS playback, empty when the
-  // file has no HLS video.
+  // file has no HLS video. Codec and channels describe this copy.
   string object_id = 7;
+  // Object ID of the track's AAC copy for players that cannot decode codec, empty when the
+  // track is AAC already.
+  string aac_fallback_object_id = 8;
 }
 
 message FinishDownloadJobResponse {
   string media_file_id = 1;
+  // True when the job's own file was not stored because the title already had one, which
+  // media_file_id then names. A duplicate gets no copies.
+  bool duplicate = 2;
 }
 
 message FailDownloadJobRequest {
@@ -1279,7 +1702,7 @@ message FailDownloadJobRequest {
 }
 
 message FailDownloadJobResponse {
-  // Next candidate under the same lease, unset when the job is now unavailable.
+  // Next candidate under the same lease, unset when the job is now unavailable or queued again.
   DownloadTask next = 1;
 }
 
@@ -1288,13 +1711,16 @@ message WaitForStorageRequest {
   string lease_token = 2;
   // The refusal the downloader got.
   string error = 3;
+  // Set when the refused upload is a quality copy for FinishDownloadJob.
+  CopyKind copy_kind = 4;
 }
 
 message WaitForStorageResponse {
   // When to try the upload again. Unset when gave_up is true.
   google.protobuf.Timestamp retry_at = 1;
-  // True when the job waited too long and is now unavailable; the downloader stops and deletes
-  // the file.
+  // True when the job waited too long. For the file the job is now unavailable and the
+  // downloader stops and deletes the file. For a quality copy the downloader drops that copy,
+  // names it skipped for space, and goes on.
   bool gave_up = 2;
 }
 
@@ -1304,3 +1730,74 @@ message ReleaseDownloadJobRequest {
 }
 
 message ReleaseDownloadJobResponse {}
+
+// The converted video's stream as the downloader probed it.
+message ProbedVideo {
+  // Display size in square pixels.
+  uint32 width = 1;
+  uint32 height = 2;
+  VideoCodec codec = 3;
+  VideoRange range = 4;
+  // Dolby Vision profile, unset when the video has no Dolby Vision.
+  optional uint32 dolby_vision_profile = 5;
+  // Average video bitrate over the whole file, in bits per second.
+  uint64 bitrate = 6;
+}
+
+message PlanCopiesRequest {
+  string job_id = 1;
+  string lease_token = 2;
+  ProbedVideo video = 3;
+}
+
+// One copy to make. Rates are in bits per second; an encoder that caps its rate holds
+// max_bitrate over buffer_bits, and one that targets a rate aims at average_bitrate.
+message PlannedCopy {
+  CopyKind kind = 1;
+  VideoCodec codec = 2;
+  // Exact output size: the source fitted into the kind's box, never upscaled, both rounded to
+  // even, which can add a pixel to an odd source side.
+  uint32 width = 3;
+  uint32 height = 4;
+  uint64 average_bitrate = 5;
+  uint64 max_bitrate = 6;
+  uint64 buffer_bits = 7;
+  ToneMap tone_map = 8;
+}
+
+message PlanCopiesResponse {
+  // In the order to make them.
+  repeated PlannedCopy copies = 1;
+}
+
+message AddCopyRequest {
+  // The finished job and the lease token it finished under.
+  string job_id = 1;
+  string lease_token = 2;
+  CopyKind kind = 3;
+  // Object ID of the copy's video-only fragmented MP4, from StorageService.CommitObject.
+  string object_id = 4;
+}
+
+message AddCopyResponse {}
+
+// Why a planned copy ends without being added.
+enum CopySkipReason {
+  COPY_SKIP_REASON_UNSPECIFIED = 0;
+  // Encoding kept failing; the copy is not wanted for this file again.
+  COPY_SKIP_REASON_FAILED = 1;
+  // The library had no room for it.
+  COPY_SKIP_REASON_NO_SPACE = 2;
+}
+
+message SkipCopyRequest {
+  // The finished job and the lease token it finished under.
+  string job_id = 1;
+  string lease_token = 2;
+  CopyKind kind = 3;
+  CopySkipReason reason = 4;
+  // The last error, for the log.
+  string error = 5;
+}
+
+message SkipCopyResponse {}

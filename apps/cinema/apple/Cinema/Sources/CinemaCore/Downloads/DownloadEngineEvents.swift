@@ -49,9 +49,11 @@ extension DownloadEngine {
         }
     }
 
+    // A location the app can't place clears the saved one, so finish and the sweep know the
+    // video is unaccounted for.
     private func saveLocation(_ url: URL, for id: String) {
-        guard let index = index(of: id), let path = store?.relativeAssetPath(for: url),
-              entries[index].assetPath != path else { return }
+        let path = store?.relativeAssetPath(for: url) ?? ""
+        guard let index = index(of: id), entries[index].assetPath != path else { return }
         entries[index].assetPath = path
         save()
     }
@@ -63,6 +65,7 @@ extension DownloadEngine {
         entries[index].progress = min(max(fraction, 0), 1)
         entries[index].bytesDownloaded = base + bytesReceived
         failureCounts[id] = nil
+        notFoundCounts[id] = nil
         if entries[index].state == .waiting {
             entries[index].state = .downloading
             save()
@@ -73,13 +76,15 @@ extension DownloadEngine {
 
     private func finish(_ id: String) {
         guard let index = index(of: id) else { return }
+        guard let assetURL = store?.assetURL(for: entries[index]) else {
+            stop(id, reason: .notSaved)
+            return
+        }
         entries[index].state = .downloaded
         entries[index].stopReason = nil
         entries[index].progress = 1
         save()
-        if let assetURL = store?.assetURL(for: entries[index]) {
-            keepAsset(assetURL)
-        }
+        keepAsset(assetURL)
     }
 
     func fail(_ id: String, _ failure: DownloadFailure) {
@@ -88,9 +93,23 @@ extension DownloadEngine {
             stop(id, reason: .expired)
             return
         }
+        if failure != .notFound {
+            notFoundCounts[id] = nil
+        }
         switch failure {
         case .diskFull:
             stop(id, reason: .fullDisk)
+        case .notFound:
+            // One retry at once tells a passing glitch from an object that is really gone.
+            let count = (notFoundCounts[id] ?? 0) + 1
+            notFoundCounts[id] = count
+            markWaiting(index)
+            if count == 1 {
+                spawnRun(id)
+            } else {
+                scheduleBackoff(id)
+                onMissingObject?(id)
+            }
         case .cancelled where failureCounts[id] == nil:
             // Cancelled by the system, as after a force-quit: resume straight away, once.
             failureCounts[id] = 0
@@ -100,6 +119,11 @@ extension DownloadEngine {
             markWaiting(index)
             scheduleBackoff(id)
         }
+    }
+
+    // The object failed with not-found twice in a row, with nothing else in between.
+    func isMissingObject(_ id: String) -> Bool {
+        (notFoundCounts[id] ?? 0) >= 2
     }
 
     func spawnRun(_ id: String) {

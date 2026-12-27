@@ -6,21 +6,30 @@ import {
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import { getUnrankedDownloadJobs } from '#/data/cinema/download-job/get-unranked-download-job.js'
-import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
+import {
+  isWaitingForRelease,
+  releaseTimeForAirDate,
+  wasQueuedBeforeRelease,
+} from '#/data/cinema/download-job/release.js'
+import type {
+  DownloadJobRow,
+  DownloadTarget,
+} from '#/data/cinema/download-job/types.js'
 import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
 import {
   deferDownloadJobRanking,
   markDownloadJobUnavailable,
   setDownloadJobCandidates,
+  setDownloadJobRelease,
 } from '#/data/cinema/download-job/update-unranked-download-job.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'
-import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import {
   rankCandidates,
   type AddonCandidate,
   type CandidateRanking,
 } from '#/lib/addons/index.js'
 import { nextTryAfterFailure } from '#/lib/retry.js'
+import type { TmdbEpisodeDetails } from '#/lib/tmdb/index.js'
 import {
   LEASE_EXPIRED_ERROR,
   MAX_LEASE_EXPIRATIONS,
@@ -36,13 +45,15 @@ import {
   fetchSourceStreams,
   loadQualitySettings,
   rankingRulesFor,
-  RESOLUTION_HEIGHTS,
   tmdbClientFor,
+  toStoredCandidate,
 } from '#/services/cinema-sources/index.js'
 
 import {
   CANDIDATE_BATCH_SIZE,
+  EPISODE_GONE_REASON,
   NO_ACCEPTABLE_CANDIDATE_REASON,
+  NO_AIR_DATE_RECHECK_MS,
   NO_LOOKUP_REASON,
 } from './constants.js'
 
@@ -53,7 +64,10 @@ export interface CandidateSweepSummary {
   ranked: number
   /** Queued jobs that ended Unavailable. */
   unavailable: number
-  /** Queued jobs left for a later pass because no source is enabled or none answered. */
+  /**
+   * Queued jobs left for a later pass because no source is enabled, none answered, or TMDB
+   * moved the episode's air date later or gave it none.
+   */
   waiting: number
   /** Queued jobs left for a later pass after an error, such as a TMDB failure. */
   failed: number
@@ -126,7 +140,7 @@ export async function chooseCandidatesForQueuedJobs(
     }
     let outcome: JobOutcome | 'failed'
     try {
-      outcome = await chooseCandidatesForJob(ctx, job)
+      outcome = await chooseCandidatesForJob(ctx, job, now())
     } catch (err) {
       options.onError?.(err)
       outcome = 'failed'
@@ -162,14 +176,46 @@ async function backOffRanking(
 /**
  * Asks every enabled source for one queued job and stores its ranked candidates, or ends it
  * Unavailable. The sweep runs it for each queued job, and RequestTitle runs it at once for a
- * new Play now or Wait for quality job. Running it twice for one job is safe: only the first
- * result for the job's current mode is stored.
+ * new Play now job. Running it twice for one job is safe: only the first
+ * result for the job's current mode and audio language is stored. A job waiting for its release is left alone,
+ * and one queued before its release first checks TMDB in case the air date moved. A moved date
+ * is saved, and the job waits again if it is still ahead. An episode that lost its date is
+ * checked again a day later, and one TMDB no longer lists ends Unavailable.
  */
 export async function chooseCandidatesForJob(
   ctx: ModuleContext,
-  job: DownloadJobRow,
+  queued: DownloadJobRow,
+  now = new Date(),
 ): Promise<JobOutcome> {
-  const target = downloadJobTarget(job)
+  if (isWaitingForRelease(queued, now)) {
+    return 'unchanged'
+  }
+  const target = downloadJobTarget(queued)
+  let job = queued
+  if (target.kind === 'episode' && wasQueuedBeforeRelease(job)) {
+    const episode = await currentEpisode(ctx, target)
+    if (!episode) {
+      return endUnavailable(ctx, job, EPISODE_GONE_REASON)
+    }
+    const releaseAt = releaseTimeForAirDate(episode.airDate)
+    if (releaseAt === null) {
+      const row = await deferDownloadJobRanking(ctx.db, job.id, {
+        rankFailures: job.rankFailures,
+        nextRankAt: new Date(now.getTime() + NO_AIR_DATE_RECHECK_MS),
+      })
+      return row ? 'waiting' : 'unchanged'
+    }
+    if (releaseAt.getTime() !== job.releaseAt?.getTime()) {
+      const row = await setDownloadJobRelease(ctx.db, job.id, releaseAt)
+      if (!row) {
+        return 'unchanged'
+      }
+      if (isWaitingForRelease(row, now)) {
+        return 'waiting'
+      }
+      job = row
+    }
+  }
   const results = await fetchSourceStreams(ctx, target)
   if (results === null) {
     return endUnavailable(ctx, job, NO_LOOKUP_REASON)
@@ -214,17 +260,20 @@ export async function chooseCandidatesForJob(
     .filter((r) => r.verdict.kind === 'stored')
     .map((r) => toStoredCandidate(sourceOf.get(r.candidate)!, r.candidate))
   if (stored.length === 0) {
-    return endUnavailable(ctx, job, NO_ACCEPTABLE_CANDIDATE_REASON, ranked)
+    return endUnavailable(
+      ctx,
+      job,
+      NO_ACCEPTABLE_CANDIDATE_REASON,
+      ranked,
+      context.preset,
+    )
   }
 
   return ctx.db.transaction(async (tx) => {
-    const row = await setDownloadJobCandidates(
-      tx,
-      job.id,
-      job.mode,
-      stored,
-      context.originalLanguage,
-    )
+    const row = await setDownloadJobCandidates(tx, job.id, job, stored, {
+      targetPreset: context.preset,
+      originalLanguage: context.originalLanguage,
+    })
     if (!row) {
       return 'unchanged'
     }
@@ -235,15 +284,37 @@ export async function chooseCandidatesForJob(
   })
 }
 
+// The episode as TMDB lists it now, or null when TMDB no longer has it.
+async function currentEpisode(
+  ctx: ModuleContext,
+  target: Extract<DownloadTarget, { kind: 'episode' }>,
+): Promise<TmdbEpisodeDetails | null> {
+  const season = await tmdbClientFor(ctx).getSeason(
+    target.tmdbSeriesId,
+    target.seasonNumber,
+  )
+  return (
+    season?.episodes.find((e) => e.episodeNumber === target.episodeNumber) ??
+    null
+  )
+}
+
 // Ranking that kept nothing is still recorded, so the log shows why each offer was dropped.
 async function endUnavailable(
   ctx: ModuleContext,
   job: DownloadJobRow,
   reason: string,
   ranked?: RankedEventInit,
+  targetPreset?: DownloadJobRow['targetPreset'],
 ): Promise<JobOutcome> {
   return ctx.db.transaction(async (tx) => {
-    const row = await markDownloadJobUnavailable(tx, job.id, reason)
+    const row = await markDownloadJobUnavailable(
+      tx,
+      job.id,
+      job,
+      reason,
+      targetPreset,
+    )
     if (!row) {
       return 'unchanged'
     }
@@ -267,37 +338,5 @@ function rankedEvent(
     candidates: rankingToWire(ranking, sourceOf),
     fallbackUsed: ranking.usedFallback,
     sourceErrors,
-  }
-}
-
-/** The stored form of a ranked candidate, as a job keeps it. */
-export function toStoredCandidate(
-  source: SourceRow,
-  candidate: AddonCandidate,
-): StoredCandidate {
-  const base = {
-    sourceId: source.id,
-    sourceName: source.name,
-    streamTitle: candidate.label,
-    resolutionHeight: candidate.resolution
-      ? RESOLUTION_HEIGHTS[candidate.resolution]
-      : undefined,
-    sizeBytes: candidate.sizeBytes ?? undefined,
-    seeders: candidate.seeders ?? undefined,
-    packScope: candidate.packScope ?? undefined,
-    releaseType: candidate.releaseType ?? undefined,
-    releaseGroup: candidate.releaseGroup ?? undefined,
-    bingeGroup: candidate.bingeGroup ?? undefined,
-  }
-  const link = candidate.source
-  if (link.kind === 'url') {
-    return { ...base, transport: 'https', httpsUrl: link.url }
-  }
-  return {
-    ...base,
-    transport: 'bittorrent',
-    infoHash: link.infoHash,
-    fileIndex: link.fileIndex ?? undefined,
-    trackers: link.trackers,
   }
 }

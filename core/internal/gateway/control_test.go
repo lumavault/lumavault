@@ -106,14 +106,6 @@ func TestCommitEmptyObjectRejected(t *testing.T) {
 	h.wantNoObjects()
 }
 
-// A stored 0-byte manifest fails the commit rules on load, so it is quarantined and reads as not found.
-func TestLegacyEmptyObjectQuarantined(t *testing.T) {
-	legacy := legacyEmptyObject()
-	h := newHarness(t, legacy)
-	_, err := h.client.GetObject(context.Background(), &lumavaultv1.GetObjectRequest{ObjectId: legacy.GetId()})
-	wantCode(t, err, connect.CodeNotFound)
-}
-
 func TestUpdateMissingThumbnail(t *testing.T) {
 	h := newHarness(t)
 	obj := h.upload(pattern(10), 10)

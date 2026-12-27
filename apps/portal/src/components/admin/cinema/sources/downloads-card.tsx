@@ -24,6 +24,7 @@ import { DataTable } from '@lumavault/ui/data-table'
 import { createConnectQueryKey, useQueryClient } from '@lumavault/ui/rpc'
 import { useShortcutAction } from '@lumavault/ui/shortcuts'
 import { CancelDownloadDialog } from '#/components/admin/cinema/sources/cancel-download-dialog'
+import { CopyQueueList } from '#/components/admin/cinema/sources/copy-queue-list'
 import { DownloadJobSheet } from '#/components/admin/cinema/sources/download-job-sheet'
 import {
   createDownloadJobsColumns,
@@ -31,6 +32,7 @@ import {
   DOWNLOAD_STATUS_OPTIONS,
 } from '#/components/admin/cinema/sources/download-jobs-columns'
 import {
+  buildCopyQueue,
   buildQueueTiers,
   buildWorkerSlots,
   type EnrichedJob,
@@ -59,8 +61,17 @@ interface DownloadsCardProps {
   jobs: DownloadJob[]
   /** Every running job and the front of the queue, for the live view. */
   activeJobs: DownloadJob[]
+  /** The live view is still loading. */
   isPending: boolean
+  /** The history page is still loading. Shown inside the table, so its search box stays. */
+  historyIsPending: boolean
+  /** The live view failed to load. */
   errorMessage: string | undefined
+  /** The history page failed to load. Shown inside the table, so its search box stays. */
+  historyErrorMessage: string | undefined
+  /** Search text the server matches against the job's title. */
+  query: string
+  onQueryChange: (query: string) => void
   hasPrevious: boolean
   nextPageToken: string
   onPrevious: () => void
@@ -71,7 +82,11 @@ export function DownloadsCard({
   jobs,
   activeJobs,
   isPending,
+  historyIsPending,
   errorMessage,
+  historyErrorMessage,
+  query,
+  onQueryChange,
   hasPrevious,
   nextPageToken,
   onPrevious,
@@ -133,18 +148,36 @@ export function DownloadsCard({
   // The Portal's one live stats stream: the slot panel, worker dialog, and job sheet read it.
   const liveStats = useDownloadStats()
   const activeMedia = useActiveJobMedia(activeJobs)
-  const slots = React.useMemo(
-    () => buildWorkerSlots(activeMedia.downloading, liveStats.slotCount),
-    [activeMedia.downloading, liveStats.slotCount],
+  const copyQueue = React.useMemo(
+    () =>
+      buildCopyQueue(
+        liveStats.downloader?.copyQueue ?? [],
+        activeMedia.byJobId,
+      ),
+    [liveStats.downloader, activeMedia.byJobId],
   )
-  const tiers = React.useMemo(
-    () => buildQueueTiers(activeMedia.queued),
-    [activeMedia.queued],
-  )
+  const { slots, tiers } = React.useMemo(() => {
+    const copying = new Set(copyQueue.map((row) => row.job?.job.id))
+    const notCopying = ({ job }: EnrichedJob) => !copying.has(job.id)
+    return {
+      slots: buildWorkerSlots(
+        activeMedia.downloading.filter(notCopying),
+        liveStats.slotCount,
+      ),
+      tiers: buildQueueTiers(activeMedia.queued.filter(notCopying)),
+    }
+  }, [
+    copyQueue,
+    activeMedia.downloading,
+    activeMedia.queued,
+    liveStats.slotCount,
+  ])
   const nextQueued = React.useMemo(() => {
-    for (const group of tiers) {
-      if (group.items.length > 0) {
-        return group.items[0]!
+    // A job waiting for its torrent keeps its place, but the jobs behind it start first.
+    for (const { items } of tiers) {
+      const next = items.find(({ job }) => !job.waitingForTorrent)
+      if (next) {
+        return next
       }
     }
     return null
@@ -264,6 +297,12 @@ export function DownloadsCard({
                 onOpenTimeline={setOpenJob}
                 onCancel={setCancelJob}
               />
+              <CopyQueueList
+                rows={copyQueue}
+                downloaderKnown={liveStats.downloader !== undefined}
+                onOpenTimeline={setOpenJob}
+                onCancel={setCancelJob}
+              />
               <QueueTierList
                 tiers={tiers}
                 onInspect={handleInspectQueued}
@@ -276,9 +315,18 @@ export function DownloadsCard({
                 title="Download history"
                 rowNoun={{ singular: 'download', plural: 'downloads' }}
                 columns={columns}
-                data={jobs}
+                data={historyErrorMessage ? [] : jobs}
                 getRowId={(row) => row.id}
                 initialColumnVisibility={DOWNLOAD_JOBS_HIDDEN_COLUMNS}
+                serverSearch={{
+                  query,
+                  onQueryChange,
+                  placeholder: 'Search download titles',
+                  shortcut: {
+                    id: 'admin.cinema.downloads.search',
+                    label: 'Search download history',
+                  },
+                }}
                 onRowOpen={setOpenJob}
                 facetedFilterInformation={{
                   columnId: 'status',
@@ -286,11 +334,29 @@ export function DownloadsCard({
                   options: DOWNLOAD_STATUS_OPTIONS,
                 }}
                 emptyState={
-                  <EmptyState
-                    icon={<DownloadIcon />}
-                    title="No downloads yet."
-                    description="Titles viewers request from a source show up here."
-                  />
+                  historyIsPending ? (
+                    <div className="flex flex-col gap-2">
+                      <Skeleton className="h-10 w-full" />
+                      <Skeleton className="h-10 w-full" />
+                    </div>
+                  ) : historyErrorMessage ? (
+                    <StatusAlert
+                      variant="destructive"
+                      description={historyErrorMessage}
+                    />
+                  ) : query ? (
+                    <EmptyState
+                      icon={<DownloadIcon />}
+                      title="No matching downloads"
+                      description={`No download title matched "${query}".`}
+                    />
+                  ) : (
+                    <EmptyState
+                      icon={<DownloadIcon />}
+                      title="No downloads yet."
+                      description="Titles viewers request from a source show up here."
+                    />
+                  )
                 }
                 emptyMessage="No downloads with this status on this page."
                 cursorPagination={{
@@ -306,6 +372,11 @@ export function DownloadsCard({
       </CardContent>
       <WorkerSlotDialog
         inspected={inspectedJob}
+        live={
+          inspectedJob
+            ? liveStats.jobs.get(inspectedJob.entry.job.id)
+            : undefined
+        }
         onClose={() => setInspectedTarget(null)}
         onOpenTimeline={setOpenJob}
         onCancel={setCancelJob}

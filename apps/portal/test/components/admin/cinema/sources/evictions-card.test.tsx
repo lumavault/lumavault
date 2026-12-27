@@ -1,5 +1,6 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { ListMediaFilesResponseSchema } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   EvictionFactorKind,
@@ -8,7 +9,7 @@ import {
   ListSourcesResponseSchema,
   type ListEvictionsRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { formatDateTime } from '#/lib/format'
 import { renderPortal } from '#test/support/render-portal'
 import { superAdminViewer } from '#test/support/viewers'
@@ -79,6 +80,9 @@ function renderEvictions(pages: Record<string, ListEvictionsResponseInit>) {
       listSources: () => create(ListSourcesResponseSchema, {}),
       listEvictions: (req) => {
         calls.list.push(req)
+        if (req.query === 'boom') {
+          throw new ConnectError('evictions down', Code.Unavailable)
+        }
         return create(ListEvictionsResponseSchema, pages[req.pageToken] ?? {})
       },
     },
@@ -113,8 +117,8 @@ describe('Cinema evictions card', () => {
     expect(screen.getByRole('row', { name: /^Dune/ })).toBeInTheDocument()
   })
 
-  it('shows the top reasons for a ranked eviction and none for an old one', async () => {
-    renderEvictions({ '': { evictions: [ALIEN, HEAT] } })
+  it('shows the top reasons for each eviction', async () => {
+    renderEvictions({ '': { evictions: [ALIEN, ARRIVAL] } })
 
     const alien = await screen.findByRole('row', { name: /^Alien/ })
     expect(
@@ -129,19 +133,7 @@ describe('Cinema evictions card', () => {
       within(alien).queryByText('Not added recently'),
     ).not.toBeInTheDocument()
 
-    const heat = screen.getByRole('row', { name: /^Heat/ })
-    expect(
-      within(heat).queryByText('Not played recently'),
-    ).not.toBeInTheDocument()
-    expect(
-      within(heat).queryByText('Requester over fair share'),
-    ).not.toBeInTheDocument()
-  })
-
-  it("says a ranked eviction was not on anyone's My List", async () => {
-    renderEvictions({ '': { evictions: [ARRIVAL] } })
-
-    const arrival = await screen.findByRole('row', { name: /^Arrival/ })
+    const arrival = screen.getByRole('row', { name: /^Arrival/ })
     expect(
       within(arrival).getByText("Not on anyone's My List"),
     ).toBeInTheDocument()
@@ -183,5 +175,35 @@ describe('Cinema evictions card', () => {
     expect(await screen.findByText('Dune S01E02')).toBeInTheDocument()
     expect(calls.list.at(-1)?.pageToken).toBe('page-2')
     expect(screen.queryByText('Heat (1995)')).not.toBeInTheDocument()
+  })
+
+  it('keeps the search box after a failed search, so it can be cleared', async () => {
+    renderEvictions({ '': { evictions: [HEAT] } })
+    await screen.findByText('Heat (1995)')
+
+    fireEvent.change(screen.getByLabelText('Search evicted titles'), {
+      target: { value: 'boom' },
+    })
+    expect(await screen.findByText(/evictions down/)).toBeInTheDocument()
+
+    fireEvent.click(evictionsCard().getByRole('button', { name: 'Clear' }))
+    expect(await screen.findByText('Heat (1995)')).toBeInTheDocument()
+  })
+
+  it('searches every eviction on the server, from the first page', async () => {
+    const calls = renderEvictions({
+      '': { evictions: [HEAT], nextPageToken: 'page-2' },
+      'page-2': { evictions: [DUNE] },
+    })
+    await screen.findByText('Heat (1995)')
+    fireEvent.click(evictionsCard().getByRole('button', { name: 'Next' }))
+    await screen.findByText('Dune S01E02')
+
+    fireEvent.change(screen.getByLabelText('Search evicted titles'), {
+      target: { value: 'heat' },
+    })
+    await waitFor(() =>
+      expect(calls.list.at(-1)).toMatchObject({ query: 'heat', pageToken: '' }),
+    )
   })
 })

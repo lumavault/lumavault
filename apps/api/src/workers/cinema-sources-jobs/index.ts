@@ -11,13 +11,13 @@ import {
 export {
   CANDIDATE_BATCH_SIZE,
   CANDIDATE_INTERVAL_MS,
+  EPISODE_GONE_REASON,
   NO_ACCEPTABLE_CANDIDATE_REASON,
   NO_LOOKUP_REASON,
 } from './constants.js'
 export {
   chooseCandidatesForJob,
   chooseCandidatesForQueuedJobs,
-  toStoredCandidate,
   type CandidateSweepOptions,
   type CandidateSweepSummary,
 } from './sweep.js'
