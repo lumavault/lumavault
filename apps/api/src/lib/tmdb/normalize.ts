@@ -11,6 +11,7 @@ import {
   SERIES_GENRE_MAP,
   TMDB_LANGUAGE_ALIASES,
   TMDB_NO_LANGUAGE,
+  TMDB_SERIES_STATUS_NAMES,
   VIDEO_TYPE_TEASER,
   VIDEO_TYPE_TRAILER,
   YOUTUBE_SITE,
@@ -111,6 +112,16 @@ export function normalizeSeriesDetails(body: unknown): TmdbSeriesDetails {
     backdropPath: parseRelativePath(series.backdrop_path),
     originalLanguage: parseLanguageCode(series.original_language),
     seasons: series.seasons.map(toSeasonSummary),
+    status: TMDB_SERIES_STATUS_NAMES.get(series.status?.trim() ?? '') ?? null,
+    nextEpisodeToAir: series.next_episode_to_air
+      ? {
+          tmdbId: series.next_episode_to_air.id,
+          seasonNumber: series.next_episode_to_air.season_number,
+          episodeNumber: series.next_episode_to_air.episode_number,
+          title: series.next_episode_to_air.name ?? '',
+          airDate: parseIsoDate(series.next_episode_to_air.air_date),
+        }
+      : null,
   }
 }
 

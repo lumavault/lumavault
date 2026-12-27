@@ -11,11 +11,11 @@ import {
 import type { DbOrTx } from '#/db/index.js'
 import {
   createTmdbClient,
+  stopsTmdbRun,
   TmdbError,
   type TmdbClient,
 } from '#/lib/tmdb/index.js'
 import type { ModuleContext } from '#/server/modules.js'
-import { ZodError } from 'zod'
 
 import { DETAILS_BATCH_SIZE } from './constants.js'
 
@@ -71,21 +71,6 @@ function compareDue(a: DueTitle, b: DueTitle): number {
     return b.createdAt.getTime() - a.createdAt.getTime()
   }
   return a.detailsNextFetchAt.getTime() - b.detailsNextFetchAt.getTime()
-}
-
-// A rate limit or TMDB being down stops the run; a bad answer about one title is that title's failure.
-function stopsRun(err: unknown): boolean {
-  if (!(err instanceof TmdbError)) {
-    return false
-  }
-  if (err.reason === 'rate_limited') {
-    return true
-  }
-  if (err.status === undefined) {
-    return !(err.cause instanceof ZodError)
-  }
-  // A rejected API key fails every title alike, so it stops the run like an outage.
-  return err.status >= 500 || err.status === 401 || err.status === 403
 }
 
 async function getDueTitles(
@@ -152,7 +137,7 @@ export async function fetchDueCinemaDetails(
         return summary
       }
       options.onError?.(err)
-      if (stopsRun(err)) {
+      if (stopsTmdbRun(err)) {
         summary.stoppedByTmdb = true
         return summary
       }

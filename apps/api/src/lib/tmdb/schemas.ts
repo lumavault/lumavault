@@ -49,6 +49,18 @@ export const seriesDetailsSchema = z.object({
   backdrop_path: z.string().nullish(),
   original_language: z.string().nullish(),
   seasons: z.array(seasonSummarySchema).default([]),
+  // Lenient: a malformed status or next episode must not fail the series for its other readers.
+  status: z.string().nullish().catch(undefined),
+  next_episode_to_air: z
+    .object({
+      id: z.number().int().positive(),
+      season_number: z.number().int().nonnegative(),
+      episode_number: z.number().int().positive(),
+      name: z.string().nullish(),
+      air_date: z.string().nullish(),
+    })
+    .nullish()
+    .catch(undefined),
 })
 
 export const episodeDetailsSchema = z.object({

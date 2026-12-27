@@ -166,6 +166,8 @@ beforeAll(async () => {
         title: `Series ${id}`,
         overview: '',
         firstAirYear: 2020,
+        status: null,
+        nextEpisodeToAir: null,
         posterPath: null,
         backdropPath: null,
         originalLanguage: null,
