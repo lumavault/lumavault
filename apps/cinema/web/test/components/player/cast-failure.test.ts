@@ -119,6 +119,32 @@ describe('showCastFailure', () => {
     expect(shown()).toEqual(["Den TV can't play this title"])
   })
 
+  it('keeps a recovered error heard after the failure out of a later redraw', () => {
+    showCastFailure('movieId:m1', 'Den TV')
+    noteTvError({ key: 'movieId:m1', phase: 'playing', code: 301, severity: 1 })
+
+    noteTvError({ key: 'movieId:m1', phase: 'loading', code: 905, severity: 2 })
+
+    expect(shown()).toEqual([
+      "Den TV can't play this title",
+      "Den TV can't play this title (error 905)",
+    ])
+  })
+
+  it('keeps a code from the far edge of the window when a late one joins it', () => {
+    noteTvError({ key: 'movieId:m1', phase: 'playing', code: 301 })
+    vi.advanceTimersByTime(CAST_FAILURE_WINDOW_MS - 500)
+    showCastFailure('movieId:m1', 'Den TV')
+    vi.advanceTimersByTime(1000)
+
+    noteTvError({ key: 'movieId:m1', phase: 'playing', code: 905 })
+
+    expect(shown()).toEqual([
+      "Den TV can't play this title (error 301)",
+      "Den TV can't play this title (errors 301, 905)",
+    ])
+  })
+
   it('never lists the code for a load that made way for another', () => {
     noteTvError({ key: 'movieId:m1', phase: 'loading', code: 904 })
     noteTvError({ key: 'movieId:m1', phase: 'loading', code: 905 })

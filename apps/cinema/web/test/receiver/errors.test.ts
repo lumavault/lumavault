@@ -1,9 +1,16 @@
-import { ERROR_DETAIL_MAX_LENGTH } from '#/receiver/constants'
+import {
+  ERROR_DETAIL_MAX_LENGTH,
+  ERROR_REPEAT_AFTER_MS,
+} from '#/receiver/constants'
 import { describeError } from '#/receiver/errors'
 import { CAST_MESSAGE_NAMESPACE } from '#/receiver/messages'
 import { startReceiver } from '#/receiver/receiver'
 import { fakeCast } from '#test/support/fake-cast-receiver'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 function startedReceiver() {
   const cast = fakeCast()
@@ -157,6 +164,21 @@ describe('telling senders why the TV failed', () => {
         ({ data }) => (data as { error: { code: number } }).error.code,
       ),
     ).toEqual([301, 102, 301])
+  })
+
+  it('sends an error the player keeps repeating again after a while', () => {
+    vi.useFakeTimers()
+    const cast = startedReceiver()
+    cast.plays('movieId:m1', 12, 1800)
+    cast.reportsError({ detailedErrorCode: 301, severity: 1 })
+
+    vi.advanceTimersByTime(ERROR_REPEAT_AFTER_MS - 1)
+    cast.reportsError({ detailedErrorCode: 301, severity: 1 })
+    expect(errorsSent(cast)).toHaveLength(1)
+
+    vi.advanceTimersByTime(1)
+    cast.reportsError({ detailedErrorCode: 301, severity: 1 })
+    expect(errorsSent(cast)).toHaveLength(2)
   })
 
   it('sends the same error again for a new load', () => {

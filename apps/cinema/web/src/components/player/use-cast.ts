@@ -242,12 +242,14 @@ export async function castFromServer(
   }
   if (gone()) return 'stale'
   if (!title || !sender || !session) {
-    // Three ways to end here, told apart in the console.
-    const why = !capabilities
-      ? `the TV plays none of the library's video, by what it said: ${JSON.stringify(state.abilities)}`
-      : !title
-        ? `the server has no version for ${JSON.stringify(capabilities)}`
-        : 'no TV is connected'
+    // The ways to end here, told apart in the console.
+    const why = !state.abilities
+      ? 'the TV has not said what it plays'
+      : !capabilities
+        ? `the TV plays none of the library's video, by what it said: ${JSON.stringify(state.abilities)}`
+        : !title
+          ? `the server has no version for ${JSON.stringify(capabilities)}`
+          : 'no TV is connected'
     console.warn(`${CAST_LOG_TAG} ${key} was not sent to the TV: ${why}`)
     return 'unplayable'
   }

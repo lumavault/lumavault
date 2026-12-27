@@ -54,15 +54,16 @@ function show(failure: NonNullable<typeof shown>) {
   toast.error(text, { id: CAST_FAILURE_TOAST_ID })
 }
 
-// Notes a code. One that comes just after the failure it explains is added to the message,
-// unless the player recovers from the error, which then explains no failure.
-function hear(key: string, code: string, fromTv: boolean, late = true) {
+// Notes a code. One that comes just after the failure it explains is added to the message.
+function hear(key: string, code: string, fromTv: boolean) {
   const at = Date.now()
+  // Kept for as long as a message drawn again may still list it.
+  const keep = CAST_FAILURE_WINDOW_MS + CAST_FAILURE_LATE_MS
   heard = [
-    ...heard.filter((each) => at - each.at <= CAST_FAILURE_WINDOW_MS),
+    ...heard.filter((each) => at - each.at <= keep),
     { key, code, fromTv, at },
   ]
-  if (late && shown && shown.key === key && near(at, shown.at)) show(shown)
+  if (shown && shown.key === key && near(at, shown.at)) show(shown)
 }
 
 // Drops what was heard and shown about a title, when it is about to be loaded again. An error
@@ -78,8 +79,11 @@ export function noteTvError(error: ReceiverError) {
   if (error.code === undefined || error.code === CAST_LOAD_INTERRUPTED_CODE) {
     return
   }
-  const recoverable = error.severity === CAST_RECOVERABLE_SEVERITY
-  hear(error.key, String(error.code), true, !recoverable)
+  // An error the player recovers from, heard just after a failure, explains no failure: it is
+  // likely from a new load of the title by another page.
+  const afterFailure = shown?.key === error.key && near(Date.now(), shown.at)
+  if (error.severity === CAST_RECOVERABLE_SEVERITY && afterFailure) return
+  hear(error.key, String(error.code), true)
 }
 
 // Notes what Google's library on this page rejected a load with, and returns the code in it. Its

@@ -6,7 +6,11 @@ import type {
   LoadRequestData,
   PlayerManager,
 } from './cast'
-import { DEBUG_LOG_TAG, ERROR_DETAIL_MAX_LENGTH } from './constants'
+import {
+  DEBUG_LOG_TAG,
+  ERROR_DETAIL_MAX_LENGTH,
+  ERROR_REPEAT_AFTER_MS,
+} from './constants'
 import {
   CAST_MESSAGE_NAMESPACE,
   type ReceiverError,
@@ -45,14 +49,18 @@ export function startErrorReports(
   // The title the TV was last asked for.
   let key = ''
   let phase: ReceiverError['phase'] = 'loading'
-  // The message last sent since the last load was asked for, as text. Empty when none was.
+  // The message last sent since the last load was asked for, as text, and when. Empty when
+  // none was.
   let told = ''
+  let toldAt = 0
 
   const tell = (error: ReceiverError) => {
     const text = JSON.stringify(error)
+    const now = Date.now()
     // A player that tries the same piece again reports the same error each time.
-    if (text === told) return
+    if (text === told && now - toldAt < ERROR_REPEAT_AFTER_MS) return
     told = text
+    toldAt = now
     const message: ReceiverMessage = { type: 'error', error }
     try {
       // No sender ID sends to every sender: a page that joined the cast shows the failure too.
