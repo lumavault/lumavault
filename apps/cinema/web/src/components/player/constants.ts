@@ -141,10 +141,20 @@ export const CAST_SENDER_SCRIPT_URL =
 // A page address with this query parameter asks the TV for its debug overlay on connect.
 export const CAST_DEBUG_PARAM = 'castDebug'
 
-// A receiver that has only just started may miss the question about what the TV plays, so it is
-// asked this often, this many times in all, until it answers.
-export const CAST_ABILITIES_ASK_INTERVAL_MS = 1_000
+// A receiver that has only just started may miss a message, so one that needs an answer is sent
+// again this often until the answer comes.
+export const CAST_ASK_INTERVAL_MS = 1_000
+// How many times in all the TV is asked what it plays. The viewer waits on the answer.
 export const CAST_ABILITIES_ASKS = 5
+// How many times in all the TV is asked for its debug overlay. Nothing waits on it, so it is
+// asked for longer.
+export const CAST_DEBUG_ASKS = 10
+
+// Starts every line this page writes to the browser console about a cast.
+export const CAST_LOG_TAG = '[cast]'
+
+// Error codes heard this close to a failure, before or after, are shown with it.
+export const CAST_FAILURE_WINDOW_MS = 10_000
 
 // What a TV that never answers is taken to play: H.264 up to 1080p, which every Chromecast decodes.
 export const CAST_FALLBACK_ABILITIES: ReceiverAbilities = {

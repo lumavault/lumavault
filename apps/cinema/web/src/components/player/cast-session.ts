@@ -1,15 +1,24 @@
 import {
   CAST_MESSAGE_NAMESPACE,
   type ReceiverAbilities,
+  type ReceiverError,
   type SenderMessage,
 } from '#/receiver/messages'
 
+import {
+  parseAbilities,
+  parseDebugAnswer,
+  parseProgress,
+  parseReceiverError,
+} from './cast-answers'
 import type { CastSender, CastSession, SessionStateEvent } from './cast-sender'
 import {
-  CAST_ABILITIES_ASK_INTERVAL_MS,
   CAST_ABILITIES_ASKS,
+  CAST_ASK_INTERVAL_MS,
+  CAST_DEBUG_ASKS,
   CAST_DEBUG_PARAM,
   CAST_FALLBACK_ABILITIES,
+  CAST_LOG_TAG,
 } from './constants'
 
 export interface CastState {
@@ -44,54 +53,25 @@ export interface CastConnection {
   session: () => CastSession | null
 }
 
-// A message from the receiver as an object, empty for anything that is not one.
-function parseObject(message: string): Record<string, unknown> {
-  try {
-    const data: unknown = JSON.parse(message)
-    if (typeof data === 'object' && data !== null) {
-      return data as Record<string, unknown>
+// Sends a message now and again every interval until stopped, a number of times in all. One
+// interval after the last, it gives up. Returns the way to stop.
+function sendUntilAnswered(
+  send: () => void,
+  times: number,
+  onGiveUp: () => void,
+): () => void {
+  send()
+  let sent = 1
+  const timer = window.setInterval(() => {
+    if (sent < times) {
+      sent += 1
+      send()
+      return
     }
-  } catch {
-    // Not JSON.
-  }
-  return {}
-}
-
-// The abilities in a message from the receiver, or null for anything else. An older receiver
-// page may still be open on the TV, so the shape is checked before use.
-export function parseAbilities(message: string): ReceiverAbilities | null {
-  const { type, abilities } = parseObject(message)
-  if (type !== 'abilities' || typeof abilities !== 'object' || !abilities) {
-    return null
-  }
-  const { videoCodecs, hdr, dolbyVision, maxWidth, maxHeight } =
-    abilities as Record<keyof ReceiverAbilities, unknown>
-  if (
-    !Array.isArray(videoCodecs) ||
-    !videoCodecs.every((codec) => typeof codec === 'string') ||
-    typeof hdr !== 'boolean' ||
-    typeof dolbyVision !== 'boolean' ||
-    typeof maxWidth !== 'number' ||
-    typeof maxHeight !== 'number'
-  ) {
-    return null
-  }
-  return { videoCodecs, hdr, dolbyVision, maxWidth, maxHeight }
-}
-
-// The receiver's word on whether it saves watch progress for a title, or null for anything else.
-export function parseProgress(
-  message: string,
-): { key: string; saving: boolean } | null {
-  const { type, key, saving } = parseObject(message)
-  if (
-    type !== 'progress' ||
-    typeof key !== 'string' ||
-    typeof saving !== 'boolean'
-  ) {
-    return null
-  }
-  return { key, saving }
+    window.clearInterval(timer)
+    onGiveUp()
+  }, CAST_ASK_INTERVAL_MS)
+  return () => window.clearInterval(timer)
 }
 
 // Google documents the name as URI-escaped. A name that is not valid escaping is used as it is.
@@ -105,36 +85,40 @@ function deviceNameOf(session: CastSession): string {
 }
 
 // Sets up Cast for one receiver application and follows its sessions. A page that loads while
-// a cast it started is still running joins that cast again. Every change is passed to onChange.
+// a cast it started is still running joins that cast again. Every change is passed to onChange,
+// and every error the TV's player reports to onTvError. What the TV says of itself and each of
+// its errors is also written to the browser console, which is how a failure on a TV is read.
 export function watchCast(
   sender: CastSender,
   appId: string,
   onChange: (state: CastState) => void,
   onConnectFailed: () => void,
+  onTvError: (error: ReceiverError) => void = () => {},
 ): CastConnection {
   const { CastContext, CastContextEventType, SessionState } = sender.framework
   const context = CastContext.getInstance()
   let state: CastState = { ...CAST_OFF, available: true }
   let connected: CastSession | null = null
-  let asking: number | undefined
+  let stopAsking = () => {}
+  let stopDebug = () => {}
 
   const update = (patch: Partial<CastState>) => {
     state = { ...state, ...patch }
     onChange(state)
   }
   const send = (session: CastSession, message: SenderMessage) => {
-    // A question that does not arrive is asked again, and nothing depends on the debug overlay.
+    // A message that does not arrive is sent again.
     session.sendMessage(CAST_MESSAGE_NAMESPACE, message).catch(() => {})
-  }
-
-  const stopAsking = () => {
-    window.clearInterval(asking)
-    asking = undefined
   }
 
   const connect = (session: CastSession, joined: boolean) => {
     stopAsking()
+    stopDebug()
     connected = session
+    const deviceName = deviceNameOf(session)
+    // Why the TV last said it could not show its overlay.
+    let debugProblem = 'the TV did not answer'
+    let debugAnswered = false
     session.addMessageListener(
       CAST_MESSAGE_NAMESPACE,
       (_namespace, message) => {
@@ -143,7 +127,29 @@ export function watchCast(
         const abilities = parseAbilities(message)
         if (abilities) {
           stopAsking()
+          const text = JSON.stringify(abilities)
+          // Each ask the TV heard is answered, and one line is enough.
+          if (text !== JSON.stringify(state.abilities)) {
+            console.info(`${CAST_LOG_TAG} ${deviceName} plays ${text}`)
+          }
           update({ abilities })
+        }
+        const error = parseReceiverError(message)
+        if (error) {
+          console.warn(
+            `${CAST_LOG_TAG} ${deviceName} reported an error: ${JSON.stringify(error)}`,
+          )
+          onTvError(error)
+        }
+        const debug = parseDebugAnswer(message)
+        if (debug?.problem !== undefined) {
+          debugProblem = debug.problem
+        } else if (debug && !debugAnswered) {
+          debugAnswered = true
+          stopDebug()
+          console.info(
+            `${CAST_LOG_TAG} ${deviceName} turned its debug overlay ${debug.enabled ? 'on' : 'off'}`,
+          )
         }
         const progress = parseProgress(message)
         if (progress?.saving) {
@@ -156,29 +162,39 @@ export function watchCast(
     update({
       connected: true,
       joined,
-      deviceName: deviceNameOf(session),
+      deviceName,
       abilities: null,
       savingKey: '',
     })
-    send(session, { type: 'getAbilities' })
     // A receiver that has only just started may not be listening yet, so the question is asked
     // again. A TV that never answers must not keep the viewer waiting.
-    let asks = 1
-    asking = window.setInterval(() => {
-      if (asks < CAST_ABILITIES_ASKS) {
-        asks += 1
-        send(session, { type: 'getAbilities' })
-        return
-      }
-      stopAsking()
-      update({ abilities: CAST_FALLBACK_ABILITIES })
-    }, CAST_ABILITIES_ASK_INTERVAL_MS)
+    stopAsking = sendUntilAnswered(
+      () => send(session, { type: 'getAbilities' }),
+      CAST_ABILITIES_ASKS,
+      () => {
+        const fallback = JSON.stringify(CAST_FALLBACK_ABILITIES)
+        console.warn(
+          `${CAST_LOG_TAG} ${deviceName} did not say what it plays after ${CAST_ABILITIES_ASKS} asks, so it is taken to play ${fallback}`,
+        )
+        update({ abilities: CAST_FALLBACK_ABILITIES })
+      },
+    )
     if (new URLSearchParams(window.location.search).has(CAST_DEBUG_PARAM)) {
-      send(session, { type: 'setDebug', enabled: true })
+      // The same goes for the debug switch. The TV also refuses it until its Cast system is
+      // ready, and says so, which is asked again as well.
+      stopDebug = sendUntilAnswered(
+        () => send(session, { type: 'setDebug', enabled: true }),
+        CAST_DEBUG_ASKS,
+        () =>
+          console.warn(
+            `${CAST_LOG_TAG} no debug overlay on ${deviceName} after ${CAST_DEBUG_ASKS} asks: ${debugProblem}`,
+          ),
+      )
     }
   }
   const disconnect = () => {
     stopAsking()
+    stopDebug()
     connected = null
     update({
       connected: false,

@@ -38,6 +38,7 @@ import {
   expect,
   it,
   vi,
+  type MockInstance,
 } from 'vitest'
 
 vi.mock('#/lib/navigation', () => ({ goToUrl: vi.fn() }))
@@ -130,8 +131,13 @@ afterAll(() => {
   sender.uninstall()
 })
 
+let consoleInfo: MockInstance<typeof console.info>
+let consoleWarn: MockInstance<typeof console.warn>
+
 beforeEach(() => {
   play = stubMediaPlayback().play
+  consoleInfo = vi.spyOn(console, 'info').mockImplementation(() => {})
+  consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
 afterEach(() => {
@@ -533,6 +539,11 @@ describe('a TV that cannot play the title', () => {
     await waitFor(() => expect(play).toHaveBeenCalled())
     expect(screen.queryByText(/Playing on/)).toBeNull()
     expect(tv.loads).toEqual([])
+    expect(consoleWarn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^\[cast\] movieId:m1 was not sent to the TV: the server has no version for \{"videoCodecs":\["h264","hevc"\]/,
+      ),
+    )
   })
 
   it('says so and plays on in the browser when the TV refuses the title', async () => {
@@ -547,13 +558,98 @@ describe('a TV that cannot play the title', () => {
     tv.refuseLoads()
     tv.receive({ type: 'abilities', abilities: TV_4K })
 
+    // The TV's player said nothing, so the code is the one Google's library gave this page.
     expect(
-      await screen.findByText("Kitchen TV can't play this title"),
+      await screen.findByText(
+        "Kitchen TV can't play this title (error load_media_failed)",
+      ),
     ).toBeInTheDocument()
     expect(tv.loads).toHaveLength(1)
     expect(video).toBeInTheDocument()
     expect(screen.queryByText(/Playing on/)).toBeNull()
     await waitFor(() => expect(play).toHaveBeenCalled())
+    expect(consoleInfo).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^\[cast\] asking Kitchen TV to load movieId:m1, from what the server has for \{"videoCodecs":\["h264","hevc"\]/,
+      ),
+    )
+    expect(consoleWarn).toHaveBeenCalledWith(
+      '[cast] Kitchen TV refused to load movieId:m1: load_media_failed',
+      'load_media_failed',
+    )
+  })
+
+  it("shows the TV's own error code once the TV reports why it refused", async () => {
+    const { video } = await open()
+    loadVideo(video)
+    const tv = sender.pickTv('Pantry TV')
+    tv.refuseLoads()
+    tv.receive({ type: 'abilities', abilities: TV_4K })
+    await screen.findByText(
+      "Pantry TV can't play this title (error load_media_failed)",
+    )
+
+    // The TV's word travels apart from the refusal, and here it comes after.
+    act(() =>
+      tv.receive({
+        type: 'error',
+        error: {
+          key: 'movieId:m1',
+          phase: 'loading',
+          code: 905,
+          detail: '{"shakaErrorData":{"code":4032}}',
+        },
+      }),
+    )
+
+    expect(
+      await screen.findByText("Pantry TV can't play this title (error 905)"),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/load_media_failed/)).toBeNull()
+    expect(consoleWarn).toHaveBeenCalledWith(
+      '[cast] Pantry TV reported an error: {"key":"movieId:m1","phase":"loading","code":905,"detail":"{\\"shakaErrorData\\":{\\"code\\":4032}}"}',
+    )
+  })
+
+  it("shows the TV's error codes when it gives up after taking the title", async () => {
+    const { tv } = await castMovie(754)
+    act(() => sender.tvAt(760))
+
+    act(() => {
+      tv.receive({
+        type: 'error',
+        error: { key: 'movieId:m1', phase: 'playing', code: 301, severity: 1 },
+      })
+      tv.receive({
+        type: 'error',
+        error: { key: 'movieId:m1', phase: 'playing', code: 102, severity: 2 },
+      })
+      sender.tvFails()
+    })
+
+    expect(
+      await screen.findByText(
+        "Living Room TV can't play this title (errors 301, 102)",
+      ),
+    ).toBeInTheDocument()
+    await videoBackInBrowser()
+  })
+
+  it("leaves out an error the TV reported about another page's title", async () => {
+    const { tv } = await castMovie(754)
+    act(() => sender.tvAt(760))
+
+    act(() => {
+      tv.receive({
+        type: 'error',
+        error: { key: 'movieId:m2', phase: 'loading', code: 905 },
+      })
+      sender.tvFails()
+    })
+
+    expect(
+      await screen.findByText("Living Room TV can't play this title"),
+    ).toBeInTheDocument()
   })
 
   it('says so without asking the server when the TV decodes no video the library stores', async () => {
@@ -571,6 +667,9 @@ describe('a TV that cannot play the title', () => {
     ).toBeInTheDocument()
     expect(tvRequests(getPlayback)).toEqual([])
     expect(video).toBeInTheDocument()
+    expect(consoleWarn).toHaveBeenCalledWith(
+      '[cast] movieId:m1 was not sent to the TV: the TV plays none of the library\'s video, by what it said: {"videoCodecs":[],"hdr":true,"dolbyVision":false,"maxWidth":0,"maxHeight":0}',
+    )
   })
 
   it('says the cast did not start when the server cannot be asked', async () => {

@@ -89,3 +89,7 @@ export const PROGRESS_LINK_DEAD_STATUSES = [401, 403, 404]
 
 // A progress link is a web address. Anything else a sender hands over is not posted to.
 export const PROGRESS_LINK_PATTERN = /^https?:\/\//
+
+// The most text of an error's details that is sent to a sender. Google's library gives an
+// object of any size, and a Cast message has a size limit.
+export const ERROR_DETAIL_MAX_LENGTH = 500

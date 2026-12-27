@@ -151,7 +151,7 @@ describe('handing the receiver the progress link', () => {
     tv.refuseLoads()
     tv.receive({ type: 'abilities', abilities: TV_4K })
 
-    await screen.findByText("Living Room TV can't play this title")
+    await screen.findByText(/^Living Room TV can't play this title/)
     expect(linksGiven(tv)).toEqual([])
   })
 

@@ -138,6 +138,7 @@ export function fakeCast(tv: FakeTv = {}) {
         EventType: {
           PLAYER_LOAD_COMPLETE: 'PLAYER_LOAD_COMPLETE',
           REQUEST_LOAD: 'REQUEST_LOAD',
+          ERROR: 'ERROR',
           PAUSE: 'PAUSE',
           MEDIA_FINISHED: 'MEDIA_FINISHED',
         },
@@ -184,10 +185,10 @@ export function fakeCast(tv: FakeTv = {}) {
       }
       emit('PLAYER_LOAD_COMPLETE')
     },
-    // A sender asks for a title. The TV drops what it had, and has nothing loaded until
-    // finishLoad.
-    requestLoad() {
-      emit('REQUEST_LOAD')
+    // A sender asks for a title, with these media details. The TV drops what it had, and has
+    // nothing loaded until finishLoad.
+    requestLoad(media?: unknown) {
+      emit('REQUEST_LOAD', { requestData: { media } })
       if (loaded) emit('MEDIA_FINISHED', { endedReason: 'INTERRUPTED' })
       loaded = null
       playerState = 'IDLE'
@@ -196,7 +197,7 @@ export function fakeCast(tv: FakeTv = {}) {
     },
     // The TV has a title of this length loaded under a key, at a position, playing or paused.
     plays(key: string, seconds: number, length: number, paused = false) {
-      this.requestLoad()
+      this.requestLoad({ customData: { key } })
       duration = length
       currentTime = seconds
       playerState = paused ? 'PAUSED' : 'PLAYING'
@@ -224,6 +225,10 @@ export function fakeCast(tv: FakeTv = {}) {
       currentTime = 0
       duration = Number.NaN
       emit('MEDIA_FINISHED', { endedReason })
+    },
+    // The player reports an error, with the fields of Google's error event.
+    reportsError(event: unknown) {
+      emit('ERROR', event)
     },
     // Delivers a message from a sender on a channel.
     send(namespace: string, senderId: string, data: unknown) {
