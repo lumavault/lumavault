@@ -3,6 +3,7 @@ import { FLAG_LANGUAGES, WORD_LANGUAGES } from './constants.js'
 import type {
   AddonAudioCodec,
   AddonContainer,
+  AddonEpisodeTitles,
   AddonHdr,
   AddonPackScope,
   AddonReleaseType,
@@ -149,6 +150,12 @@ const SINGLE_EPISODE_PATTERNS: readonly RegExp[] = [
   /\s-\s\d{2,4}(?:v\d)?(?:\s|\[|\(|\.[a-z0-9]{2,4}$|$)/i,
 ]
 const LEADING_EPISODE_NUMBER_RE = /^(?:e|ep)?[ ._-]?\d{2,3}(?:\s*[-._ ]|$)/i
+// The markers a file's own episode title can follow: S01E02 or 1x02 anywhere, else a leading
+// episode number. Two episodes in one file (S01E01E02) match neither.
+const TITLED_EPISODE_MARKER_PATTERNS: readonly RegExp[] = [
+  /\bS\d{1,2}[ ._-]?E\d{1,4}\b|\b\d{1,2}x\d{1,3}\b/i,
+  /^(?:e|ep)?[ ._-]?\d{2,3}(?=\s*[-._ ])/i,
+]
 const SINGLE_SEASON_PATTERNS: readonly RegExp[] = [
   /\bS\d{1,2}\b/i,
   /\bSeason[ ._-]?\d{1,2}\b/i,
@@ -423,6 +430,40 @@ export function matchesTitle(
 }
 
 /**
+ * True when a line names another episode of the season right after its episode marker, and no
+ * line names the wanted one there. A release numbered in disc order keeps each file's real
+ * title beside a number that points at a different episode, so the title tells them apart.
+ * Files without a title, or with a translated one, say nothing either way.
+ */
+export function namesOtherEpisode(
+  lines: string[],
+  titles: AddonEpisodeTitles,
+): boolean {
+  const wanted = titleWords(titles.wanted)
+  const startsWith = (all: string[], title: string[]) =>
+    title.length > 0 && title.every((word, i) => all[i] === word)
+  // A title that opens the wanted one cannot tell them apart, and a lone release word such as
+  // Proper or a year often follows the marker of an untitled file.
+  const others = titles.others
+    .map(titleWords)
+    .filter(
+      (other) =>
+        !startsWith(wanted, other) &&
+        !(other.length === 1 && AFTER_TITLE_RE.test(other[0] ?? '')),
+    )
+  const afterMarkers = lines.flatMap((line) => {
+    const after = wordsAfterEpisodeMarker(line)
+    return after ? [after] : []
+  })
+  if (afterMarkers.some((after) => startsWith(after, wanted))) {
+    return false
+  }
+  return afterMarkers.some((after) =>
+    others.some((other) => startsWith(after, other)),
+  )
+}
+
+/**
  * Classifies a torrent stream as a single episode, season pack, or complete series pack
  * from its torrent title line and file index, without treating a single-episode folder
  * holding a sample clip as a pack.
@@ -530,11 +571,32 @@ function yearFits(word: string, year: number | null): boolean {
   return named === year || named === year - 1
 }
 
-function titleWords(title: string): string[] {
-  const all = words(title)
+function withoutLeadingArticle(all: string[]): string[] {
   return all.length > 1 && LEADING_ARTICLES.has(all[0] ?? '')
     ? all.slice(1)
     : all
+}
+
+function titleWords(title: string): string[] {
+  return withoutLeadingArticle(words(title))
+}
+
+// The words after the episode marker in a line's file name, or null when it has no single
+// marker. A file holding a range of episodes carries no one title.
+function wordsAfterEpisodeMarker(line: string): string[] | null {
+  const base = (line.split('/').pop() ?? line).replace(VIDEO_EXTENSION_RE, '')
+  if (episodeRangeSpan(base) !== null) {
+    return null
+  }
+  for (const re of TITLED_EPISODE_MARKER_PATTERNS) {
+    const marker = re.exec(base)
+    if (marker) {
+      return withoutLeadingArticle(
+        words(base.slice(marker.index + marker[0].length)),
+      )
+    }
+  }
+  return null
 }
 
 function occurrences(haystack: string[], needle: string[]): number[] {

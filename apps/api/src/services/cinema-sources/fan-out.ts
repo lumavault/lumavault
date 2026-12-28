@@ -7,6 +7,7 @@ import { recordSourceCheck } from '#/data/cinema/source/update-source.js'
 import {
   AddonError,
   type AddonCandidate,
+  type AddonEpisodeTitles,
   type AddonStreamTarget,
 } from '#/lib/addons/index.js'
 import { createTmdbClient, type TmdbClient } from '#/lib/tmdb/index.js'
@@ -83,17 +84,47 @@ async function toStreamTarget(
     season: target.seasonNumber,
     episode: target.episodeNumber,
   }
-  // A slow catalog lookup must not hold up the reply, so it falls back to TMDB's numbers.
-  const { season, episode } = await withDeadline(
-    addonEpisodeNumber(
-      tmdb,
-      ctx.addons,
-      { tmdbId: target.tmdbSeriesId, imdbId, seasons: series.seasons },
-      requested,
-    ),
-    SOURCE_CHECK_TIMEOUT_MS,
-  ).catch(() => requested)
-  return { kind: 'series', imdbId, title: series.title, season, episode }
+  const [{ season, episode }, episodeTitles] = await Promise.all([
+    // A slow catalog lookup must not hold up the reply, so it falls back to TMDB's numbers.
+    withDeadline(
+      addonEpisodeNumber(
+        tmdb,
+        ctx.addons,
+        { tmdbId: target.tmdbSeriesId, imdbId, seasons: series.seasons },
+        requested,
+      ),
+      SOURCE_CHECK_TIMEOUT_MS,
+    ).catch(() => requested),
+    // Without the titles the streams are still usable, only unchecked against them.
+    episodeTitlesOf(tmdb, target).catch(() => null),
+  ])
+  return {
+    kind: 'series',
+    imdbId,
+    title: series.title,
+    season,
+    episode,
+    episodeTitles,
+  }
+}
+
+// The episode's TMDB title and those of the rest of its season, or null when TMDB does not
+// list the episode.
+async function episodeTitlesOf(
+  tmdb: TmdbClient,
+  target: Extract<DownloadTarget, { kind: 'episode' }>,
+): Promise<AddonEpisodeTitles | null> {
+  const season = await tmdb.getSeason(target.tmdbSeriesId, target.seasonNumber)
+  const wanted = season?.episodes.find(
+    (e) => e.episodeNumber === target.episodeNumber,
+  )
+  if (!season || !wanted) {
+    return null
+  }
+  return {
+    wanted: wanted.title,
+    others: season.episodes.filter((e) => e !== wanted).map((e) => e.title),
+  }
 }
 
 async function askSource(

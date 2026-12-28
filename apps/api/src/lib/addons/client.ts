@@ -104,6 +104,7 @@ export function createAddonClient(
         await getJson(url),
         target.title,
         target.kind === 'movie' ? target.year : null,
+        target.kind === 'series' ? target.episodeTitles : null,
       )
     },
 
