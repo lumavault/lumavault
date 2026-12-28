@@ -639,6 +639,84 @@ Portal. Cinema shares the sign-in.
   but Safari may not.
 - The Mac must reach `api.<domain>`, and `storage.<domain>` for uploads and playback.
 
+## Read the database without the owner password
+
+When you look into a problem, it helps to read the Cinema tables directly: jobs, requests,
+files and tracks. This optional setup adds a database login that can only read them. It cannot
+change anything, and it cannot read accounts, sessions or households. It needs no `sudo` to
+use, so you can hand it to a script or a tool that only has SSH.
+
+Run every command in the stack folder on the NAS.
+
+1. Make a password file. Only your NAS user can read it, and the password never shows on
+   screen:
+
+   ```bash
+   (umask 077 && printf '127.0.0.1:5433:lumavault:probe:%s\n' "$(openssl rand -hex 24)" > .pgpass-probe)
+   ```
+
+2. Create the login, a Postgres role called `probe`. If any line fails, nothing is created:
+
+   ```bash
+   sudo docker compose exec -T postgres psql -U lumavault -d lumavault -v ON_ERROR_STOP=1 --single-transaction <<'SQL'
+   CREATE ROLE probe LOGIN;
+   ALTER ROLE probe SET statement_timeout = '15s';
+   ALTER ROLE probe SET default_transaction_read_only = on;
+   GRANT USAGE ON SCHEMA cinema TO probe;
+   GRANT SELECT ON ALL TABLES IN SCHEMA cinema TO probe;
+   ALTER DEFAULT PRIVILEGES FOR ROLE lumavault IN SCHEMA cinema GRANT SELECT ON TABLES TO probe;
+   REVOKE SELECT ON cinema.sources FROM probe;
+   GRANT SELECT (id, name, enabled, last_checked_at, last_error, created_at, updated_at) ON cinema.sources TO probe;
+   SQL
+   ```
+
+   - It reads every Cinema table, including ones a later upgrade adds.
+   - It cannot read the link of a source add-on, because that link can hold an account key.
+     A column added to the sources table later stays hidden until you grant it.
+   - A query stops after 15 seconds, so a slow one cannot hold the database up.
+
+3. Give the role the password from the file:
+
+   ```bash
+   printf "ALTER ROLE probe PASSWORD '%s';\n" "$(cut -d: -f5 .pgpass-probe)" | sudo docker compose exec -T postgres psql -U lumavault -d lumavault -v ON_ERROR_STOP=1
+   ```
+
+4. Let the NAS itself reach Postgres. Create `compose.override.yaml` beside `compose.yaml` with
+   the lines below. Docker Compose reads that file by itself, and an upgrade never replaces it.
+   The address `127.0.0.1` means only programs on the NAS can connect, not your home network.
+   The port is 5433 because a UGREEN NAS already runs its own Postgres on 5432.
+
+   ```yaml
+   services:
+     postgres:
+       ports:
+         - 127.0.0.1:5433:5432
+   ```
+
+   > **Warning:** The next command restarts Postgres. The apps show errors for a few seconds
+   > and then recover by themselves. Run it when no download is about to finish.
+
+   ```bash
+   sudo docker compose up -d --no-deps postgres
+   ```
+
+5. Run a query, on the NAS or over SSH. It needs `psql` on the NAS, which UGREEN's system
+   includes:
+
+   ```bash
+   PGPASSFILE=.pgpass-probe psql -h 127.0.0.1 -p 5433 -U probe -d lumavault -c 'select count(*) from cinema.download_jobs'
+   ```
+
+To check the limits, run `select count(*) from auth.user` the same way. It must answer
+`permission denied for schema auth`.
+
+To remove it all, delete `compose.override.yaml` and `.pgpass-probe`, run the command from
+step 4 again, and drop the role:
+
+```bash
+sudo docker compose exec -T postgres psql -U lumavault -d lumavault -c 'DROP OWNED BY probe' -c 'DROP ROLE probe'
+```
+
 ## Upgrade
 
 Sign in to the NAS over SSH and run the upgrade script in the stack folder:
