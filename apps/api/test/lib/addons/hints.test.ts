@@ -395,7 +395,16 @@ describe('titleAfterEpisodeMarker', () => {
     ],
     // A number or a single word is still read as the title it may be.
     ['show.s01e02.33.1080p.mkv', { kind: 'title', indexes: [0], wordCount: 1 }],
-    ['Show.S01E03.SUB.ITA.mkv', { kind: 'title', indexes: [4], wordCount: 1 }],
+    [
+      'Show.S01E03.SUB.1080p.mkv',
+      { kind: 'title', indexes: [4], wordCount: 1 },
+    ],
+    // Words after a title that are not release words make it some other title.
+    ['Show.S01E03.SUB.ITA.mkv', { kind: 'unknown' }],
+    ['show.s01e03.Field.Trip.Part.2.1080p.mkv', { kind: 'unknown' }],
+    // A bare number is not proof of no title.
+    ['Show.S01E02.1000.Days.1080p.mkv', { kind: 'unknown' }],
+    ['Show.S01E02.2019.1080p.mkv', { kind: 'unknown' }],
     // The longest title wins over one that opens it.
     [
       'show.s01e03.Field.Trip.Two.mkv',

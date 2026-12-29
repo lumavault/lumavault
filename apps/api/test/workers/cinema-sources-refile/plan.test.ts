@@ -173,6 +173,41 @@ describe('planSeasonRefile', () => {
     expect(moves(episodes)).toEqual(['1>2'])
   })
 
+  it('leaves the second part of a two-part episode alone', () => {
+    const episodes: SeasonEpisode[] = [
+      ['Dark Water', 'Show.S01E01.Dark.Water.1080p.BluRay.mkv'],
+      ['Dark Water (2)', 'Show.S01E02.Dark.Water.Part.2.1080p.BluRay.mkv'],
+      ['Home Again', 'Show.S01E03.Home.Again.1080p.BluRay.mkv'],
+    ].map(([title, filename], i) => ({
+      id: `episode-${i + 1}`,
+      episodeNumber: i + 1,
+      title: title!,
+      file: { id: `file-${i + 1}`, filename: filename!, fromJob: true },
+    }))
+    expect(planSeasonRefile(episodes)).toEqual({
+      moves: [],
+      duplicates: [],
+      unclear: false,
+    })
+  })
+
+  it('touches nothing when the kept file opens with a bare number', () => {
+    const episodes: SeasonEpisode[] = [
+      ['Old Friends', 'Show.S03E04.1000.Days.1080p.BluRay.mkv'],
+      ['1,000 Days', 'Show.S03E05.Old.Friends.1080p.BluRay.mkv'],
+    ].map(([title, filename], i) => ({
+      id: `episode-${i + 1}`,
+      episodeNumber: i + 1,
+      title: title!,
+      file: { id: `file-${i + 1}`, filename: filename!, fromJob: true },
+    }))
+    expect(planSeasonRefile(episodes)).toEqual({
+      moves: [],
+      duplicates: [],
+      unclear: true,
+    })
+  })
+
   it('never goes by a one-word title, which can be a release tag', () => {
     const plan = planSeasonRefile(
       season(['show.s01e01.Pilot.mkv', 'show.s01e02.Pilot.mkv']),

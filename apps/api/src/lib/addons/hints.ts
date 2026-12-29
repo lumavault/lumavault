@@ -477,7 +477,8 @@ export type MarkerTitle =
 /**
  * Reads the words after the episode marker of a file name as one of the season's episode
  * titles. Every title counts here, a number or a single word too, so a caller can tell a file
- * with no title from one whose title it should not act on.
+ * with no title from one whose title it should not act on. A title counts only when the name
+ * ends or goes on with a release word right after it.
  */
 export function titleAfterEpisodeMarker(
   line: string,
@@ -492,10 +493,14 @@ export function titleAfterEpisodeMarker(
   let indexes: number[] = []
   titles.forEach((title, index) => {
     const wanted = titleWords(title)
+    // The title must end where the release words begin. More words after it mean some other
+    // title, such as the second part of a two-part episode.
+    const next = after[wanted.length]
     if (
       wanted.length === 0 ||
       wanted.length < wordCount ||
-      !wanted.every((word, i) => after[i] === word)
+      !wanted.every((word, i) => after[i] === word) ||
+      (next !== undefined && !AFTER_TITLE_RE.test(next))
     ) {
       return
     }
@@ -509,7 +514,11 @@ export function titleAfterEpisodeMarker(
       wordCount: wordCount + all.length - after.length,
     }
   }
-  return after.length === 0 || AFTER_TITLE_RE.test(after[0] ?? '')
+  // A bare number may open a title this season does not list in the same form, so only a
+  // release word that is not one counts as no title.
+  const first = after[0] ?? ''
+  return after.length === 0 ||
+    (AFTER_TITLE_RE.test(first) && !/^\d+$/.test(first))
     ? { kind: 'none' }
     : { kind: 'unknown' }
 }
