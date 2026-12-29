@@ -404,7 +404,115 @@ describe('createTmdbClient details', () => {
           airDate: '2008-01-20',
         },
       ],
+      status: null,
+      nextEpisodeToAir: null,
     })
+  })
+
+  it('reads a series status and its next episode to air', async () => {
+    handler = (req, res) => {
+      expect(req.path).toBe('/3/tv/94997')
+      sendJson(res, 200, {
+        id: 94997,
+        name: 'House of the Dragon',
+        overview: 'The Targaryen civil war.',
+        first_air_date: '2022-08-21',
+        poster_path: '/z2yahl2uefxDCl0nogcRBstwruJ.jpg',
+        backdrop_path: '/etj8E2o0Bud0HkONVQPjyCkIvpv.jpg',
+        original_language: 'en',
+        status: 'Returning Series',
+        in_production: true,
+        last_episode_to_air: {
+          id: 5391380,
+          name: 'The Queen Who Ever Was',
+          air_date: '2024-08-04',
+          episode_number: 8,
+          season_number: 2,
+        },
+        next_episode_to_air: {
+          id: 6101234,
+          name: 'Episode 1',
+          overview: '',
+          vote_average: 0,
+          vote_count: 0,
+          air_date: '2026-06-21',
+          episode_number: 1,
+          episode_type: 'standard',
+          production_code: '',
+          runtime: null,
+          season_number: 3,
+          show_id: 94997,
+          still_path: null,
+        },
+        seasons: [
+          {
+            season_number: 1,
+            name: 'Season 1',
+            episode_count: 10,
+            air_date: '2022-08-21',
+          },
+          {
+            season_number: 3,
+            name: 'Season 3',
+            episode_count: 1,
+            air_date: '2026-06-21',
+          },
+        ],
+      })
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    const series = await client.getSeries(94997)
+    expect(series?.status).toBe('returning')
+    expect(series?.nextEpisodeToAir).toEqual({
+      tmdbId: 6101234,
+      seasonNumber: 3,
+      episodeNumber: 1,
+      title: 'Episode 1',
+      airDate: '2026-06-21',
+    })
+  })
+
+  it.each([
+    ['Ended', 'ended'],
+    ['Canceled', 'canceled'],
+    ['In Production', 'in_production'],
+    ['Planned', 'planned'],
+    ['Pilot', 'pilot'],
+    ['Rumored', null],
+    ['constructor', null],
+    [null, null],
+  ])('maps TMDB status %s to %s', async (status, expected) => {
+    handler = (_req, res) => {
+      sendJson(res, 200, {
+        id: 1,
+        name: 'Show',
+        status,
+        next_episode_to_air: null,
+      })
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    const series = await client.getSeries(1)
+    expect(series?.status).toBe(expected)
+    expect(series?.nextEpisodeToAir).toBeNull()
+  })
+
+  it('keeps the series when its status or next episode is malformed', async () => {
+    handler = (_req, res) => {
+      sendJson(res, 200, {
+        id: 1,
+        name: 'Show',
+        status: 42,
+        next_episode_to_air: { id: 'x', season_number: 1 },
+      })
+    }
+
+    const client = createTmdbClient({ apiKey: API_KEY, baseUrl })
+    const series = await client.getSeries(1)
+    expect(series?.title).toBe('Show')
+    expect(series?.status).toBeNull()
+    expect(series?.nextEpisodeToAir).toBeNull()
   })
 
   it('fetches season details and episode metadata', async () => {

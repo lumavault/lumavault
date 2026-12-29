@@ -67,3 +67,25 @@ export const DETAILS_MISSING_ORDER = Number.MAX_SAFE_INTEGER
 // Title details read when a page opens are kept briefly, so repeat opens and Retry cost no call.
 export const TITLE_DETAILS_CACHE_TTL_MS = 10 * 60 * 1000
 export const TITLE_DETAILS_CACHE_MAX_ENTRIES = 1_000
+
+// A series' production status as Cinema keeps it. TMDB sends these as display strings.
+export const TMDB_SERIES_STATUSES = [
+  'returning',
+  'planned',
+  'in_production',
+  'ended',
+  'canceled',
+  'pilot',
+] as const
+
+export const TMDB_SERIES_STATUS_NAMES: ReadonlyMap<
+  string,
+  (typeof TMDB_SERIES_STATUSES)[number]
+> = new Map([
+  ['Returning Series', 'returning'],
+  ['Planned', 'planned'],
+  ['In Production', 'in_production'],
+  ['Ended', 'ended'],
+  ['Canceled', 'canceled'],
+  ['Pilot', 'pilot'],
+])

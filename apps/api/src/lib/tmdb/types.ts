@@ -1,3 +1,5 @@
+import type { TMDB_SERIES_STATUSES } from './constants.js'
+
 export const DEFAULT_TMDB_BASE_URL = 'https://api.themoviedb.org/3'
 export const DEFAULT_TIMEOUT_MS = 10_000
 
@@ -56,6 +58,18 @@ export interface TmdbSeasonSummary {
   airDate: string | null
 }
 
+export type TmdbSeriesStatus = (typeof TMDB_SERIES_STATUSES)[number]
+
+/** The next episode TMDB expects to air for a series. */
+export interface TmdbNextEpisode {
+  tmdbId: number
+  seasonNumber: number
+  episodeNumber: number
+  title: string
+  /** ISO-8601 date (YYYY-MM-DD), or null when unknown. */
+  airDate: string | null
+}
+
 export interface TmdbSeriesDetails {
   tmdbId: number
   title: string
@@ -66,6 +80,10 @@ export interface TmdbSeriesDetails {
   /** ISO 639-1 code, or null when TMDB has none. */
   originalLanguage: string | null
   seasons: TmdbSeasonSummary[]
+  /** Null when TMDB sends no status or one Cinema does not know. */
+  status: TmdbSeriesStatus | null
+  /** Null when TMDB lists no upcoming episode. */
+  nextEpisodeToAir: TmdbNextEpisode | null
 }
 
 export interface TmdbEpisodeDetails {

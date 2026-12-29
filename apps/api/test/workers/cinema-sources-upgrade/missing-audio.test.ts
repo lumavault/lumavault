@@ -183,6 +183,8 @@ beforeAll(async () => {
         title: 'Frieren',
         overview: '',
         firstAirYear: 2023,
+        status: null,
+        nextEpisodeToAir: null,
         posterPath: null,
         backdropPath: null,
         originalLanguage,

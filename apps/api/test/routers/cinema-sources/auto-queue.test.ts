@@ -299,6 +299,8 @@ beforeAll(async () => {
             title: 'Breaking Bad',
             overview: '',
             firstAirYear: 2008,
+            status: null,
+            nextEpisodeToAir: null,
             posterPath: null,
             backdropPath: null,
             originalLanguage: null,

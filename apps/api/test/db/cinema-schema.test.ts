@@ -888,6 +888,7 @@ describe('migrations', () => {
         'title_audio',
         'title_availability',
         'title_genres',
+        'upcoming_series',
         'video_variants',
         'watch_progress',
       ])
