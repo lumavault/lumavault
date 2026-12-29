@@ -124,6 +124,55 @@ describe('planSeasonRefile', () => {
     expect(plan.duplicates.map(({ from }) => from.episodeNumber)).toEqual([3])
   })
 
+  it('touches nothing when the kept file is named after a number title', () => {
+    const episodes: SeasonEpisode[] = [
+      ['33', 'show.s01e01.Bastille.Day.mkv'],
+      ['Water Works', 'show.s01e02.33.1080p.mkv'],
+      ['Bastille Day', 'show.s01e03.Water.Works.mkv'],
+    ].map(([title, filename], i) => ({
+      id: `episode-${i + 1}`,
+      episodeNumber: i + 1,
+      title: title!,
+      file: { id: `file-${i + 1}`, filename: filename!, fromJob: true },
+    }))
+    expect(planSeasonRefile(episodes)).toEqual({
+      moves: [],
+      duplicates: [],
+      unclear: true,
+    })
+  })
+
+  it('never goes by a one-word title behind an article', () => {
+    const episodes: SeasonEpisode[] = [
+      ['Pilot', null],
+      ['The Sub', 'Show.S01E02.1080p.WEB.mkv'],
+      ['Field Trip', 'Show.S01E03.SUB.ITA.1080p.mkv'],
+    ].map(([title, filename], i) => ({
+      id: `episode-${i + 1}`,
+      episodeNumber: i + 1,
+      title: title!,
+      file: filename ? { id: `file-${i + 1}`, filename, fromJob: true } : null,
+    }))
+    expect(planSeasonRefile(episodes)).toEqual({
+      moves: [],
+      duplicates: [],
+      unclear: false,
+    })
+  })
+
+  it('moves a file named after a longer title that starts with its own', () => {
+    const episodes: SeasonEpisode[] = [
+      ['Field Trip', 'show.s01e01.Field.Trip.Two.mkv'],
+      ['Field Trip Two', null],
+    ].map(([title, filename], i) => ({
+      id: `episode-${i + 1}`,
+      episodeNumber: i + 1,
+      title: title!,
+      file: filename ? { id: `file-${i + 1}`, filename, fromJob: true } : null,
+    }))
+    expect(moves(episodes)).toEqual(['1>2'])
+  })
+
   it('never goes by a one-word title, which can be a release tag', () => {
     const plan = planSeasonRefile(
       season(['show.s01e01.Pilot.mkv', 'show.s01e02.Pilot.mkv']),

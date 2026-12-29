@@ -5,7 +5,6 @@ import {
   isPreRelease,
   isUpscaled,
   matchesTitle,
-  namesEpisodeOrNoTitle,
   namesOtherEpisode,
   parseAudioCodec,
   parseContainer,
@@ -15,6 +14,7 @@ import {
   parseReleaseType,
   parseResolution,
   parseVideoCodec,
+  titleAfterEpisodeMarker,
 } from '#/lib/addons/hints.js'
 import { describe, expect, it } from 'vitest'
 
@@ -378,18 +378,44 @@ describe('matchesTitle', () => {
   })
 })
 
-describe('namesEpisodeOrNoTitle', () => {
+describe('titleAfterEpisodeMarker', () => {
+  const titles = [
+    '33',
+    'The Incident',
+    'Field Trip',
+    'Field Trip Two',
+    'The Sub',
+  ]
   it.each([
-    ['Show.S01E04.1080p.WEB-DL.mkv', true],
-    ['Show.S01E04.mkv', true],
-    ['show.s01e04.The Incident.1080p.mkv', true],
-    ['show.s01e04.Incident.1080p.mkv', true],
-    ['show.s01e04.Come Fly with Me.1080p.mkv', false],
-    ['show.s01e04.Der Vorfall.1080p.mkv', false],
-    ['Show.S01E04E05.1080p.mkv', false],
-    ['video.mkv', false],
+    ['Show.S01E02.1080p.WEB-DL.mkv', { kind: 'none' }],
+    ['Show.S01E02.mkv', { kind: 'none' }],
+    [
+      'show.s01e02.The Incident.1080p.mkv',
+      { kind: 'title', indexes: [1], wordCount: 2 },
+    ],
+    // A number or a single word is still read as the title it may be.
+    ['show.s01e02.33.1080p.mkv', { kind: 'title', indexes: [0], wordCount: 1 }],
+    ['Show.S01E03.SUB.ITA.mkv', { kind: 'title', indexes: [4], wordCount: 1 }],
+    // The longest title wins over one that opens it.
+    [
+      'show.s01e03.Field.Trip.Two.mkv',
+      { kind: 'title', indexes: [3], wordCount: 3 },
+    ],
+    [
+      'show.s01e03.Field.Trip.720p.mkv',
+      { kind: 'title', indexes: [2], wordCount: 2 },
+    ],
+    ['show.s01e02.Der Vorfall.1080p.mkv', { kind: 'unknown' }],
+    ['Show.S01E04E05.1080p.mkv', { kind: 'unknown' }],
+    ['video.mkv', { kind: 'unknown' }],
   ])('%s', (name, expected) => {
-    expect(namesEpisodeOrNoTitle(name, 'The Incident')).toBe(expected)
+    expect(titleAfterEpisodeMarker(name, titles)).toEqual(expected)
+  })
+
+  it('lists every episode that shares the title', () => {
+    expect(
+      titleAfterEpisodeMarker('show.s01e09.Finale.mkv', ['Finale', 'Finale']),
+    ).toEqual({ kind: 'title', indexes: [0, 1], wordCount: 1 })
   })
 })
 

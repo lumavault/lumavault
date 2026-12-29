@@ -463,22 +463,55 @@ export function namesOtherEpisode(
   )
 }
 
+/** What follows the episode marker in a file name, read against the titles of a season. */
+export type MarkerTitle =
+  // The titles, by index, that the words start with, keeping only the longest. Several when
+  // episodes share a title. wordCount is how many words of the name the title accounts for,
+  // counting a leading article only when the name has one.
+  | { kind: 'title'; indexes: number[]; wordCount: number }
+  // No title: nothing follows the marker, or a release word such as 1080p.
+  | { kind: 'none' }
+  // Other words, such as a translated title, or a name with no single episode marker.
+  | { kind: 'unknown' }
+
 /**
- * True when what follows the episode marker in a file name is the given episode title, or no
- * title at all: nothing, or a release word such as 1080p. False for any other words, which may
- * be a title this check cannot place, and for a name with no single episode marker.
+ * Reads the words after the episode marker of a file name as one of the season's episode
+ * titles. Every title counts here, a number or a single word too, so a caller can tell a file
+ * with no title from one whose title it should not act on.
  */
-export function namesEpisodeOrNoTitle(line: string, title: string): boolean {
-  const after = wordsAfterEpisodeMarker(line)
-  if (!after) {
-    return false
+export function titleAfterEpisodeMarker(
+  line: string,
+  titles: string[],
+): MarkerTitle {
+  const all = allWordsAfterEpisodeMarker(line)
+  if (!all) {
+    return { kind: 'unknown' }
   }
-  const wanted = titleWords(title)
-  return (
-    after.length === 0 ||
-    AFTER_TITLE_RE.test(after[0] ?? '') ||
-    (wanted.length > 0 && wanted.every((word, i) => after[i] === word))
-  )
+  const after = withoutLeadingArticle(all)
+  let wordCount = 0
+  let indexes: number[] = []
+  titles.forEach((title, index) => {
+    const wanted = titleWords(title)
+    if (
+      wanted.length === 0 ||
+      wanted.length < wordCount ||
+      !wanted.every((word, i) => after[i] === word)
+    ) {
+      return
+    }
+    indexes = wanted.length > wordCount ? [index] : [...indexes, index]
+    wordCount = wanted.length
+  })
+  if (indexes.length > 0) {
+    return {
+      kind: 'title',
+      indexes,
+      wordCount: wordCount + all.length - after.length,
+    }
+  }
+  return after.length === 0 || AFTER_TITLE_RE.test(after[0] ?? '')
+    ? { kind: 'none' }
+    : { kind: 'unknown' }
 }
 
 /**
@@ -602,6 +635,12 @@ function titleWords(title: string): string[] {
 // The words after the episode marker in a line's file name, or null when it has no single
 // marker. A file holding a range of episodes carries no one title.
 function wordsAfterEpisodeMarker(line: string): string[] | null {
+  const all = allWordsAfterEpisodeMarker(line)
+  return all && withoutLeadingArticle(all)
+}
+
+// The same words with a leading article kept.
+function allWordsAfterEpisodeMarker(line: string): string[] | null {
   const base = (line.split('/').pop() ?? line).replace(VIDEO_EXTENSION_RE, '')
   if (episodeRangeSpan(base) !== null) {
     return null
@@ -609,9 +648,7 @@ function wordsAfterEpisodeMarker(line: string): string[] | null {
   for (const re of TITLED_EPISODE_MARKER_PATTERNS) {
     const marker = re.exec(base)
     if (marker) {
-      return withoutLeadingArticle(
-        words(base.slice(marker.index + marker[0].length)),
-      )
+      return words(base.slice(marker.index + marker[0].length))
     }
   }
   return null

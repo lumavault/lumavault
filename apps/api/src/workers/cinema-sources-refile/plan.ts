@@ -1,4 +1,7 @@
-import { namesEpisodeOrNoTitle, namesOtherEpisode } from '#/lib/addons/index.js'
+import {
+  titleAfterEpisodeMarker,
+  type MarkerTitle,
+} from '#/lib/addons/index.js'
 
 /** One episode of a season and the original file stored on it. */
 export interface SeasonEpisode {
@@ -17,28 +20,6 @@ export interface SeasonRefilePlan {
   unclear: boolean
 }
 
-/** The other episodes of the season whose title follows the episode marker in the file name. */
-function namedEpisodes(
-  episode: SeasonEpisode,
-  season: SeasonEpisode[],
-): SeasonEpisode[] {
-  const file = episode.file
-  // A file nobody downloaded was matched by hand, and the hand match wins.
-  if (!file?.fromJob) {
-    return []
-  }
-  return season.filter(
-    (other) =>
-      other !== episode &&
-      // A one-word title can be a release tag such as a language, and this pass deletes files.
-      other.title.trim().split(/\s+/).length > 1 &&
-      namesOtherEpisode([file.filename], {
-        wanted: episode.title,
-        others: [other.title],
-      }),
-  )
-}
-
 /**
  * Decides where the downloaded files of one season belong, from the episode title in each file
  * name. A pack numbered in disc order stores its files one episode off, and the title is the
@@ -46,31 +27,50 @@ function namedEpisodes(
  */
 export function planSeasonRefile(season: SeasonEpisode[]): SeasonRefilePlan {
   const none = { moves: [], duplicates: [] }
-  const wants = new Map<SeasonEpisode, SeasonEpisode>()
+  const titles = season.map((episode) => episode.title)
+  // What each downloaded file's name says. A file nobody downloaded was matched by hand, and
+  // the hand match wins, so its name is not read.
+  const read = new Map<SeasonEpisode, MarkerTitle>()
   for (const episode of season) {
-    const named = namedEpisodes(episode, season)
-    if (named.length > 1) {
-      return { ...none, unclear: true }
-    }
-    if (named[0]) {
-      wants.set(episode, named[0])
+    if (episode.file?.fromJob) {
+      read.set(episode, titleAfterEpisodeMarker(episode.file.filename, titles))
     }
   }
+
+  const wants = new Map<SeasonEpisode, SeasonEpisode>()
+  season.forEach((episode, index) => {
+    const name = read.get(episode)
+    // Only a title of two words or more that one other episode alone carries moves a file. A
+    // one-word title can be a release tag such as a language, or a number.
+    if (
+      name?.kind === 'title' &&
+      name.indexes.length === 1 &&
+      name.indexes[0] !== index &&
+      name.wordCount > 1
+    ) {
+      wants.set(episode, season[name.indexes[0]!]!)
+    }
+  })
   const targets = [...wants.values()]
   if (new Set(targets).size !== targets.length) {
     return { ...none, unclear: true }
   }
 
+  // A kept file proves its episode is covered only when it is a hand match, or its name gives
+  // that episode's title or no title. Any other name may be a misfiled file of the same pack.
+  const trusted = (episode: SeasonEpisode) => {
+    const name = read.get(episode)
+    return (
+      !name ||
+      name.kind === 'none' ||
+      (name.kind === 'title' && name.indexes.includes(season.indexOf(episode)))
+    )
+  }
   const plan: SeasonRefilePlan = { moves: [], duplicates: [], unclear: false }
   for (const [from, to] of wants) {
     // A target whose file is itself leaving is free by the time this one arrives.
     if (to.file && !wants.has(to)) {
-      // A kept download whose name gives some other words may be a misfiled file of the same
-      // pack with a title this check could not place, so it proves nothing.
-      if (
-        to.file.fromJob &&
-        !namesEpisodeOrNoTitle(to.file.filename, to.title)
-      ) {
+      if (!trusted(to)) {
         return { ...none, unclear: true }
       }
       plan.duplicates.push({ from, to })
