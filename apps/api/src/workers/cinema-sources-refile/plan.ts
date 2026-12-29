@@ -11,8 +11,8 @@ export interface SeasonEpisode {
 export interface SeasonRefilePlan {
   /** Files to move to the episode their name gives. */
   moves: { from: SeasonEpisode; to: SeasonEpisode }[]
-  /** Misfiled files whose own episode keeps a file already, so they are second copies. */
-  duplicates: SeasonEpisode[]
+  /** Misfiled files (from) whose own episode (to) keeps a file, so they are second copies. */
+  duplicates: { from: SeasonEpisode; to: SeasonEpisode }[]
   /** True when file names point two ways, so nothing in the season is safe to touch. */
   unclear: boolean
 }
@@ -30,6 +30,8 @@ function namedEpisodes(
   return season.filter(
     (other) =>
       other !== episode &&
+      // A one-word title can be a release tag such as a language, and this pass deletes files.
+      other.title.trim().split(/\s+/).length > 1 &&
       namesOtherEpisode([file.filename], {
         wanted: episode.title,
         others: [other.title],
@@ -63,7 +65,7 @@ export function planSeasonRefile(season: SeasonEpisode[]): SeasonRefilePlan {
   for (const [from, to] of wants) {
     // A target whose file is itself leaving is free by the time this one arrives.
     if (to.file && !wants.has(to)) {
-      plan.duplicates.push(from)
+      plan.duplicates.push({ from, to })
     } else {
       plan.moves.push({ from, to })
     }

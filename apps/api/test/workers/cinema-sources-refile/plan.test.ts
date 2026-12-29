@@ -73,7 +73,12 @@ describe('planSeasonRefile', () => {
         'show.s01e06.Coal Digger.mkv',
       ]),
     )
-    expect(plan.duplicates.map((e) => e.episodeNumber)).toEqual([5])
+    expect(
+      plan.duplicates.map(({ from, to }) => [
+        from.episodeNumber,
+        to.episodeNumber,
+      ]),
+    ).toEqual([[5, 4]])
     expect(
       plan.moves.map(({ from, to }) => [from.episodeNumber, to.episodeNumber]),
     ).toEqual([
@@ -90,6 +95,13 @@ describe('planSeasonRefile', () => {
         'show.s01e02.The Bicycle Thief.mkv',
         'Show.S01E03.PROPER.1080p.mkv',
       ]),
+    )
+    expect(plan).toEqual({ moves: [], duplicates: [], unclear: false })
+  })
+
+  it('never goes by a one-word title, which can be a release tag', () => {
+    const plan = planSeasonRefile(
+      season(['show.s01e01.Pilot.mkv', 'show.s01e02.Pilot.mkv']),
     )
     expect(plan).toEqual({ moves: [], duplicates: [], unclear: false })
   })

@@ -68,27 +68,38 @@ export async function refileMisnamedEpisodes(
       continue
     }
 
-    for (const episode of plan.duplicates) {
-      if (await removeMediaFile(ctx, episode.file!.id, actor)) {
-        summary.deleted.push(`${label(episode)} (${episode.file!.filename})`)
-      }
-    }
-    if (plan.moves.length === 0) {
-      continue
-    }
+    // One transaction checks that every file the plan read is still in place, keepers included,
+    // moves the misfiled ones and unmatches the second copies. Nothing is deleted before it
+    // commits.
     const moved = await ctx.db.transaction((tx) =>
-      moveMediaFilesToEpisodes(
-        tx,
-        plan.moves.map(({ from, to }) => ({
+      moveMediaFilesToEpisodes(tx, [
+        ...plan.moves.map(({ from, to }) => ({
           mediaFileId: from.file!.id,
           fromEpisodeId: from.id,
           toEpisodeId: to.id,
         })),
-      ),
+        ...plan.duplicates.flatMap(({ from, to }) => [
+          {
+            mediaFileId: from.file!.id,
+            fromEpisodeId: from.id,
+            toEpisodeId: null,
+          },
+          {
+            mediaFileId: to.file!.id,
+            fromEpisodeId: to.id,
+            toEpisodeId: to.id,
+          },
+        ]),
+      ]),
     )
     if (!moved) {
       summary.skipped.push(`${seasonLabel}: its files changed during the run`)
       continue
+    }
+    for (const { from } of plan.duplicates) {
+      if (await removeMediaFile(ctx, from.file!.id, actor)) {
+        summary.deleted.push(`${label(from)} (${from.file!.filename})`)
+      }
     }
     for (const { from, to } of plan.moves) {
       log().info(

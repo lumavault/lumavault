@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { moveMediaFilesToEpisodes } from '#/data/cinema/media-file/update-media-file.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -168,6 +169,48 @@ describe('refileMisnamedEpisodes', () => {
       deleted: [],
       skipped: [],
     })
+  })
+
+  it('moves a file onto an episode that has none and deletes nothing', async () => {
+    const show = await addShow()
+    const thief = await addFile(show, 3, 'show.s01e03.The Bicycle Thief.mp4')
+
+    const summary = await refileMisnamedEpisodes(ctx, SYSTEM_ACTOR)
+
+    expect(summary).toEqual({
+      moved: ['Show S01E03 to E02'],
+      deleted: [],
+      skipped: [],
+    })
+    expect(await episodeOf(show, thief)).toBe(2)
+    expect(deletedObjects).toEqual([])
+  })
+
+  it('deletes nothing when the file a second copy doubles has gone', async () => {
+    const show = await addShow()
+    const kept = await addFile(show, 4, 'Show.S01E04.1080p.WEB-DL.mp4')
+    const incident = await addFile(show, 5, 'show.s01e05.The Incident.mp4')
+    await ctx.db.delete(cinemaVideoVariants)
+    await ctx.db.delete(cinemaMediaFiles).where(eq(cinemaMediaFiles.id, kept))
+
+    // A plan read before the kept file went must stop at its check.
+    const moved = await ctx.db.transaction((tx) =>
+      moveMediaFilesToEpisodes(tx, [
+        {
+          mediaFileId: incident,
+          fromEpisodeId: show.episodes.get(5)!,
+          toEpisodeId: null,
+        },
+        {
+          mediaFileId: kept,
+          fromEpisodeId: show.episodes.get(4)!,
+          toEpisodeId: show.episodes.get(4)!,
+        },
+      ]),
+    )
+
+    expect(moved).toBe(false)
+    expect(await episodeOf(show, incident)).toBe(5)
   })
 
   it('leaves a hand upload where it was matched', async () => {

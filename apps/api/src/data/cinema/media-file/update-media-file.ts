@@ -138,8 +138,9 @@ export async function linkMediaFileToTarget(
 
 /**
  * Moves original files to other episodes together, so files that trade places never share an
- * episode. Changes nothing and returns false when a file is no longer on the episode it moves
- * from. Call inside a transaction, with every target either empty or left by one of the moves.
+ * episode. A move to no episode leaves the file unmatched. Changes nothing and returns false
+ * when a file is no longer on the episode it moves from. Call inside a transaction, with every
+ * target either empty or left by one of the moves.
  */
 export async function moveMediaFilesToEpisodes(
   db: DbOrTx,
@@ -161,10 +162,12 @@ export async function moveMediaFilesToEpisodes(
     .set({ episodeId: null })
     .where(inArray(cinemaMediaFiles.id, ids))
   for (const move of moves) {
-    await db
-      .update(cinemaMediaFiles)
-      .set({ episodeId: move.toEpisodeId })
-      .where(eq(cinemaMediaFiles.id, move.mediaFileId))
+    if (move.toEpisodeId !== null) {
+      await db
+        .update(cinemaMediaFiles)
+        .set({ episodeId: move.toEpisodeId })
+        .where(eq(cinemaMediaFiles.id, move.mediaFileId))
+    }
   }
   return true
 }

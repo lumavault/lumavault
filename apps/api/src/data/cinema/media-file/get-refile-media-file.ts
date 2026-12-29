@@ -6,13 +6,14 @@ import {
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
-import { and, eq, exists, sql } from 'drizzle-orm'
+import { and, asc, eq, exists, sql } from 'drizzle-orm'
 
 import type { RefileEpisodeRow } from './types.js'
 
 /**
- * Every episode of every series with its original file, if it has one. Episodes without a file
- * are listed too, because a misfiled file may belong on one.
+ * Every episode of every series with its original file, if it has one, in series, season and
+ * episode order. Episodes without a file are listed too, because a misfiled file may belong on
+ * one.
  */
 export async function getEpisodesForRefile(
   db: DbOrTx,
@@ -51,4 +52,5 @@ export async function getEpisodesForRefile(
     .from(e)
     .innerJoin(cinemaSeries, eq(cinemaSeries.id, e.seriesId))
     .leftJoin(f, and(eq(f.episodeId, e.id), eq(f.kind, 'original')))
+    .orderBy(asc(e.seriesId), asc(e.seasonNumber), asc(e.episodeNumber))
 }

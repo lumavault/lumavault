@@ -71,11 +71,14 @@ export interface MediaFileDetails {
 export type MediaFileMatchTarget =
   { kind: 'movie'; movieId: string } | { kind: 'episode'; episodeId: string }
 
-/** One original file to move from the episode it is on to another episode. */
+/**
+ * One original file and where it goes from the episode it is on: another episode, no episode
+ * (null), or the same episode, which only checks the file is still there.
+ */
 export interface MediaFileEpisodeMove {
   mediaFileId: string
   fromEpisodeId: string
-  toEpisodeId: string
+  toEpisodeId: string | null
 }
 
 /** An episode with its original file, if any, as the re-file pass reads a season. */
