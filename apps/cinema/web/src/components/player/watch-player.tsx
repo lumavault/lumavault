@@ -111,7 +111,7 @@ function toCastTitle(playback: GetPlaybackResponse): CastTitle | null {
 }
 
 // Key an audio switch is remembered under: the movie, or the whole series for episodes.
-function titleKeyOf(playback: GetPlaybackResponse): string {
+export function titleKeyOf(playback: GetPlaybackResponse): string {
   if (playback.movie) {
     return `movie:${playback.movie.id}`
   }
@@ -234,6 +234,7 @@ export function WatchPlayer({ target }: { target: WatchTarget }) {
       initialSources={toPlayerSources(latest)}
       initialAudioTracks={audioTracks}
       initialQualityTiers={latest.qualityTiers}
+      mainAudioLanguage={latest.mainAudioLanguage}
       originalLanguage={latest.originalLanguage}
       titleKey={titleKeyOf(latest)}
       resumePositionMs={latest.resumePositionMs}

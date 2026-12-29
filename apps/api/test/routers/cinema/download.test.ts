@@ -21,6 +21,7 @@ import {
 } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { createObjectLayout } from '#/data/cinema/object-layout/create-object-layout.js'
+import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
 import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
@@ -573,6 +574,33 @@ describe('StartDownload', () => {
     // Only audio stored on its own reaches the download.
     expect(reply.audioTracks.map((track) => track.language)).toEqual(['en'])
     expect(reply.originalLanguage).toBe('en')
+    expect(reply.mainAudioLanguage).toBe('')
+  })
+
+  it("returns the main audio saved for a movie or an episode's series", async () => {
+    const movie = await insertMovie()
+    const { series, episodes } = await insertEpisode()
+    await insertFile({ movieId: movie.id }, {})
+    await insertFile({ episodeId: episodes[0]!.id }, {})
+    await createTitleAudioIfNone(
+      database.db,
+      { kind: 'movie', tmdbId: movie.tmdbId },
+      'hi',
+    )
+    await createTitleAudioIfNone(
+      database.db,
+      { kind: 'series', tmdbId: series.tmdbId },
+      'ja',
+    )
+
+    const client = cinemaClient(alice.headers)
+    for (const [target, language] of [
+      [movieRef(movie.id), 'hi'],
+      [episodeRef(episodes[0]!.id), 'ja'],
+    ] as const) {
+      const reply = await client.startDownload({ target, capabilities: IPHONE })
+      expect(reply.mainAudioLanguage).toBe(language)
+    }
   })
 
   it('returns the series and episode, and writes one offline_download event', async () => {

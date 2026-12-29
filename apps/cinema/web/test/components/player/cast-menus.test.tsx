@@ -396,6 +396,17 @@ describe('the audio and subtitles a cast starts with', () => {
     })
   })
 
+  it("asks for the title's main audio before its original language", async () => {
+    const { tv } = await cast(ALL_TRACKS, (req) => ({
+      ...moviePlayback(req),
+      mainAudioLanguage: 'fr',
+    }))
+
+    expect(startingTracks(tv.loads[0]!)).toMatchObject({
+      audio: { language: 'fr' },
+    })
+  })
+
   it("asks for subtitles by the canonical tag when a file's raw one was remembered", async () => {
     rememberSubtitles(true, 'spa')
     const { tv } = await cast()

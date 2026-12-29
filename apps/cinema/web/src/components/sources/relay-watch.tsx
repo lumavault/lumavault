@@ -26,7 +26,10 @@ import {
 import type { NowPlaying } from '#/components/player/player-controls'
 import { PlayerMessage } from '#/components/player/player-message'
 import { CastAllowedContext } from '#/components/player/use-cast'
-import { toRefreshedPlayback } from '#/components/player/watch-player'
+import {
+  titleKeyOf,
+  toRefreshedPlayback,
+} from '#/components/player/watch-player'
 import { RELAY_PLAYBACK_REFRESH_MS } from '#/components/sources/constants'
 import {
   PreparingScreen,
@@ -199,6 +202,8 @@ export function RelayWatch({ target }: { target: SourceTarget }) {
       <Player
         relay={!library}
         initialSources={[source]}
+        titleKey={library ? titleKeyOf(library) : undefined}
+        mainAudioLanguage={library?.mainAudioLanguage}
         originalLanguage={library?.originalLanguage}
         resumePositionMs={0n}
         nowPlaying={nowPlaying}

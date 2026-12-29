@@ -779,7 +779,8 @@ message GetPlaybackResponse {
   repeated SubtitleTrack subtitles = 8;
   repeated AudioTrack audio_tracks = 9;
   // ISO 639-1 code of the movie's or series' original language from TMDB, empty when unknown.
-  // Players start the audio track in this language when the file has one.
+  // Players start in this language when neither the viewer's own pick for the title nor
+  // main_audio_language picks a track.
   string original_language = 10;
   // The media file the sources point at, compared with GetPlaybackFile to spot a swap.
   string media_file_id = 11;
@@ -793,6 +794,9 @@ message GetPlaybackResponse {
   // player that has none, such as a Chromecast receiver. POST it a JSON object holding positionMs
   // and durationMs, both whole numbers of milliseconds. It expires with sources.
   string progress_url = 14;
+  // Main audio language saved for the movie or series, shared by every viewer, as an ISO 639-1
+  // code. Empty when nobody has chosen one. The file may have no track in it.
+  string main_audio_language = 15;
 }
 
 message GetPlaybackFileRequest {
@@ -844,6 +848,9 @@ message StartDownloadResponse {
   repeated AudioTrack audio_tracks = 6;
   // ISO 639-1 code of the movie's or series' original language from TMDB, empty when unknown.
   string original_language = 7;
+  // Main audio language saved for the movie or series when the download started, as in
+  // GetPlaybackResponse. Empty when nobody has chosen one.
+  string main_audio_language = 8;
 }
 
 // Watch progress messages.
