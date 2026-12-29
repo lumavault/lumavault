@@ -183,18 +183,13 @@ function buildShowLayoutPreference(
     if (row.bingeGroup) {
       bingeGroups.add(row.bingeGroup)
     }
-    if (
-      row.releaseType !== null ||
-      row.videoCodec !== null ||
-      row.container !== null
-    ) {
-      const key = `${row.releaseType ?? ''}|${row.videoCodec ?? ''}|${row.container ?? ''}`
+    if (row.releaseType !== null || row.videoCodec !== null) {
+      const key = `${row.releaseType ?? ''}|${row.videoCodec ?? ''}`
       if (!seenLayouts.has(key)) {
         seenLayouts.add(key)
         layouts.push({
           releaseType: row.releaseType,
           videoCodec: row.videoCodec,
-          container: row.container,
         })
       }
     }

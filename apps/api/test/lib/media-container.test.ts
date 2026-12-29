@@ -1,4 +1,4 @@
-import { detectMediaContainer } from '#/lib/media-container.js'
+import { isMp4 } from '#/lib/media-container.js'
 import { describe, expect, it } from 'vitest'
 
 function ftypBytes(
@@ -37,29 +37,7 @@ function extendedFtypBytes(
   return buf
 }
 
-function ebmlBytes(docType: string): Uint8Array {
-  const docTypeBytes = Buffer.from(docType, 'ascii')
-  return Uint8Array.from([
-    0x1a,
-    0x45,
-    0xdf,
-    0xa3,
-    0x9f,
-    0x42,
-    0x82,
-    0x80 | docTypeBytes.length,
-    ...docTypeBytes,
-  ])
-}
-
-function mpegTsBytes(): Uint8Array {
-  const buf = new Uint8Array(189)
-  buf[0] = 0x47
-  buf[188] = 0x47
-  return buf
-}
-
-describe('detectMediaContainer', () => {
+describe('isMp4', () => {
   it.each([
     ['isom major brand', ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'])],
     ['mp42 major brand', ftypBytes('mp42', ['mp42', 'isom'])],
@@ -69,88 +47,43 @@ describe('detectMediaContainer', () => {
       ftypBytes('XAVC', ['XAVC', 'mp42']),
     ],
     ['64-bit extended ftyp box', extendedFtypBytes('isom', ['iso2'])],
-  ])('accepts MP4 for %s', (_label, bytes) => {
-    expect(detectMediaContainer(bytes)).toEqual({ ok: true, container: 'mp4' })
+  ])('accepts %s', (_label, bytes) => {
+    expect(isMp4(bytes)).toBe(true)
   })
 
   it.each([
-    ['qt major brand', ftypBytes('qt  ', ['qt  '])],
+    ['QuickTime', ftypBytes('qt  ', ['qt  '])],
+    ['QuickTime listing an MP4 brand', ftypBytes('qt  ', ['qt  ', 'isom'])],
     [
       'vendor major with qt compatible brand',
       ftypBytes('VND1', ['VND1', 'qt  ']),
     ],
-    ['64-bit extended ftyp box with qt brand', extendedFtypBytes('qt  ')],
-  ])('accepts MOV for %s', (_label, bytes) => {
-    expect(detectMediaContainer(bytes)).toEqual({ ok: true, container: 'mov' })
+    ['HEIC', ftypBytes('heic', ['mif1', 'heic'])],
+    ['AVIF', ftypBytes('avif', ['mif1', 'avif'])],
+    ['M4A audio listing an MP4 brand', ftypBytes('M4A ', ['M4A ', 'isom'])],
+    ['3GPP listing an MP4 brand', ftypBytes('3gp4', ['3gp4', 'isom'])],
+    ['3GPP2', ftypBytes('3g2a', ['3g2a'])],
+    ['unknown brands', ftypBytes('XXXX', ['YYYY'])],
+    [
+      'Matroska',
+      Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, ...new Uint8Array(16)]),
+    ],
+    ['an empty file', new Uint8Array(0)],
+    ['a file shorter than an ftyp box', Uint8Array.from([0xde, 0xad])],
+  ])('refuses %s', (_label, bytes) => {
+    expect(isMp4(bytes)).toBe(false)
   })
 
-  it.each([
-    ['HEIC ftyp', ftypBytes('heic', ['mif1', 'heic']), 'image/heic'],
-    ['AVIF ftyp', ftypBytes('avif', ['mif1', 'avif']), 'image/avif'],
-    ['M4A audio ftyp', ftypBytes('M4A ', ['M4A ', 'isom']), 'audio/mp4'],
-    ['3GPP ftyp', ftypBytes('3gp4', ['3gp4']), 'video/3gpp'],
-    ['3GPP2 ftyp', ftypBytes('3g2a', ['3g2a']), 'video/3gpp'],
-    ['Matroska EBML', ebmlBytes('matroska'), 'video/x-matroska'],
-    ['WebM EBML', ebmlBytes('webm'), 'video/webm'],
-    ['AVI RIFF', Buffer.from('RIFF\x00\x00\x00\x00AVI '), 'video/x-msvideo'],
-    ['FLV', Uint8Array.from([0x46, 0x4c, 0x56, 0x01, 0x05]), 'video/x-flv'],
-    ['Ogg', Buffer.from('OggS\x00\x02'), 'application/ogg'],
-    [
-      'ASF',
-      Uint8Array.from([
-        0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa,
-        0x00, 0x62, 0xce, 0x6c,
-      ]),
-      'video/x-ms-asf',
-    ],
-    ['MPEG-PS', Uint8Array.from([0x00, 0x00, 0x01, 0xba, 0x44]), 'video/mpeg'],
-    ['MPEG-TS', mpegTsBytes(), 'video/mp2t'],
-    [
-      'PNG',
-      Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      'image/png',
-    ],
-    ['JPEG', Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]), 'image/jpeg'],
-    ['PDF', Buffer.from('%PDF-1.7\n'), 'application/pdf'],
-    ['ZIP', Uint8Array.from([0x50, 0x4b, 0x03, 0x04]), 'application/zip'],
-  ])('rejects %s with detected format %s', (_label, bytes, expectedFormat) => {
-    expect(detectMediaContainer(bytes)).toEqual({
-      ok: false,
-      detectedFormat: expectedFormat,
-    })
-  })
-
-  it('returns an empty detected format for unknown or malformed inputs', () => {
-    expect(detectMediaContainer(new Uint8Array(0))).toEqual({
-      ok: false,
-      detectedFormat: '',
-    })
-    expect(
-      detectMediaContainer(Uint8Array.from([0xde, 0xad, 0xbe, 0xef])),
-    ).toEqual({
-      ok: false,
-      detectedFormat: '',
-    })
-    expect(detectMediaContainer(ftypBytes('XXXX', ['YYYY']))).toEqual({
-      ok: false,
-      detectedFormat: '',
-    })
-
-    // Malformed ftyp box with boxSize smaller than the 16-byte header.
+  it('refuses malformed ftyp boxes', () => {
+    // A box size smaller than the 16-byte header.
     const smallBox = ftypBytes('isom')
     new DataView(smallBox.buffer).setUint32(0, 8, false)
-    expect(detectMediaContainer(smallBox)).toEqual({
-      ok: false,
-      detectedFormat: '',
-    })
+    expect(isMp4(smallBox)).toBe(false)
 
-    // Malformed extended ftyp box that is truncated before the 24-byte header ends.
+    // An extended box cut off before its 24-byte header ends.
     const truncatedExtended = new Uint8Array(20)
     new DataView(truncatedExtended.buffer).setUint32(0, 1, false)
     truncatedExtended.set(Buffer.from('ftyp', 'ascii'), 4)
-    expect(detectMediaContainer(truncatedExtended)).toEqual({
-      ok: false,
-      detectedFormat: '',
-    })
+    expect(isMp4(truncatedExtended)).toBe(false)
   })
 })

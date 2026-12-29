@@ -65,6 +65,7 @@ export function playbackResponse(
     sources?: PlaybackSource[]
     airplaySource?: PlaybackSource
     audioTracks?: AudioTrack[]
+    mainAudioLanguage?: string
     originalLanguage?: string
     expiresInMs?: number
     resumeMs?: bigint

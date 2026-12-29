@@ -39,8 +39,8 @@ import { PlayerBackButton, PlayerMessage } from './player-message'
 import { QualityMenu, type QualityChoice } from './quality-menu'
 import { loadQualityCap, saveQualityCap, tierOfSize } from './quality-prefs'
 import {
-  fileAudioLanguage,
   isForeignAudio,
+  preferredAudioLanguage,
   useAudioTracks,
 } from './use-audio-tracks'
 import { useCastPlayback } from './use-cast-playback'
@@ -84,6 +84,8 @@ interface PlayerProps {
   initialSources: PlayerSource[]
   initialAudioTracks?: AudioTrack[]
   initialQualityTiers?: QualityTier[]
+  // ISO 639-1 code of the title's main audio, empty when nobody has chosen one.
+  mainAudioLanguage?: string
   // ISO 639-1 code of the title's original language, empty when unknown.
   originalLanguage?: string
   // Movie or series an audio switch is remembered for; empty remembers nothing.
@@ -140,6 +142,7 @@ export function Player({
   initialSources,
   initialAudioTracks,
   initialQualityTiers,
+  mainAudioLanguage = '',
   originalLanguage = '',
   titleKey = '',
   resumePositionMs,
@@ -251,9 +254,19 @@ export function Player({
   // Touch screens use the browser's controls, which handle taps and full screen natively.
   const nativeControls = useMediaQuery(TOUCH_ONLY_QUERY)
   const controls = useControlsVisibility(state.paused)
-  const fileLanguage = fileAudioLanguage(protoAudioTracks, originalLanguage)
+  // The track the player is about to pick, so subtitles start out right for it.
+  const expectedLanguage = React.useMemo(
+    () =>
+      preferredAudioLanguage(
+        protoAudioTracks,
+        titleKey,
+        mainAudioLanguage,
+        originalLanguage,
+      ),
+    [protoAudioTracks, titleKey, mainAudioLanguage, originalLanguage],
+  )
   // Updated once the audio tracks load or the viewer switches, so subtitles can follow.
-  const [audioLanguage, setAudioLanguage] = React.useState(fileLanguage)
+  const [audioLanguage, setAudioLanguage] = React.useState(expectedLanguage)
   const subtitles = useSubtitles({
     foreignAudio: isForeignAudio(audioLanguage),
   })
@@ -299,7 +312,12 @@ export function Player({
         : startAtSecondsRef.current
     },
     getStartingTracks: () =>
-      preferredTracks(protoAudioTracks, titleKey, originalLanguage),
+      preferredTracks(
+        protoAudioTracks,
+        titleKey,
+        mainAudioLanguage,
+        originalLanguage,
+      ),
     onStart: () => {
       rememberPlayback()
       // The TV has the position from here on, so nothing stale is saved from this page.
@@ -520,11 +538,13 @@ export function Player({
     protoTracks: protoAudioTracks,
     sourceKey: `${source.url}:${attempt}`,
     titleKey,
+    mainAudioLanguage,
     originalLanguage,
+    airplaying: state.airplaying,
   })
   const playingLanguage =
     audioTracks.tracks.find((track) => track.index === audioTracks.activeIndex)
-      ?.language || fileLanguage
+      ?.language || expectedLanguage
   React.useEffect(() => {
     setAudioLanguage(playingLanguage)
   }, [playingLanguage])

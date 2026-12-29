@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { createClient, type Client } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import {
@@ -48,7 +47,10 @@ import {
   loadModules,
   type ModuleContext,
 } from '#/server/modules.js'
-import { addFileWithObjects } from '#test/support/cinema-objects.js'
+import {
+  addFileWithObjects,
+  addHlsVideo,
+} from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -815,16 +817,11 @@ describe('queueing a title saved to My List', () => {
       .insert(cinemaMovies)
       .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix' })
       .returning()
-    const objectId = `obj-${randomUUID()}`
-    await ctx.db
-      .insert(iamObjectClaims)
-      .values({ objectId, app: 'cinema', bytes: 1024n })
-    await ctx.db.insert(cinemaMediaFiles).values({
-      objectId,
-      filename: 'movie.mp4',
-      container: 'mp4',
-      movieId: movie!.id,
-    })
+    const [file] = await ctx.db
+      .insert(cinemaMediaFiles)
+      .values({ filename: 'movie.mp4', movieId: movie!.id })
+      .returning()
+    await addHlsVideo(ctx, file!.id)
 
     await save(alice, CatalogKind.MOVIE, MOVIE_TMDB_ID)
     expect(await jobs()).toHaveLength(0)
@@ -908,16 +905,11 @@ describe('queueing a title saved to My List', () => {
       .insert(cinemaMovies)
       .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix' })
       .returning()
-    const objectId = `obj-${randomUUID()}`
-    await ctx.db
-      .insert(iamObjectClaims)
-      .values({ objectId, app: 'cinema', bytes: 1024n })
-    await ctx.db.insert(cinemaMediaFiles).values({
-      objectId,
-      filename: 'movie.mp4',
-      container: 'mp4',
-      movieId: movie!.id,
-    })
+    const [file] = await ctx.db
+      .insert(cinemaMediaFiles)
+      .values({ filename: 'movie.mp4', movieId: movie!.id })
+      .returning()
+    await addHlsVideo(ctx, file!.id)
 
     const labeled = async (account: TestUser) => {
       const res = await cinemaClient(account).getTitle({

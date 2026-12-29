@@ -3,6 +3,7 @@ import {
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaSeries,
+  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
@@ -81,13 +82,11 @@ async function addFile(
     .values({ objectId, app: 'cinema', bytes: 1000n })
   const [file] = await ctx.db
     .insert(cinemaMediaFiles)
-    .values({
-      objectId,
-      filename,
-      container: 'mp4',
-      episodeId: show.episodes.get(episodeNumber)!,
-    })
+    .values({ filename, episodeId: show.episodes.get(episodeNumber)! })
     .returning()
+  await ctx.db
+    .insert(cinemaVideoVariants)
+    .values({ mediaFileId: file!.id, objectId })
   if (!options.jobless) {
     await ctx.db.insert(cinemaDownloadJobs).values({
       tmdbSeriesId: show.tmdbId,
@@ -132,6 +131,7 @@ afterAll(async () => {
 beforeEach(async () => {
   deletedObjects = []
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaVideoVariants)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaSeries)
   await ctx.db.delete(iamObjectClaims)

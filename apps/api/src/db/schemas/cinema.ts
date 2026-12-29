@@ -27,11 +27,6 @@ export const cinemaMediaFileKind = cinemaSchema.enum('media_file_kind', [
   'original',
 ])
 
-export const cinemaMediaContainer = cinemaSchema.enum('media_container', [
-  'mp4',
-  'mov',
-])
-
 // Fixed download qualities, declared highest first so ordering ascending puts the best first.
 // play_now is the watchable floor: Play now downloads at it, and stored copies below 720p
 // record it.
@@ -378,17 +373,13 @@ export const cinemaEpisodes = cinemaSchema.table(
 
 // Media files
 
-// One row per stored video object in the Cinema library. Size and uploader live in
-// iam.object_claims. Unmatched files leave both movieId and episodeId null. At most one
+// One row per stored video file in the Cinema library. Its objects are its video variants, audio
+// tracks and subtitles, and their sizes live in iam.object_claims. Unmatched files leave both movieId and episodeId null. At most one
 // original file is allowed per movie or episode; future transcoded copies add new kinds.
 export const cinemaMediaFiles = cinemaSchema.table(
   'media_files',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    // The whole MP4, null for a file stored only as HLS pieces.
-    objectId: text('object_id')
-      .unique()
-      .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
     filename: text('filename').notNull(),
     movieId: uuid('movie_id').references(() => cinemaMovies.id, {
       onDelete: 'set null',
@@ -397,7 +388,6 @@ export const cinemaMediaFiles = cinemaSchema.table(
       onDelete: 'set null',
     }),
     kind: cinemaMediaFileKind('kind').notNull().default('original'),
-    container: cinemaMediaContainer('container').notNull(),
     // Probed quality, set together for downloaded copies and null for hand uploads.
     height: integer('height'),
     videoCodec: cinemaVideoCodec('video_codec'),

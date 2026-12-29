@@ -164,7 +164,6 @@ export interface QualityPresetRule {
 export interface ShowLayoutEntry {
   releaseType: AddonReleaseType | null
   videoCodec: string | null
-  container: string | null
 }
 
 /**

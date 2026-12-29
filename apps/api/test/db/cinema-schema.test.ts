@@ -202,16 +202,13 @@ describe('catalog tables', () => {
 
 describe('media files', () => {
   it('allows multiple unmatched originals and defaults kind to original', async () => {
-    const first = await claimCinemaObject()
-    const second = await claimCinemaObject()
-
     const [a] = await database.db
       .insert(cinemaMediaFiles)
-      .values({ objectId: first, filename: 'Movie.A.mp4', container: 'mp4' })
+      .values({ filename: 'Movie.A.mp4' })
       .returning()
     const [b] = await database.db
       .insert(cinemaMediaFiles)
-      .values({ objectId: second, filename: 'Movie.B.mov', container: 'mov' })
+      .values({ filename: 'Movie.B.mp4' })
       .returning()
 
     expect(a?.kind).toBe('original')
@@ -224,15 +221,12 @@ describe('media files', () => {
     const movie = await createMovie()
     const series = await createSeries()
     const episode = await createEpisode(series.id)
-    const objectId = await claimCinemaObject()
 
     await expectConstraint(
       database.db.insert(cinemaMediaFiles).values({
-        objectId,
         filename: 'Both.mp4',
         movieId: movie.id,
         episodeId: episode.id,
-        container: 'mp4',
       }),
       'media_files_at_most_one_target',
     )
@@ -240,70 +234,32 @@ describe('media files', () => {
 
   it('refuses a second original for the same movie or episode', async () => {
     const movie = await createMovie()
-    const firstMovieObj = await claimCinemaObject()
-    const secondMovieObj = await claimCinemaObject()
 
     await database.db.insert(cinemaMediaFiles).values({
-      objectId: firstMovieObj,
       filename: 'Arrival.mp4',
       movieId: movie.id,
-      container: 'mp4',
     })
     await expectConstraint(
       database.db.insert(cinemaMediaFiles).values({
-        objectId: secondMovieObj,
         filename: 'Arrival.2.mp4',
         movieId: movie.id,
-        container: 'mp4',
       }),
       'media_files_one_original_per_movie',
     )
 
     const series = await createSeries()
     const episode = await createEpisode(series.id)
-    const firstEpObj = await claimCinemaObject()
-    const secondEpObj = await claimCinemaObject()
 
     await database.db.insert(cinemaMediaFiles).values({
-      objectId: firstEpObj,
       filename: 'Andor.S01E01.mp4',
       episodeId: episode.id,
-      container: 'mp4',
     })
     await expectConstraint(
       database.db.insert(cinemaMediaFiles).values({
-        objectId: secondEpObj,
         filename: 'Andor.S01E01.v2.mov',
         episodeId: episode.id,
-        container: 'mov',
       }),
       'media_files_one_original_per_episode',
-    )
-  })
-
-  it('requires every media file object to exist in iam.object_claims and be unique', async () => {
-    await expectConstraint(
-      database.db.insert(cinemaMediaFiles).values({
-        objectId: 'missing-claim',
-        filename: 'Missing.mp4',
-        container: 'mp4',
-      }),
-      'media_files_object_id_object_claims_object_id_fk',
-    )
-
-    const objectId = await claimCinemaObject()
-    await database.db.insert(cinemaMediaFiles).values({
-      objectId,
-      filename: 'Once.mp4',
-      container: 'mp4',
-    })
-    await expectConstraint(
-      database.db.insert(cinemaMediaFiles).values({
-        objectId,
-        filename: 'Twice.mp4',
-        container: 'mp4',
-      }),
-      'media_files_object_id_unique',
     )
   })
 })
@@ -313,9 +269,7 @@ describe('video variants', () => {
     const [file] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: await claimCinemaObject(),
         filename: 'WithHls.mp4',
-        container: 'mp4',
       })
       .returning()
     await expectConstraint(
@@ -356,10 +310,9 @@ describe('video variants', () => {
 
 describe('subtitle tracks', () => {
   async function createMediaFile(filename = 'Arrival.mp4') {
-    const objectId = await claimCinemaObject(4096n)
     const [row] = await database.db
       .insert(cinemaMediaFiles)
-      .values({ objectId, filename, container: 'mp4' })
+      .values({ filename })
       .returning()
     return row!
   }
@@ -472,13 +425,10 @@ describe('subtitle tracks', () => {
 
 describe('audio tracks', () => {
   it('applies defaults and enforces unique stream_index per media file and unique object_id', async () => {
-    const mediaObjectId = await claimCinemaObject()
     const [file] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: mediaObjectId,
         filename: 'Arrival.mp4',
-        container: 'mp4',
       })
       .returning()
 
@@ -543,9 +493,7 @@ describe('audio tracks', () => {
     const [file] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: await claimCinemaObject(),
         filename: 'Fallback.mp4',
-        container: 'mp4',
       })
       .returning()
     const fallbackObj = await claimCinemaObject()
@@ -591,13 +539,10 @@ describe('audio tracks', () => {
   })
 
   it('rejects negative stream_index and non-positive channels', async () => {
-    const mediaObjectId = await claimCinemaObject()
     const [file] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: mediaObjectId,
         filename: 'Checks.mp4',
-        container: 'mp4',
       })
       .returning()
 
@@ -620,13 +565,10 @@ describe('audio tracks', () => {
   })
 
   it('cascades deletes when the parent media file is deleted', async () => {
-    const mediaObjectId = await claimCinemaObject()
     const [file] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: mediaObjectId,
         filename: 'Cascade.mp4',
-        container: 'mp4',
       })
       .returning()
 
@@ -749,14 +691,11 @@ describe('deletes and unlinks', () => {
   it('deletes progress and unlinks files when a movie is deleted', async () => {
     const userId = await createUser()
     const movie = await createMovie()
-    const objectId = await claimCinemaObject()
     const [file] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId,
         filename: 'DeleteMe.mp4',
         movieId: movie.id,
-        container: 'mp4',
       })
       .returning()
     await database.db
@@ -784,25 +723,19 @@ describe('deletes and unlinks', () => {
     const series = await createSeries()
     const ep1 = await createEpisode(series.id, { episodeNumber: 1 })
     const ep2 = await createEpisode(series.id, { episodeNumber: 2 })
-    const obj1 = await claimCinemaObject()
-    const obj2 = await claimCinemaObject()
 
     const [file1] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: obj1,
         filename: 'S01E01.mp4',
         episodeId: ep1.id,
-        container: 'mp4',
       })
       .returning()
     const [file2] = await database.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: obj2,
         filename: 'S01E02.mp4',
         episodeId: ep2.id,
-        container: 'mp4',
       })
       .returning()
     await database.db.insert(cinemaWatchProgress).values([

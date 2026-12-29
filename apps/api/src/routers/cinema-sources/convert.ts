@@ -120,9 +120,9 @@ import {
   nonNegativeBigintSchema,
   nonNegativeIntSchema,
   normalizeLanguageCode,
-  optionalFilenameSchema,
   parseInput,
   positiveIntSchema,
+  requiredFilenameSchema,
   requiredObjectIdSchema,
   tmdbTitleRefSchema,
 } from '#/lib/validation.js'
@@ -1053,7 +1053,7 @@ function storedObjectToWire(
       },
     }
   }
-  return { case: 'mp4', value: {} }
+  return { case: undefined }
 }
 
 /** An eviction as an Eviction message. The target is unset once the title left the catalog. */
@@ -1854,63 +1854,25 @@ export function titleDownloadStatsToWire(
   }
 }
 
-/**
- * What a finish uploaded besides its HLS pieces: the whole MP4, null for a file stored only as
- * HLS, and the name to show, null to use the MP4's stored filename.
- */
-export interface FinishedUpload {
-  objectId: string | null
-  filename: string | null
+const finishFilenameSchema = requiredFilenameSchema('filename')
+
+/** The name a finish gives its file. */
+export function finishFilenameFromWire(filename: string): string {
+  return parseInput(finishFilenameSchema, filename)
 }
 
-const finishFilenameSchema = optionalFilenameSchema('filename')
-
-/**
- * The MP4 and filename a finish reports. A file with no MP4 plays only over HLS, so it needs
- * the HLS video and an audio track stored on its own, and has no stored filename to fall back
- * on.
- */
-export function finishedUploadFromWire(
-  objectId: string | null,
-  rawFilename: string,
-  audio: DownloadedAudio,
-): FinishedUpload {
-  const filename = parseInput(finishFilenameSchema, rawFilename) || null
-  if (objectId === null && audio.hlsVideoObjectId === null) {
-    throw new ConnectError(
-      'a finish needs object_id or hls_video_object_id',
-      Code.InvalidArgument,
-    )
-  }
-  // With an HLS video every track carries its own audio copy, so any track is enough.
-  if (objectId === null && audio.tracks.length === 0) {
-    throw new ConnectError(
-      'a finish with no object_id needs an audio track',
-      Code.InvalidArgument,
-    )
-  }
-  if (objectId === null && filename === null) {
-    throw new ConnectError(
-      'filename is required when object_id is empty',
-      Code.InvalidArgument,
-    )
-  }
-  return { objectId, filename }
-}
-
-/** A finished download's audio tracks and the object ID of its HLS video copy, when it has one. */
+/** A finished download's audio tracks and the object ID of its HLS video. */
 export interface DownloadedAudio {
-  hlsVideoObjectId: string | null
+  hlsVideoObjectId: string
   tracks: NewAudioTrack[]
 }
+
+const hlsVideoObjectIdSchema = requiredObjectIdSchema('hls_video_object_id')
 
 const downloadedAudioTrackSchema = z.object({
   streamIndex: nonNegativeIntSchema('audio_tracks.stream_index'),
   channels: positiveIntSchema('audio_tracks.channels'),
-  objectId: z.union([
-    z.literal(''),
-    requiredObjectIdSchema('audio_tracks.object_id'),
-  ]),
+  objectId: requiredObjectIdSchema('audio_tracks.object_id'),
   aacFallbackObjectId: z.union([
     z.literal(''),
     requiredObjectIdSchema('audio_tracks.aac_fallback_object_id'),
@@ -1918,20 +1880,23 @@ const downloadedAudioTrackSchema = z.object({
 })
 
 /**
- * The audio tracks a downloader reports on finish. Every track has an HLS audio copy exactly
- * when the file has an HLS video copy, which a file with no audio has alone. A track's AAC
- * fallback comes only with its HLS audio copy.
+ * The HLS video and audio tracks a downloader reports on finish. A file plays only over HLS, so
+ * it needs the video and at least one track, and every track its own object.
  */
 export function downloadedAudioFromWire(req: {
   audioTracks: DownloadedAudioTrack[]
   hlsVideoObjectId: string
 }): DownloadedAudio {
-  const hlsVideoObjectId = req.hlsVideoObjectId.trim()
-    ? parseInput(
-        requiredObjectIdSchema('hls_video_object_id'),
-        req.hlsVideoObjectId,
-      )
-    : null
+  const hlsVideoObjectId = parseInput(
+    hlsVideoObjectIdSchema,
+    req.hlsVideoObjectId,
+  )
+  if (req.audioTracks.length === 0) {
+    throw new ConnectError(
+      'a finish needs an audio track',
+      Code.InvalidArgument,
+    )
+  }
   const seen = new Set<number>()
   const seenObjects = new Set<string>()
   const tracks = req.audioTracks.map((track): NewAudioTrack => {
@@ -1943,18 +1908,6 @@ export function downloadedAudioFromWire(req: {
       )
     }
     seen.add(parsed.streamIndex)
-    if ((parsed.objectId !== '') !== (hlsVideoObjectId !== null)) {
-      throw new ConnectError(
-        'every audio track needs an object_id exactly when hls_video_object_id is set',
-        Code.InvalidArgument,
-      )
-    }
-    if (parsed.aacFallbackObjectId !== '' && parsed.objectId === '') {
-      throw new ConnectError(
-        'an audio track needs an object_id to have an aac_fallback_object_id',
-        Code.InvalidArgument,
-      )
-    }
     for (const id of [parsed.objectId, parsed.aacFallbackObjectId]) {
       if (id !== '' && (seenObjects.has(id) || id === hlsVideoObjectId)) {
         throw new ConnectError(
@@ -1971,7 +1924,7 @@ export function downloadedAudioFromWire(req: {
       codec: track.codec.trim(),
       channels: parsed.channels,
       isDefault: track.isDefault,
-      objectId: parsed.objectId || null,
+      objectId: parsed.objectId,
       aacFallbackObjectId: parsed.aacFallbackObjectId || null,
     }
   })

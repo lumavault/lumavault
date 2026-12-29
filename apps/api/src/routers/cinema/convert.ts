@@ -9,14 +9,12 @@ import {
   CatalogErrorReason,
   CatalogErrorSchema,
   CatalogKind,
-  MediaContainer,
   MediaFileFilter,
   MediaFileKind,
   NoPlayableSourceErrorSchema,
   NoPlayableSourceReason,
   PlayableRefSchema,
   QualityTier,
-  UnsupportedMediaFormatErrorSchema,
   type AudioTrackSchema,
   type CatalogSearchResultSchema,
   type CatalogSeasonSummarySchema,
@@ -39,7 +37,6 @@ import type { AudioTrackRow } from '#/data/cinema/audio/types.js'
 import type { CatalogEpisode } from '#/data/cinema/episode/types.js'
 import type {
   BackfillStateValue,
-  MediaContainerValue,
   MediaFileDetails,
   MediaFileFilterMode,
   MediaFileKindValue,
@@ -94,11 +91,6 @@ export type MediaUrlSigner = (objectId: string) => SignedMediaUrl
 
 const MEDIA_FILE_KIND_TO_WIRE: Record<MediaFileKindValue, MediaFileKind> = {
   original: MediaFileKind.ORIGINAL,
-}
-
-const MEDIA_CONTAINER_TO_WIRE: Record<MediaContainerValue, MediaContainer> = {
-  mp4: MediaContainer.MP4,
-  mov: MediaContainer.MOV,
 }
 
 // PlaybackCapabilities video codec name for each fMP4 video sample entry. Dolby Vision entries
@@ -203,12 +195,6 @@ export function backfillStateToWire(
   return state ? BACKFILL_STATE_TO_WIRE[state] : BackfillState.UNSPECIFIED
 }
 
-export function mediaContainerToWire(
-  container: MediaContainerValue,
-): MediaContainer {
-  return MEDIA_CONTAINER_TO_WIRE[container]
-}
-
 /** The list filter named by a request, defaulting UNSPECIFIED to all files. */
 export function mediaFileFilterFromWire(
   filter: MediaFileFilter,
@@ -228,26 +214,6 @@ export function mediaFileFilterFromWire(
   }
 }
 
-/** InvalidArgument error carrying UnsupportedMediaFormatError details for rejected uploads. */
-export function unsupportedMediaFormatError(
-  detectedFormat: string,
-): ConnectError {
-  return new ConnectError(
-    'unsupported media format; only MP4 and MOV are supported',
-    Code.InvalidArgument,
-    undefined,
-    [
-      {
-        desc: UnsupportedMediaFormatErrorSchema,
-        value: create(UnsupportedMediaFormatErrorSchema, {
-          detectedFormat,
-          supportedContainers: [MediaContainer.MP4, MediaContainer.MOV],
-        }),
-      },
-    ],
-  )
-}
-
 /** A library media file with its size and optional movie or episode match as a wire MediaFile. */
 export function mediaFileToWire(
   details: MediaFileDetails,
@@ -257,11 +223,9 @@ export function mediaFileToWire(
     details
   return {
     id: file.id,
-    objectId: file.objectId ?? '',
     filename: file.filename,
     sizeBytes,
     kind: mediaFileKindToWire(file.kind),
-    container: mediaContainerToWire(file.container),
     match: movie
       ? {
           case: 'movie',
@@ -360,22 +324,19 @@ export function noPlayableSourceError(
   ])
 }
 
-/** Why a stored file cannot play over HLS, or null when it can. */
+/**
+ * Why a file with a video variant cannot play over HLS, or null when it can. A variant holds
+ * video only, so HLS also needs an audio track stored on its own.
+ */
 export function missingHlsReason(
-  hasVideoVariant: boolean,
   audioTracks: readonly { objectId: string | null }[],
 ): NoPlayableSourceReason | null {
-  // A variant holds video only, so HLS also needs an audio track stored on its own.
-  if (hasVideoVariant && audioTracks.length === 0) {
+  if (audioTracks.length === 0) {
     return NoPlayableSourceReason.NO_AUDIO
   }
-  if (
-    !hasVideoVariant ||
-    !audioTracks.some((track) => track.objectId !== null)
-  ) {
-    return NoPlayableSourceReason.NOT_CONVERTED
-  }
-  return null
+  return audioTracks.some((track) => track.objectId !== null)
+    ? null
+    : NoPlayableSourceReason.NOT_CONVERTED
 }
 
 /** A subtitle track row and its signed stream URL as a CinemaService SubtitleTrack. */

@@ -56,7 +56,6 @@ export const cinemaReleaseHistory = cinemaSchema.table(
     packScope: text('pack_scope').$type<AddonPackScope>(),
     matchedPreset: cinemaQualityPreset('matched_preset'),
     videoCodec: text('video_codec'),
-    container: text('container'),
     releaseType: text('release_type').$type<AddonReleaseType>(),
     releaseGroup: text('release_group'),
     bingeGroup: text('binge_group'),

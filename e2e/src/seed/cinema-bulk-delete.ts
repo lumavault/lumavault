@@ -44,8 +44,8 @@ async function addFile(
   }
   const { rows } = await db.query<{ id: string }>(
     `insert into cinema.media_files
-       (filename, container, episode_id, failed_copy_kinds, pending_copy_kinds)
-     values ($1, 'mp4', $2, '{}', '{}') returning id`,
+       (filename, episode_id, failed_copy_kinds, pending_copy_kinds)
+     values ($1, $2, '{}', '{}') returning id`,
     [filename, episodeId],
   )
   const id = rows[0]!.id

@@ -5,6 +5,7 @@ import {
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
 import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
+import { getMainAudioLanguage } from '#/data/cinema/title-audio/get-title-audio.js'
 import { listVideoVariantsByMediaFileId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
 import { log } from '#/lib/logger.js'
@@ -52,12 +53,14 @@ export const module: ApiModule = {
       const { viewer } = await requireCinemaAccess(call, ctx)
       const target = playableRefFromWire(req.target)
 
-      const [lookup, progress, playing, originalLanguage] = await Promise.all([
-        getOriginalMediaFileByTarget(ctx.db, target),
-        getWatchProgress(ctx.db, viewer.userId, target),
-        getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
-        getOriginalLanguage(ctx.db, target),
-      ])
+      const [lookup, progress, playing, originalLanguage, mainAudioLanguage] =
+        await Promise.all([
+          getOriginalMediaFileByTarget(ctx.db, target),
+          getWatchProgress(ctx.db, viewer.userId, target),
+          getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
+          getOriginalLanguage(ctx.db, target),
+          getMainAudioLanguage(ctx.db, target),
+        ])
       if (lookup.status === 'missing_target') {
         throw targetNotFoundError(target)
       }
@@ -70,7 +73,7 @@ export const module: ApiModule = {
         listAudioTracksByMediaFileId(ctx.db, file.id),
         listVideoVariantsByMediaFileId(ctx.db, file.id),
       ])
-      const missing = missingHlsReason(videoVariants.length > 0, audioTracks)
+      const missing = missingHlsReason(audioTracks)
       if (missing !== null) {
         throw noPlayableSourceError(
           target,
@@ -139,6 +142,7 @@ export const module: ApiModule = {
         durationMs: progress?.durationMs ?? 0n,
         audioTracks: audioTracks.map(audioTrackToWire),
         originalLanguage: originalLanguage ?? '',
+        mainAudioLanguage: mainAudioLanguage ?? '',
         mediaFileId: file.id,
         qualityTiers: ladder?.tiers.map(qualityTierToWire) ?? [],
         airplaySource:

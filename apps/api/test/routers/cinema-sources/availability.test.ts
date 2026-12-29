@@ -31,7 +31,6 @@ import { user } from '#/db/schemas/auth.js'
 import { cinemaMediaFiles, cinemaMovies } from '#/db/schemas/cinema.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { cinemaSources } from '#/db/schemas/cinema/sources.js'
-import { iamObjectClaims } from '#/db/schemas/iam.js'
 import { createAddonClient } from '#/lib/addons/index.js'
 import {
   createTmdbClient,
@@ -42,6 +41,7 @@ import {
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -237,20 +237,18 @@ async function storeCopy(preset: QualityPresetValue, durationMs: number) {
     .insert(cinemaMovies)
     .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix' })
     .returning()
-  const objectId = `obj-${randomUUID()}`
-  await ctx.db
-    .insert(iamObjectClaims)
-    .values({ objectId, app: 'cinema', bytes: 1000n })
-  await ctx.db.insert(cinemaMediaFiles).values({
-    objectId,
-    filename: 'video.mp4',
-    container: 'mp4',
-    movieId: movie!.id,
-    height: 720,
-    videoCodec: 'h264',
-    durationMs: BigInt(durationMs),
-    matchedPreset: preset,
-  })
+  const [file] = await ctx.db
+    .insert(cinemaMediaFiles)
+    .values({
+      filename: 'video.mp4',
+      movieId: movie!.id,
+      height: 720,
+      videoCodec: 'h264',
+      durationMs: BigInt(durationMs),
+      matchedPreset: preset,
+    })
+    .returning()
+  await addHlsVideo(ctx, file!.id)
 }
 
 // The offers' heights in the order the reply lists them: ranked first, by rank.

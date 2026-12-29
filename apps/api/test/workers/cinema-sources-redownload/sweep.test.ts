@@ -128,9 +128,7 @@ async function addMovieFile(options: FileOptions = {}) {
   const [file] = await ctx.db
     .insert(cinemaMediaFiles)
     .values({
-      objectId: await storeObject(),
       filename: 'video.mp4',
-      container: 'mp4',
       movieId: options.matched === false ? null : movie!.id,
       conversionRuleVersion: options.ruleVersion ?? null,
       ...(preset === null
@@ -190,9 +188,7 @@ async function addShow(episodes: number): Promise<number> {
     const [file] = await ctx.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: await storeObject(),
         filename: 'video.mp4',
-        container: 'mp4',
         episodeId: episode!.id,
         height: 1080,
         videoCodec: 'h264',

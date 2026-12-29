@@ -73,7 +73,6 @@ function metadataForInsert(
     packScope: input.packScope ?? null,
     matchedPreset: input.matchedPreset ?? null,
     videoCodec: input.videoCodec ?? null,
-    container: input.container ?? null,
     releaseType: input.releaseType ?? null,
     releaseGroup: input.releaseGroup ?? null,
     bingeGroup: input.bingeGroup ?? null,
@@ -96,7 +95,6 @@ function metadataForUpdate(
       ? { matchedPreset: input.matchedPreset }
       : {}),
     ...(input.videoCodec != null ? { videoCodec: input.videoCodec } : {}),
-    ...(input.container != null ? { container: input.container } : {}),
     ...(input.releaseType != null ? { releaseType: input.releaseType } : {}),
     ...(input.releaseGroup != null ? { releaseGroup: input.releaseGroup } : {}),
     ...(input.bingeGroup != null ? { bingeGroup: input.bingeGroup } : {}),
