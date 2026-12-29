@@ -12,17 +12,48 @@ import type { SeedContext } from './context'
 
 const run = promisify(execFile)
 
-// Apart from the IDs the cinema-copies scenario uses, and far above real ones.
-const TMDB_ID = 990_100_001
-const TITLE = 'Seed Playable Copies'
-const SECONDS = 180
+interface PlayableMovie {
+  // Apart from the IDs the cinema-copies scenario uses, and far above real ones.
+  readonly tmdbId: number
+  readonly title: string
+  // The original first, then its copies. Each has its own tint, so a switch shows on screen.
+  readonly videos: ReadonlyArray<{
+    readonly size: string
+    readonly hue: number
+  }>
+  // The file's default track first. Each is one steady tone, so a switch can be heard.
+  readonly audio: ReadonlyArray<{
+    readonly language: string
+    readonly hertz: number
+  }>
+  readonly originalLanguage?: string
+  readonly mainAudioLanguage?: string
+}
 
-// The original first, then its copies. Each size has its own tint, so a switch shows on screen.
-const VIDEOS = [
-  { size: '1920x1080', hue: 0 },
-  { size: '1280x720', hue: 120 },
-  { size: '854x480', hue: 240 },
-] as const
+const PLAYABLE_COPIES: PlayableMovie = {
+  tmdbId: 990_100_001,
+  title: 'Seed Playable Copies',
+  videos: [
+    { size: '1920x1080', hue: 0 },
+    { size: '1280x720', hue: 120 },
+    { size: '854x480', hue: 240 },
+  ],
+  audio: [{ language: 'en', hertz: 330 }],
+}
+
+const MAIN_AUDIO: PlayableMovie = {
+  tmdbId: 990_100_002,
+  title: 'Seed Main Audio',
+  videos: [{ size: '1280x720', hue: 60 }],
+  audio: [
+    { language: 'te', hertz: 220 },
+    { language: 'hi', hertz: 660 },
+  ],
+  originalLanguage: 'te',
+  mainAudioLanguage: 'hi',
+}
+
+const SECONDS = 180
 
 const FRAGMENTED = '+frag_keyframe+empty_moov+default_base_moof'
 
@@ -39,7 +70,7 @@ async function ffmpeg(args: string[]): Promise<void> {
 
 async function makeVideo(
   path: string,
-  { size, hue }: (typeof VIDEOS)[number],
+  { size, hue }: PlayableMovie['videos'][number],
 ): Promise<void> {
   await ffmpeg([
     ...['-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=24`],
@@ -49,19 +80,22 @@ async function makeVideo(
   ])
 }
 
-async function makeAudio(path: string): Promise<void> {
+async function makeAudio(path: string, hertz: number): Promise<void> {
   await ffmpeg([
-    ...['-f', 'lavfi', '-i', 'sine=frequency=330', '-t', String(SECONDS)],
+    ...['-f', 'lavfi', '-i', `sine=frequency=${hertz}`, '-t', String(SECONDS)],
     ...['-c:a', 'aac', '-ac', '2', '-frag_duration', '2000000'],
     ...['-movflags', '+empty_moov+default_base_moof', path],
   ])
 }
 
 /**
- * One movie that plays, at 1080p with 720p and 480p copies. The video is a test pattern made
- * with ffmpeg and stored in the Gateway, so the player's quality menu can be tried locally. The stack must be set up already.
+ * Adds one movie that plays. The video is a test pattern made with ffmpeg and stored in the
+ * Gateway. The stack must be set up already.
  */
-export async function cinemaPlayable(ctx: SeedContext): Promise<void> {
+async function addPlayableMovie(
+  ctx: SeedContext,
+  movie: PlayableMovie,
+): Promise<void> {
   const urls = [ctx.databaseUrl, ctx.gatewayUrl]
   if (!urls.every((url) => LOOPBACK_HOSTS.has(new URL(url).hostname))) {
     throw new Error('this scenario only writes to a stack on this machine')
@@ -73,19 +107,21 @@ export async function cinemaPlayable(ctx: SeedContext): Promise<void> {
   try {
     const { rowCount } = await db.query(
       'select 1 from cinema.movies where tmdb_id = $1',
-      [TMDB_ID],
+      [movie.tmdbId],
     )
     if (rowCount) {
-      ctx.log(`${TITLE} already exists`)
+      ctx.log(`${movie.title} already exists`)
       return
     }
 
     ctx.log('Making the test video')
-    const videoPaths = VIDEOS.map(({ size }) => join(dir, `${size}.mp4`))
-    const audioPath = join(dir, 'audio.mp4')
+    const videoPaths = movie.videos.map(({ size }) => join(dir, `${size}.mp4`))
+    const audioPaths = movie.audio.map(({ language }) =>
+      join(dir, `${language}.mp4`),
+    )
     await Promise.all([
-      ...VIDEOS.map((video, i) => makeVideo(videoPaths[i]!, video)),
-      makeAudio(audioPath),
+      ...movie.videos.map((video, i) => makeVideo(videoPaths[i]!, video)),
+      ...movie.audio.map(({ hertz }, i) => makeAudio(audioPaths[i]!, hertz)),
     ])
 
     const gateway = new LumaVaultClient({
@@ -102,26 +138,35 @@ export async function cinemaPlayable(ctx: SeedContext): Promise<void> {
       return { id, bytes: prepared.sizeBytes }
     }
     const videos = await Promise.all(videoPaths.map(store))
-    const audio = await store(audioPath)
+    const audio = await Promise.all(audioPaths.map(store))
 
     await db.query('begin')
-    for (const { id, bytes } of [...videos, audio]) {
+    for (const { id, bytes } of [...videos, ...audio]) {
       await db.query(
         `insert into iam.object_claims (object_id, app, bytes)
          values ($1, 'cinema', $2)`,
         [id, bytes],
       )
     }
-    const movie = await db.query<{ id: string }>(
-      `insert into cinema.movies (tmdb_id, title, release_year)
-       values ($1, $2, 2024) returning id`,
-      [TMDB_ID, TITLE],
+    const row = await db.query<{ id: string }>(
+      `insert into cinema.movies (tmdb_id, title, release_year, original_language)
+       values ($1, $2, 2024, $3) returning id`,
+      [movie.tmdbId, movie.title, movie.originalLanguage ?? null],
     )
+    const movieId = row.rows[0]!.id
+    if (movie.mainAudioLanguage) {
+      await db.query(
+        `insert into cinema.title_audio (kind, tmdb_id, language)
+         values ('movie', $1, $2)
+         on conflict (kind, tmdb_id) do update set language = excluded.language`,
+        [movie.tmdbId, movie.mainAudioLanguage],
+      )
+    }
     const file = await db.query<{ id: string }>(
       `insert into cinema.media_files
          (filename, movie_id, failed_copy_kinds, pending_copy_kinds)
-       values ('Seed.Playable.Copies.2024.mkv', $1, '{}', '{}') returning id`,
-      [movie.rows[0]!.id],
+       values ($1, $2, '{}', '{}') returning id`,
+      [`${movie.title.replaceAll(' ', '.')}.2024.mkv`, movieId],
     )
     const fileId = file.rows[0]!.id
     for (const [rank, { id }] of videos.entries()) {
@@ -132,16 +177,31 @@ export async function cinemaPlayable(ctx: SeedContext): Promise<void> {
         [fileId, id, rank],
       )
     }
-    await db.query(
-      `insert into cinema.audio_tracks
-         (media_file_id, stream_index, language, label, codec, channels, is_default, object_id)
-       values ($1, 1, 'en', '', 'aac', 2, true, $2)`,
-      [fileId, audio.id],
-    )
+    for (const [index, { language }] of movie.audio.entries()) {
+      await db.query(
+        `insert into cinema.audio_tracks
+           (media_file_id, stream_index, language, label, codec, channels, is_default, object_id)
+         values ($1, $2, $3, '', 'aac', 2, $4, $5)`,
+        [fileId, index + 1, language, index === 0, audio[index]!.id],
+      )
+    }
     await db.query('commit')
-    ctx.log(`Added ${TITLE}. In Cinema, open /watch/movie/${movie.rows[0]!.id}`)
+    ctx.log(`Added ${movie.title}. In Cinema, open /watch/movie/${movieId}`)
   } finally {
     await db.end()
     await rm(dir, { recursive: true, force: true })
   }
+}
+
+/** One movie at 1080p with 720p and 480p copies, to try the player's quality menu locally. */
+export function cinemaPlayable(ctx: SeedContext): Promise<void> {
+  return addPlayableMovie(ctx, PLAYABLE_COPIES)
+}
+
+/**
+ * One Telugu movie whose main audio is Hindi, with a low tone as its Telugu track, the file's
+ * default, and a high tone as its Hindi track.
+ */
+export function cinemaMainAudio(ctx: SeedContext): Promise<void> {
+  return addPlayableMovie(ctx, MAIN_AUDIO)
 }

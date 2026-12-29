@@ -880,6 +880,74 @@ describe('HLS playback and audio track selection', () => {
     expect(hls.audioTrack).toBe(1)
   })
 
+  describe("a title's main audio", () => {
+    const RRR = makeMovie({ id: 'rrr', title: 'RRR' })
+    const telugu = { name: 'Telugu', lang: 'te', default: true }
+    const hindi = { name: 'Hindi', lang: 'hi', default: false }
+    const english = { name: 'English', lang: 'en', default: false }
+
+    // Opens a title, reads its playlist, and returns the language it starts in.
+    async function startingLanguage(
+      playback: Parameters<typeof playbackResponse>[0],
+      tracks: Array<Omit<FakeHlsTrack, 'id'>>,
+    ) {
+      renderPlayer(() =>
+        playbackResponse({ sources: [hlsSource()], ...playback }),
+      )
+      await findVideo()
+      await waitFor(() => expect(FakeHls.instances).toHaveLength(1))
+      const hls = FakeHls.instances[0]!
+      act(() => {
+        hls.audioTracks = tracks.map((track, id) => ({ id, ...track }))
+        hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, {
+          audioTracks: hls.audioTracks,
+        })
+      })
+      return hls.audioTracks[hls.audioTrack]!.lang
+    }
+
+    it('starts before the original language', async () => {
+      expect(
+        await startingLanguage(
+          { movie: RRR, originalLanguage: 'te', mainAudioLanguage: 'hi' },
+          [telugu, hindi],
+        ),
+      ).toBe('hi')
+    })
+
+    it("gives way to the viewer's own pick for the title", async () => {
+      window.localStorage.setItem(
+        AUDIO_LANGUAGE_STORAGE_KEY,
+        JSON.stringify({ 'movie:rrr': 'te' }),
+      )
+      expect(
+        await startingLanguage(
+          { movie: RRR, originalLanguage: 'te', mainAudioLanguage: 'hi' },
+          [hindi, telugu],
+        ),
+      ).toBe('te')
+    })
+
+    it('changes nothing when the file has no track in it', async () => {
+      expect(
+        await startingLanguage(
+          { movie: RRR, originalLanguage: 'te', mainAudioLanguage: 'hi' },
+          [english, telugu],
+        ),
+      ).toBe('te')
+    })
+
+    it('changes nothing when nobody has chosen one', async () => {
+      expect(
+        await startingLanguage({ movie: RRR, originalLanguage: 'te' }, [
+          english,
+          telugu,
+          hindi,
+        ]),
+      ).toBe('te')
+    })
+  })
+
   it('does not carry an audio switch over to another title', async () => {
     window.localStorage.setItem(
       AUDIO_LANGUAGE_STORAGE_KEY,
@@ -987,8 +1055,29 @@ describe('HLS playback and audio track selection', () => {
       )
     }
 
+    // Safari's own list of the playlist's audio tracks, empty until a test adds some.
+    function stubNativeAudioTracks() {
+      type Track = { label: string; language: string; enabled: boolean }
+      const tracks: Track[] = []
+      const list = Object.assign(new EventTarget(), { length: 0 })
+      Object.defineProperty(HTMLMediaElement.prototype, 'audioTracks', {
+        configurable: true,
+        get: () => list,
+      })
+      return {
+        add: (track: Track) => {
+          Object.assign(list, { [tracks.length]: track })
+          list.length = tracks.push(track)
+          list.dispatchEvent(new Event('addtrack'))
+        },
+        enabled: () =>
+          tracks.filter((track) => track.enabled).map((track) => track.label),
+      }
+    }
+
     afterEach(() => {
       vi.unstubAllGlobals()
+      Reflect.deleteProperty(HTMLMediaElement.prototype, 'audioTracks')
       Reflect.deleteProperty(
         HTMLMediaElement.prototype,
         'webkitShowPlaybackTargetPicker',
@@ -1100,6 +1189,44 @@ describe('HLS playback and audio track selection', () => {
         'src',
         masterUrl,
       )
+    })
+
+    it('tells the Apple TV which audio plays, and follows a switch in the menu', async () => {
+      playSafari()
+      stubAirPlay(() => true)
+      const list = stubNativeAudioTracks()
+      renderPlayer(() =>
+        playbackResponse({
+          sources: [hlsSource(masterUrl)],
+          movie: makeMovie({ id: 'm-air', title: 'Perfect Blue' }),
+          originalLanguage: 'ja',
+        }),
+      )
+      const video = await findVideo()
+      loadVideo(video)
+      const hls = FakeHls.instances[0]!
+      act(() => {
+        hls.audioTracks = twoAudioTracks
+        hls.emit(Hls.Events.AUDIO_TRACKS_UPDATED, {
+          audioTracks: hls.audioTracks,
+        })
+      })
+      expect(hls.audioTrack).toBe(1)
+
+      // The Apple TV reads the playlist and starts on its default track.
+      act(() => {
+        list.add({ label: 'English', language: 'en', enabled: true })
+        list.add({ label: 'Japanese', language: 'ja', enabled: false })
+      })
+      expect(list.enabled()).toEqual(['Japanese'])
+
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Audio track' }),
+      )
+      fireEvent.click(
+        await screen.findByRole('menuitemradio', { name: 'English' }),
+      )
+      expect(list.enabled()).toEqual(['English'])
     })
 
     it('keeps the stream when AirPlay ends and hls.js is still attached', async () => {

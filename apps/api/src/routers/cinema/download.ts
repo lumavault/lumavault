@@ -8,6 +8,7 @@ import { DOWNLOAD_PLAYLIST_TTL_SECONDS } from '#/auth/constants.js'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { listStoredMediaFileObjects } from '#/data/cinema/media-file/get-media-file-objects.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
+import { getMainAudioLanguage } from '#/data/cinema/title-audio/get-title-audio.js'
 import { listVideoVariantsByMediaFileId } from '#/data/cinema/video-variant/get-video-variant.js'
 import type { WatchProgressTarget } from '#/data/cinema/watch-progress/types.js'
 import type { ApiModule } from '#/server/modules.js'
@@ -200,10 +201,12 @@ export const module: ApiModule = {
         choices.find(({ tier }) => TIERS.indexOf(tier) >= TIERS.indexOf(cap)) ??
         choices.at(-1)!
 
-      const [{ movie, series, episode }, originalLanguage] = await Promise.all([
-        getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
-        getOriginalLanguage(ctx.db, target),
-      ])
+      const [{ movie, series, episode }, originalLanguage, mainAudioLanguage] =
+        await Promise.all([
+          getPlayingInfo(ctx.db, target, viewer.userId, artUrl),
+          getOriginalLanguage(ctx.db, target),
+          getMainAudioLanguage(ctx.db, target),
+        ])
       await logPlaybackEvent(ctx.db, {
         userId: viewer.userId,
         target,
@@ -224,6 +227,7 @@ export const module: ApiModule = {
         episode,
         audioTracks: audioTracks.map(audioTrackToWire),
         originalLanguage: originalLanguage ?? '',
+        mainAudioLanguage: mainAudioLanguage ?? '',
       }
     })
   },

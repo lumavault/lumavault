@@ -40,6 +40,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import {
+  AUDIO_LANGUAGE_STORAGE_KEY,
   CAST_SENDER_SCRIPT_URL,
   FILE_CHECK_INTERVAL_MS,
   HLS_MIME_TYPE,
@@ -134,7 +135,10 @@ function renderPlayNow(
   >()
   const mine = { requests: [] as MessageInitShape<typeof MyRequestSchema>[] }
   // The library file once the download is stored, empty before.
-  const library = { fileId: '' }
+  const library = {
+    fileId: '',
+    audio: {} as { mainAudioLanguage?: string; originalLanguage?: string },
+  }
 
   const rendered = renderCinema({
     initialPath,
@@ -186,6 +190,8 @@ function renderPlayNow(
             },
           ],
           mediaFileId: library.fileId,
+          movie: { id: 'm-9' },
+          ...library.audio,
           qualityTiers: [
             QualityTier.QUALITY_TIER_1080P,
             QualityTier.QUALITY_TIER_720P,
@@ -681,6 +687,60 @@ describe('Play now', () => {
       value: 'm-9',
     })
   })
+
+  it.each([
+    { pick: '', starts: 'Hindi' },
+    { pick: 'te', starts: 'Telugu' },
+  ])(
+    'plays the stored copy in $starts when the viewer picked "$pick" for a Hindi title',
+    async ({ pick, starts }) => {
+      window.localStorage.setItem(
+        AUDIO_LANGUAGE_STORAGE_KEY,
+        JSON.stringify({ 'movie:m-9': pick }),
+      )
+      const tracks = [
+        { label: 'English', language: 'en', enabled: true },
+        { label: 'Telugu', language: 'te', enabled: false },
+        { label: 'Hindi', language: 'hi', enabled: false },
+      ]
+      // Safari's list, empty while the title still downloads with its one audio track.
+      const list = Object.assign(new EventTarget(), { length: 0 })
+      Object.defineProperty(HTMLMediaElement.prototype, 'audioTracks', {
+        configurable: true,
+        get: () => list,
+      })
+      try {
+        const { library } = renderPlayNow('/title/watch/movie/693134', {
+          state: 'ready',
+          url: RELAY_URL,
+        })
+        library.audio = { mainAudioLanguage: 'hi', originalLanguage: 'te' }
+        const relayed = await findVideo()
+        loadVideo(relayed)
+        setPlaying(relayed, true)
+
+        library.fileId = 'f1'
+        await advance(FILE_CHECK_INTERVAL_MS)
+        await waitFor(() =>
+          expect(document.querySelector('main video')).toHaveAttribute(
+            'src',
+            LIBRARY_URL,
+          ),
+        )
+        act(() => {
+          Object.assign(list, tracks, { length: tracks.length })
+          list.dispatchEvent(new Event('addtrack'))
+        })
+        await waitFor(() =>
+          expect(
+            tracks.filter((track) => track.enabled).map((track) => track.label),
+          ).toEqual([starts]),
+        )
+      } finally {
+        Reflect.deleteProperty(HTMLMediaElement.prototype, 'audioTracks')
+      }
+    },
+  )
 
   it('offers the quality menu once the stored copy plays, at the saved cap', async () => {
     window.localStorage.setItem(
