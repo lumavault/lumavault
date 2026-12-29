@@ -99,6 +99,31 @@ describe('planSeasonRefile', () => {
     expect(plan).toEqual({ moves: [], duplicates: [], unclear: false })
   })
 
+  it('touches nothing when the kept file may be misfiled too', () => {
+    // Pilot is one word, so the file named after it is not planned. It sits on the episode the
+    // next file names, and deleting that one would lose the only copy of its episode.
+    const plan = planSeasonRefile(
+      season([
+        null,
+        'show.s01e02.Pilot.mkv',
+        'show.s01e03.The Bicycle Thief.mkv',
+      ]),
+    )
+    expect(plan).toEqual({ moves: [], duplicates: [], unclear: true })
+  })
+
+  it('keeps a hand upload over a misfiled download whatever its name', () => {
+    const episodes = season([
+      null,
+      'my rip of the bicycle thief.mkv',
+      'show.s01e03.The Bicycle Thief.mkv',
+    ])
+    episodes[1]!.file!.fromJob = false
+    const plan = planSeasonRefile(episodes)
+    expect(plan.unclear).toBe(false)
+    expect(plan.duplicates.map(({ from }) => from.episodeNumber)).toEqual([3])
+  })
+
   it('never goes by a one-word title, which can be a release tag', () => {
     const plan = planSeasonRefile(
       season(['show.s01e01.Pilot.mkv', 'show.s01e02.Pilot.mkv']),

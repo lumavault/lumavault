@@ -57,7 +57,7 @@ export async function refileMisnamedEpisodes(
       })),
     )
     if (plan.unclear) {
-      summary.skipped.push(`${seasonLabel}: file names point two ways`)
+      summary.skipped.push(`${seasonLabel}: its file names are unclear`)
       continue
     }
     if (plan.moves.length + plan.duplicates.length === 0) {

@@ -1,4 +1,4 @@
-import { namesOtherEpisode } from '#/lib/addons/index.js'
+import { namesEpisodeOrNoTitle, namesOtherEpisode } from '#/lib/addons/index.js'
 
 /** One episode of a season and the original file stored on it. */
 export interface SeasonEpisode {
@@ -13,7 +13,7 @@ export interface SeasonRefilePlan {
   moves: { from: SeasonEpisode; to: SeasonEpisode }[]
   /** Misfiled files (from) whose own episode (to) keeps a file, so they are second copies. */
   duplicates: { from: SeasonEpisode; to: SeasonEpisode }[]
-  /** True when file names point two ways, so nothing in the season is safe to touch. */
+  /** True when the file names cannot be trusted, so nothing in the season is safe to touch. */
   unclear: boolean
 }
 
@@ -65,6 +65,14 @@ export function planSeasonRefile(season: SeasonEpisode[]): SeasonRefilePlan {
   for (const [from, to] of wants) {
     // A target whose file is itself leaving is free by the time this one arrives.
     if (to.file && !wants.has(to)) {
+      // A kept download whose name gives some other words may be a misfiled file of the same
+      // pack with a title this check could not place, so it proves nothing.
+      if (
+        to.file.fromJob &&
+        !namesEpisodeOrNoTitle(to.file.filename, to.title)
+      ) {
+        return { ...none, unclear: true }
+      }
       plan.duplicates.push({ from, to })
     } else {
       plan.moves.push({ from, to })

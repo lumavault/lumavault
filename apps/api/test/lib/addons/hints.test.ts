@@ -5,6 +5,7 @@ import {
   isPreRelease,
   isUpscaled,
   matchesTitle,
+  namesEpisodeOrNoTitle,
   namesOtherEpisode,
   parseAudioCodec,
   parseContainer,
@@ -374,6 +375,21 @@ describe('matchesTitle', () => {
         'The Matrix',
       ),
     ).toBe(false)
+  })
+})
+
+describe('namesEpisodeOrNoTitle', () => {
+  it.each([
+    ['Show.S01E04.1080p.WEB-DL.mkv', true],
+    ['Show.S01E04.mkv', true],
+    ['show.s01e04.The Incident.1080p.mkv', true],
+    ['show.s01e04.Incident.1080p.mkv', true],
+    ['show.s01e04.Come Fly with Me.1080p.mkv', false],
+    ['show.s01e04.Der Vorfall.1080p.mkv', false],
+    ['Show.S01E04E05.1080p.mkv', false],
+    ['video.mkv', false],
+  ])('%s', (name, expected) => {
+    expect(namesEpisodeOrNoTitle(name, 'The Incident')).toBe(expected)
   })
 })
 

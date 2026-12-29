@@ -464,6 +464,24 @@ export function namesOtherEpisode(
 }
 
 /**
+ * True when what follows the episode marker in a file name is the given episode title, or no
+ * title at all: nothing, or a release word such as 1080p. False for any other words, which may
+ * be a title this check cannot place, and for a name with no single episode marker.
+ */
+export function namesEpisodeOrNoTitle(line: string, title: string): boolean {
+  const after = wordsAfterEpisodeMarker(line)
+  if (!after) {
+    return false
+  }
+  const wanted = titleWords(title)
+  return (
+    after.length === 0 ||
+    AFTER_TITLE_RE.test(after[0] ?? '') ||
+    (wanted.length > 0 && wanted.every((word, i) => after[i] === word))
+  )
+}
+
+/**
  * Classifies a torrent stream as a single episode, season pack, or complete series pack
  * from its torrent title line and file index, without treating a single-episode folder
  * holding a sample clip as a pack.

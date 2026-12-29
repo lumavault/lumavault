@@ -1,7 +1,7 @@
 export { createAddonClient } from './client.js'
 export { isNonPublicAddress } from './address.js'
 export { FALLBACK_LANGUAGE, STORED_CANDIDATE_COUNT } from './constants.js'
-export { namesOtherEpisode } from './hints.js'
+export { namesEpisodeOrNoTitle, namesOtherEpisode } from './hints.js'
 export {
   isHigherPreset,
   isKnownToLack,
