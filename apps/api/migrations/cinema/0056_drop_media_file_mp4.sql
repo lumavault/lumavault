@@ -1,5 +1,6 @@
 -- Dropping the columns would lose track of a stored MP4, so this stops while any file has one.
--- All pending migrations run in one transaction, so stopping changes nothing.
+-- Cinema's pending migrations run in one transaction, so stopping undoes all of them. Other
+-- schemas' migrations may already be saved, so the error says to restore the dump first.
 LOCK TABLE "cinema"."media_files" IN ACCESS EXCLUSIVE MODE;
 --> statement-breakpoint
 DO $$
@@ -8,7 +9,7 @@ DECLARE
 BEGIN
   SELECT count(*) INTO stored FROM "cinema"."media_files" WHERE "object_id" IS NOT NULL;
   IF stored > 0 THEN
-    RAISE EXCEPTION '% media file(s) still store a whole MP4, so nothing was changed. Start the previous version, delete those MP4s with its delete-duplicate-mp4s command, then upgrade again.', stored;
+    RAISE EXCEPTION '% media file(s) still store a whole MP4, so Cinema was not changed. Restore the pre-migration dump and start the previous version. Run its delete-duplicate-mp4s command with --delete, then use the Portal to delete any file whose MP4 it kept. Then upgrade again.', stored;
   END IF;
 END $$;
 --> statement-breakpoint

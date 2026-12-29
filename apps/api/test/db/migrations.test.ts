@@ -566,7 +566,7 @@ describe('whole MP4 columns migration', () => {
   const CLAIMS = 'select * from iam.object_claims order by object_id'
   const FILES = 'select * from cinema.media_files order by filename'
 
-  it('stops with a clear error and changes nothing while a file still has an MP4', async () => {
+  it('stops with a clear error and leaves Cinema unchanged while a file still has an MP4', async () => {
     const legacy = await createEmptyTestDatabase()
     try {
       await migrateBefore(legacy, 'cinema', TAG)
@@ -579,7 +579,7 @@ describe('whole MP4 columns migration', () => {
       const err = await migrateAll(legacy.pool).catch((e: Error) => e)
 
       expect(((err as Error).cause as Error).message).toMatch(
-        /^1 media file\(s\) still store a whole MP4, so nothing was changed\./,
+        /^1 media file\(s\) still store a whole MP4, so Cinema was not changed\./,
       )
       expect(await rows(legacy, COLUMNS)).toEqual([
         { column_name: 'container' },
