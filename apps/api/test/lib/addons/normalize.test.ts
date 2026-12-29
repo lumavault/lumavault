@@ -211,3 +211,44 @@ describe('normalizeStreams pack and release metadata', () => {
     })
   })
 })
+
+describe('normalizeStreams episode titles', () => {
+  const streams = {
+    streams: [
+      {
+        name: 'Torrentio\n1080p',
+        title:
+          'Show Name / Season 1 / Episodes 1-24 [BDRip 1080p]\nshow.name.s01e02.Run for Your Wife.1080p.bluray.x264-GRP.mkv\n👤 18 💾 2.34 GB',
+        infoHash: HASH_A,
+        fileIdx: 1,
+        behaviorHints: {
+          filename:
+            'show.name.s01e02.Run for Your Wife.1080p.bluray.x264-GRP.mkv',
+        },
+      },
+      {
+        name: 'Torrentio\n1080p',
+        title:
+          'Show.Name.S01.1080p.BluRay.x264-OTHER\nshow.name.s01e02.1080p.bluray.x264-other.mkv\n👤 6 💾 2.19 GB',
+        infoHash: HASH_B,
+        fileIdx: 2,
+      },
+    ],
+  }
+
+  it('turns away a pack file named after another episode of the season', () => {
+    const [shifted, untitled] = normalizeStreams(streams, 'Show Name', null, {
+      wanted: 'The Bicycle Thief',
+      others: ['Pilot', 'Run for Your Wife'],
+    })
+
+    expect(shifted?.titleMatch).toBe(false)
+    expect(untitled?.titleMatch).toBe(true)
+  })
+
+  it('keeps every stream when the episode titles are unknown', () => {
+    const candidates = normalizeStreams(streams, 'Show Name', null)
+
+    expect(candidates.map((c) => c.titleMatch)).toEqual([true, true])
+  })
+})

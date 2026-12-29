@@ -266,6 +266,7 @@ describe('getStreams', () => {
         title: 'Breaking Bad',
         season: 1,
         episode: 2,
+        episodeTitles: null,
       },
     )
     expect(candidates).toEqual([
@@ -362,6 +363,7 @@ describe('getStreams', () => {
         title: 'X',
         season: 1,
         episode: 0,
+        episodeTitles: null,
       }),
       'invalid',
     )

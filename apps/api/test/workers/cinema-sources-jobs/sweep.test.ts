@@ -33,6 +33,7 @@ import {
   AddonError,
   type AddonCandidate,
   type AddonClient,
+  type AddonStreamTarget,
 } from '#/lib/addons/index.js'
 import {
   createTmdbClient,
@@ -125,6 +126,8 @@ let onAsk: (() => Promise<void>) | null
 let seriesDown: boolean
 // How many times add-ons were asked, by kind of title.
 let asks: { movie: number; series: number }
+// What add-ons were asked for, in order.
+let asked: AddonStreamTarget[]
 // The air date TMDB gives every episode of the series right now.
 let episodeAirDate: string | null
 // The original language TMDB gives for every movie and every series.
@@ -138,6 +141,7 @@ const fakeAddons: AddonClient = {
   async getStreams(manifestUrl, target) {
     await onAsk?.()
     asks[target.kind] += 1
+    asked.push(target)
     if (seriesDown && target.kind === 'series') {
       throw new AddonError('unavailable', 'down')
     }
@@ -270,6 +274,7 @@ beforeEach(async () => {
   onAsk = null
   seriesDown = false
   asks = { movie: 0, series: 0 }
+  asked = []
   episodeAirDate = null
   movieLanguage = 'ja'
   seriesLanguage = 'en'
@@ -404,6 +409,24 @@ describe('chooseCandidatesForQueuedJobs', () => {
     const row = await readJob(job.id)
     expect(row.candidates!.map((c) => c.streamTitle)).toEqual(['english'])
     expect(row.originalLanguage).toBe('en')
+  })
+
+  it('asks for an episode with its title and those of the rest of its season', async () => {
+    await queue({
+      kind: 'episode',
+      tmdbSeriesId: SERIES_TMDB_ID,
+      seasonNumber: 1,
+      episodeNumber: 2,
+    })
+
+    await chooseCandidatesForQueuedJobs(ctx)
+
+    expect(asked[0]).toMatchObject({
+      kind: 'series',
+      season: 1,
+      episode: 2,
+      episodeTitles: { wanted: 'Episode 2', others: ['Episode 1'] },
+    })
   })
 
   it('puts both languages ahead of 4K for an episode but not for a movie', async () => {

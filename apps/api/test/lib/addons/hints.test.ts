@@ -5,6 +5,7 @@ import {
   isPreRelease,
   isUpscaled,
   matchesTitle,
+  namesOtherEpisode,
   parseAudioCodec,
   parseContainer,
   parseLanguages,
@@ -372,6 +373,107 @@ describe('matchesTitle', () => {
         ['The.Matrix.1999.1080p/The.Matrix.Reloaded.2003.1080p.mkv'],
         'The Matrix',
       ),
+    ).toBe(false)
+  })
+})
+
+describe('namesOtherEpisode', () => {
+  // The first season of a show whose disc release moves the sixth aired episode to second.
+  const titles = {
+    wanted: 'The Bicycle Thief',
+    others: [
+      'Pilot',
+      'Come Fly with Me',
+      'The Incident',
+      'Coal Digger',
+      'Run for Your Wife',
+    ],
+  }
+
+  it('flags a pack file numbered in disc order', () => {
+    expect(
+      namesOtherEpisode(
+        ['show.name.s01e02.Run for Your Wife.1080p.bluray.x264-GRP.mkv'],
+        titles,
+      ),
+    ).toBe(true)
+    expect(
+      namesOtherEpisode(['Show Name S01/02 - Run for Your Wife.mkv'], titles),
+    ).toBe(true)
+    expect(namesOtherEpisode(['Show.Name.1x02.Coal.Digger.720p'], titles)).toBe(
+      true,
+    )
+  })
+
+  it('reads a title with or without its leading article', () => {
+    expect(
+      namesOtherEpisode(['Show.Name.S01E02.Incident.1080p.WEB.mkv'], titles),
+    ).toBe(true)
+    expect(
+      namesOtherEpisode(['Show.Name.S01E02.Bicycle.Thief.1080p.mkv'], titles),
+    ).toBe(false)
+  })
+
+  it('passes a file named after the wanted episode, on any line', () => {
+    expect(
+      namesOtherEpisode(
+        ['Show.Name.S01E02.The.Bicycle.Thief.1080p.WEB-DL.mkv'],
+        titles,
+      ),
+    ).toBe(false)
+    expect(
+      namesOtherEpisode(
+        [
+          'Show.Name.S01E02.The.Bicycle.Thief.mkv',
+          'Show.Name.S01E06.Run.for.Your.Wife.mkv',
+        ],
+        titles,
+      ),
+    ).toBe(false)
+  })
+
+  it('passes a file with no episode title, or a translated one', () => {
+    expect(
+      namesOtherEpisode(['show.name.s01e02.1080p.bluray.x264-grp.mkv'], titles),
+    ).toBe(false)
+    expect(namesOtherEpisode(['Show Name S01E02 Mélo-Vélo.mkv'], titles)).toBe(
+      false,
+    )
+    expect(
+      namesOtherEpisode(['Show.Name.S01.1080p.BluRay.x264-GRP'], titles),
+    ).toBe(false)
+  })
+
+  it('only reads a title right after the episode marker', () => {
+    expect(
+      namesOtherEpisode(['Pilot.Season.S01E02.1080p.WEB.x264-GRP.mkv'], titles),
+    ).toBe(false)
+    expect(
+      namesOtherEpisode(['Show.Name.S01E02.1080p.Coal.Digger.mkv'], titles),
+    ).toBe(false)
+  })
+
+  it('passes a file that holds several episodes', () => {
+    expect(
+      namesOtherEpisode(['Show.Name.S01E01-E02.Pilot.1080p.mkv'], titles),
+    ).toBe(false)
+    expect(
+      namesOtherEpisode(['Show.Name.S01E01E02.Pilot.1080p.mkv'], titles),
+    ).toBe(false)
+  })
+
+  it('ignores a title that opens the wanted one or is a release word', () => {
+    expect(
+      namesOtherEpisode(['Show.Name.S11E18.Finale.1080p.mkv'], {
+        wanted: 'Finale Part 2',
+        others: ['Finale'],
+      }),
+    ).toBe(false)
+    expect(
+      namesOtherEpisode(['Show.Name.S01E05.PROPER.1080p.WEB.mkv'], {
+        wanted: 'Home',
+        others: ['Proper'],
+      }),
     ).toBe(false)
   })
 })

@@ -18,6 +18,7 @@ export type {
   AddonClientOptions,
   AddonContainer,
   AddonEpisode,
+  AddonEpisodeTitles,
   AddonErrorReason,
   AddonHdr,
   AddonManifest,

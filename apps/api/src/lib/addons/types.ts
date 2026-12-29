@@ -44,7 +44,15 @@ export type AddonStreamTarget =
       title: string
       season: number
       episode: number
+      /** From TMDB, to turn away a file named after another episode. Null when unknown. */
+      episodeTitles: AddonEpisodeTitles | null
     }
+
+/** The requested episode's title and the titles of the other episodes in its season. */
+export interface AddonEpisodeTitles {
+  wanted: string
+  others: string[]
+}
 
 /** One series episode as Cinemeta numbers it. */
 export interface AddonEpisode {
@@ -112,7 +120,10 @@ export interface AddonCandidate {
   languages: string[]
   /** Marked Multi Audio or Dual Audio, with more audio tracks than the flags may show. */
   multiAudio: boolean
-  /** Whether the stream names the requested title. False for another film in a pack. */
+  /**
+   * Whether the stream names the requested title. False for another film in a pack, and for
+   * a file named after another episode of the season.
+   */
   titleMatch: boolean
   videoCodec: AddonVideoCodec | null
   audioCodec: AddonAudioCodec | null

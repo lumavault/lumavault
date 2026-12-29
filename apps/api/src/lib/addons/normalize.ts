@@ -13,6 +13,7 @@ import {
   isPreRelease,
   isUpscaled,
   matchesTitle,
+  namesOtherEpisode,
   parseAudioCodec,
   parseContainer,
   parseHdr,
@@ -38,6 +39,7 @@ import {
   type AddonCandidate,
   type AddonCandidateSource,
   type AddonEpisode,
+  type AddonEpisodeTitles,
   type AddonManifest,
   type AddonMediaKind,
   type AddonSizeScope,
@@ -93,12 +95,14 @@ export function normalizeManifest(body: unknown): AddonManifest {
 /**
  * Turns a stream list into candidates, silently skipping streams that cannot be used. The
  * title is the requested movie or series name, checked against each stream's name, and the
- * year is a movie's release year, or null for a series.
+ * year is a movie's release year, or null for a series. With an episode's titles, a stream
+ * whose file is named after another episode of the season does not match.
  */
 export function normalizeStreams(
   body: unknown,
   title: string,
   year: number | null,
+  episodeTitles: AddonEpisodeTitles | null = null,
 ): AddonCandidate[] {
   const envelope = parseOrInvalid(streamsEnvelopeSchema, body)
   const candidates: AddonCandidate[] = []
@@ -107,7 +111,7 @@ export function normalizeStreams(
     if (!parsed.success) {
       continue
     }
-    const candidate = toCandidate(parsed.data, title, year)
+    const candidate = toCandidate(parsed.data, title, year, episodeTitles)
     if (candidate) {
       candidates.push(candidate)
     }
@@ -138,6 +142,7 @@ function toCandidate(
   stream: StreamPayload,
   title: string,
   year: number | null,
+  episodeTitles: AddonEpisodeTitles | null,
 ): AddonCandidate | null {
   const source = toSource(stream)
   if (!source) {
@@ -194,7 +199,15 @@ function toCandidate(
     is3d: is3d(hints),
     languages: parseLanguages(hints, title),
     multiAudio: isMultiAudio(hints),
-    titleMatch: matchesTitle(titleLines, title, year),
+    titleMatch:
+      matchesTitle(titleLines, title, year) &&
+      !(
+        episodeTitles &&
+        namesOtherEpisode(
+          filename ? [filename, ...bodyLines] : bodyLines,
+          episodeTitles,
+        )
+      ),
     videoCodec,
     audioCodec: parseAudioCodec(text),
     container: parseContainer(label, filename),
