@@ -4,7 +4,7 @@ import {
   cinemaMediaFiles,
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
-import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -53,15 +53,11 @@ describe('getSeriesByTmdbIds', () => {
         },
       ])
       .returning()
-    await database.db
-      .insert(iamObjectClaims)
-      .values({ objectId: 'obj-one', app: 'cinema', bytes: 1n })
-    await database.db.insert(cinemaMediaFiles).values({
-      objectId: 'obj-one',
-      filename: 'one.mp4',
-      episodeId: episodes[0]!.id,
-      container: 'mp4',
-    })
+    const [file] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({ filename: 'one.mp4', episodeId: episodes[0]!.id })
+      .returning()
+    await addHlsVideo(database, file!.id)
 
     const found = await getSeriesByTmdbIds(
       database.db,

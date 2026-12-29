@@ -3,7 +3,6 @@ import { noRowsOnBadUuid } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import {
   cinemaAudioTracks,
-  cinemaMediaFiles,
   cinemaObjectLayouts,
   cinemaSubtitleTracks,
   cinemaVideoVariants,
@@ -15,15 +14,13 @@ import { unionAll, type AnyPgColumn } from 'drizzle-orm/pg-core'
 import type { StoredMediaFileObject } from './types.js'
 
 /**
- * Every Storage Gateway object a media file owns, one row each: the stored MP4 when it has one,
- * every video variant, every audio rendition and its AAC fallback, and every subtitle. Columns
- * are mediaFileId, objectId, and isVideo, true for the MP4 and the video variants. Join it to
- * object claims to size a file, so sizes and eviction count the same objects. Column aliases
- * are unique because Drizzle writes them unqualified, so a name shared with a joined table
- * would be ambiguous.
+ * Every Storage Gateway object a media file owns, one row each: every video variant, every
+ * audio rendition and its AAC fallback, and every subtitle. Columns are mediaFileId, objectId,
+ * and isVideo, true for the video variants. Join it to object claims to size a file, so sizes
+ * and eviction count the same objects. Column aliases are unique because Drizzle writes them
+ * unqualified, so a name shared with a joined table would be ambiguous.
  */
 export function mediaFileObjects(db: DbOrTx) {
-  const f = cinemaMediaFiles
   const a = cinemaAudioTracks
   const objects = (
     mediaFileId: AnyPgColumn,
@@ -35,10 +32,6 @@ export function mediaFileObjects(db: DbOrTx) {
     isVideo: sql<boolean>`${sql.raw(String(isVideo))}`.as('owned_is_video'),
   })
   return unionAll(
-    db
-      .select(objects(f.id, f.objectId, true))
-      .from(f)
-      .where(isNotNull(f.objectId)),
     db
       .select(
         objects(
@@ -84,9 +77,8 @@ export async function listMediaFileObjectIds(
 
 /**
  * Every object one media file owns with its claimed size, which eviction sizes the file by, or
- * null once released. Video variants come first, oldest first, so the original leads, then the
- * whole MP4, then each audio track followed by its fallback, then subtitles. Empty for a missing
- * file or a bad ID.
+ * null once released. Video variants come first, oldest first, so the original leads, then each
+ * audio track followed by its fallback, then subtitles. Empty for a missing file or a bad ID.
  */
 export async function listStoredMediaFileObjects(
   db: DbOrTx,

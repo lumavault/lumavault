@@ -28,12 +28,10 @@ import { getPlayableMovieIdsByTmdbIds } from '#/data/cinema/movie/get-movie.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { user } from '#/db/schemas/auth.js'
 import {
-  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
-  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import {
   cinemaDownloadJobs,
@@ -44,7 +42,6 @@ import { createTmdbClient } from '#/lib/tmdb/index.js'
 import { CINEMA_HLS_PATH, RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
-import { claimObject } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -209,27 +206,34 @@ function startServing(task: DownloadTask): Promise<unknown> {
   })
 }
 
-// Uploads a file and finishes the job, as the downloader does once the download is done.
+// Uploads an HLS video and its audio and finishes the job, as the downloader does once the download is done.
 async function finish(task: DownloadTask): Promise<string> {
   const client = sourcesClient(admin.headers)
   const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
-  const prepared = await sdk.prepareUpload(mp4Bytes())
-  const { uploadTicket } = await client.prepareDownloadUpload({
-    jobId: task.jobId,
-    leaseToken: task.leaseToken,
-    sizeBytes: 64n,
-    manifestHash: prepared.manifestHash,
-  })
-  const uploaded = await sdk.upload(prepared, {
-    namespace: Namespace.CINEMA,
-    filename: 'download.mp4',
-    mimeType: 'video/mp4',
-    ticket: uploadTicket,
-  })
+  const store = async () => {
+    const prepared = await sdk.prepareUpload(mp4Bytes())
+    const { uploadTicket } = await client.prepareDownloadUpload({
+      jobId: task.jobId,
+      leaseToken: task.leaseToken,
+      sizeBytes: 64n,
+      manifestHash: prepared.manifestHash,
+    })
+    const uploaded = await sdk.upload(prepared, {
+      namespace: Namespace.CINEMA,
+      filename: 'download.mp4',
+      mimeType: 'video/mp4',
+      ticket: uploadTicket,
+    })
+    return uploaded.id
+  }
   const { mediaFileId } = await client.finishDownloadJob({
     jobId: task.jobId,
     leaseToken: task.leaseToken,
-    objectId: uploaded.id,
+    filename: 'download.mp4',
+    hlsVideoObjectId: await store(),
+    audioTracks: [
+      { streamIndex: 1, codec: 'aac', channels: 2, objectId: await store() },
+    ],
     quality: {
       height: 1080,
       videoCodec: VideoCodec.H264,
@@ -238,22 +242,6 @@ async function finish(task: DownloadTask): Promise<string> {
     },
   })
   return mediaFileId
-}
-
-// Gives a finished file the video variant and stored audio track GetPlayback needs.
-async function addHlsCopies(mediaFileId: string): Promise<void> {
-  await database.db.insert(cinemaVideoVariants).values({
-    mediaFileId,
-    objectId: await claimObject(database, 64n),
-  })
-  await database.db.insert(cinemaAudioTracks).values({
-    mediaFileId,
-    streamIndex: 1,
-    codec: 'aac',
-    channels: 2,
-    isDefault: true,
-    objectId: await claimObject(database, 64n),
-  })
 }
 
 // Stores a WebVTT track on the Gateway and attaches it, as the downloader does after finishing.
@@ -670,7 +658,6 @@ describe('a served title with no file yet', () => {
     const task = await claimAndWin()
     await startServing(task)
     const mediaFileId = await finish(task)
-    await addHlsCopies(mediaFileId)
     const { libraryTarget } = await relayPlayback(viewer)
 
     const playback = await cinemaClient(viewer.headers).getPlayback({

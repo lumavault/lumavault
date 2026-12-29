@@ -123,11 +123,9 @@ async function claim(objectId: string, bytes: number) {
 
 // A media file with one video variant and one stored audio track per given object.
 async function insertTitle(videoObjectId: string, audioObjectIds: string[]) {
-  const mp4ObjectId = `obj-mp4-${randomUUID()}`
-  await claim(mp4ObjectId, 1)
   const [file] = await database.db
     .insert(cinemaMediaFiles)
-    .values({ objectId: mp4ObjectId, filename: 'movie.mp4', container: 'mp4' })
+    .values({ filename: 'movie.mp4' })
     .returning()
   await database.db
     .insert(cinemaVideoVariants)
@@ -863,15 +861,9 @@ describe('Cinema HLS playlists', () => {
       (await app.request(path(sign('not-a-uuid', ANY_PLAYER).url))).status,
     ).toBe(404)
 
-    const mp4ObjectId = `obj-mp4-${randomUUID()}`
-    await claim(mp4ObjectId, 1)
     const [file] = await database.db
       .insert(cinemaMediaFiles)
-      .values({
-        objectId: mp4ObjectId,
-        filename: 'movie.mp4',
-        container: 'mp4',
-      })
+      .values({ filename: 'movie.mp4' })
       .returning()
     expect(
       (await app.request(path(sign(file!.id, ANY_PLAYER).url))).status,

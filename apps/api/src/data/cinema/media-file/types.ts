@@ -18,7 +18,6 @@ export type MediaFileKindValue = MediaFileRow['kind']
 
 /** A quality copy kind, as failed_copy_kinds stores it. */
 export type CopyKindValue = CopyKind
-export type MediaContainerValue = MediaFileRow['container']
 
 /** Probed quality of a downloaded copy. Hand uploads have none. */
 export type MediaFileQuality = {
@@ -40,9 +39,7 @@ export type StoredCopyQuality = Pick<
  */
 export type NewMediaFile = Pick<
   typeof cinemaMediaFiles.$inferInsert,
-  | 'objectId'
   | 'filename'
-  | 'container'
   | 'addedAt'
   | 'conversionRuleVersion'
   | 'backfillState'
@@ -92,7 +89,7 @@ export type LinkMediaFileResult =
 export type MediaFileTarget =
   { kind: 'movie'; id: string } | { kind: 'episode'; id: string }
 
-/** An original media file whose MP4 or a video variant still has an active claim. */
+/** An original media file with a video variant whose claim is active. */
 export interface PlayableOriginalFile {
   file: MediaFileRow
 }
@@ -181,8 +178,8 @@ export interface CopyPlanMediaFile {
 }
 
 /**
- * One object a media file owns. At most one of variant, audio and subtitle is set, and none for
- * the whole MP4. An AAC fallback carries the audio track it stands in for.
+ * One object a media file owns: exactly one of variant, audio and subtitle is set. An AAC
+ * fallback carries the audio track it stands in for.
  */
 export interface StoredMediaFileObject {
   /** Null once released, as after a delete that stopped half way. */

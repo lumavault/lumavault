@@ -9,7 +9,7 @@ import {
   cinemaMovies,
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
-import { and, asc, desc, eq, inArray, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 
 import type { AudioTrackRow, StoredAudioTrack } from './types.js'
 
@@ -118,21 +118,4 @@ export async function listStoredAudioTracks(
       track,
     })),
   ]
-}
-
-/** An audio track row by its rendition or AAC fallback object ID, or null when unattached. */
-export async function getAudioTrackByObjectId(
-  db: DbOrTx,
-  objectId: string,
-): Promise<AudioTrackRow | null> {
-  const [row] = await db
-    .select()
-    .from(cinemaAudioTracks)
-    .where(
-      or(
-        eq(cinemaAudioTracks.objectId, objectId),
-        eq(cinemaAudioTracks.aacFallbackObjectId, objectId),
-      ),
-    )
-  return row ?? null
 }

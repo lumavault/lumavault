@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { createSource } from '#/data/cinema/source/create-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
 import { makeTitlesDue } from '#/data/cinema/title-availability/update-title-availability.js'
@@ -31,6 +30,7 @@ import {
   CINEMA_SOURCES_TITLE_AVAILABILITY_WORKER_ID,
   formatTitleAvailabilitySummary,
 } from '#/workers/cinema-sources-title-availability/index.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import { createTestContext, signUp } from '#test/support/context.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -272,16 +272,11 @@ describe('checkTitleAvailability', () => {
         { tmdbId: 21, title: 'Evicted' },
       ])
       .returning()
-    const objectId = `obj-${randomUUID()}`
-    await ctx.db
-      .insert(iamObjectClaims)
-      .values({ objectId, app: 'cinema', bytes: 1n })
-    await ctx.db.insert(cinemaMediaFiles).values({
-      objectId,
-      filename: 'video.mp4',
-      container: 'mp4',
-      movieId: kept!.id,
-    })
+    const [file] = await ctx.db
+      .insert(cinemaMediaFiles)
+      .values({ filename: 'video.mp4', movieId: kept!.id })
+      .returning()
+    await addHlsVideo(ctx, file!.id)
     expect(evicted).toBeDefined()
     await addTitles([
       { kind: 'movie', tmdbId: 20 },

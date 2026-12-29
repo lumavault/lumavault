@@ -8,7 +8,7 @@ import {
   cinemaEvictions,
   cinemaPlaybackEvents,
 } from '#/db/schemas/cinema/storage.js'
-import { iamInstanceSettings, iamObjectClaims } from '#/db/schemas/iam.js'
+import { iamInstanceSettings } from '#/db/schemas/iam.js'
 import {
   createEmptyTestDatabase,
   createTestDatabase,
@@ -56,13 +56,9 @@ async function createMovie() {
 }
 
 async function createMediaFile(movieId: string) {
-  const objectId = `obj-${randomUUID()}`
-  await database.db
-    .insert(iamObjectClaims)
-    .values({ objectId, app: 'cinema', bytes: 1024n })
   const [file] = await database.db
     .insert(cinemaMediaFiles)
-    .values({ objectId, filename: 'Arrival.mp4', movieId, container: 'mp4' })
+    .values({ filename: 'Arrival.mp4', movieId })
     .returning()
   return file!
 }

@@ -18,6 +18,7 @@ import {
   MISSING_AUDIO_ACTIVE_CAP,
   upgradeLowCopies,
 } from '#/workers/cinema-sources-upgrade/index.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import { cinemaSeed } from '#test/support/cinema.js'
 import { createTestContext } from '#test/support/context.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
@@ -98,9 +99,7 @@ async function addEpisode(
   const [file] = await ctx.db
     .insert(cinemaMediaFiles)
     .values({
-      objectId: await seed.claimObject(),
       filename: 'video.mp4',
-      container: 'mp4',
       episodeId: episode.id,
       addedAt: ago(options.addedDaysAgo ?? 1),
       upgradeCheckedAt: options.checkedAt ?? null,
@@ -110,6 +109,7 @@ async function addEpisode(
       matchedPreset: options.preset ?? '1080p',
     })
     .returning()
+  await addHlsVideo(ctx, file!.id)
   await createAudioTracks(
     ctx.db,
     file!.id,

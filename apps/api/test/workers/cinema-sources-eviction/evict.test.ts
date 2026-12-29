@@ -34,6 +34,7 @@ import {
   evictColdFiles,
 } from '#/workers/cinema-sources-eviction/index.js'
 import { auditDuring } from '#test/support/audit.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import { createTestContext } from '#test/support/context.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { asc, eq } from 'drizzle-orm'
@@ -63,20 +64,15 @@ async function addFile(
     | { tmdbSeriesId: number; seasonNumber: number; episodeNumber: number },
   daysAgo: number,
 ): Promise<string> {
-  const objectId = `obj-${randomUUID()}`
-  await ctx.db
-    .insert(iamObjectClaims)
-    .values({ objectId, app: 'cinema', bytes: FILE_BYTES })
   const [file] = await ctx.db
     .insert(cinemaMediaFiles)
     .values({
-      objectId,
       filename: 'video.mp4',
-      container: 'mp4',
       addedAt: ago(daysAgo * DAY_MS),
       ...target,
     })
     .returning()
+  await addHlsVideo(ctx, file!.id, FILE_BYTES)
   await ctx.db.insert(cinemaDownloadJobs).values({
     ...job,
     displayTitle: 'Title',

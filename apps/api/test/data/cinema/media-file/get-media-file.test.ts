@@ -88,15 +88,15 @@ describe('media file sizes', () => {
 
   it('leaves released objects out of file and series sizes alike', async () => {
     const { series, episode } = await addEpisode(database, 6, 1)
-    const { mediaFileId, mp4 } = await addFileWithObjects(database, {
+    const { mediaFileId, fallback } = await addFileWithObjects(database, {
       episodeId: episode.id,
     })
-    await releaseObject(database, mp4)
+    await releaseObject(database, fallback)
 
     const file = await getMediaFileById(database.db, mediaFileId)
     const summary = await getPlayableSeriesById(database.db, series.id, userId)
 
-    expect(file?.sizeBytes).toBe(OBJECTS_TOTAL_BYTES - 1000n)
+    expect(file?.sizeBytes).toBe(OBJECTS_TOTAL_BYTES - 100n)
     expect(summary?.totalSizeBytes).toBe(file?.sizeBytes)
   })
 })

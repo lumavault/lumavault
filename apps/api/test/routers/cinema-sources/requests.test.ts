@@ -64,6 +64,7 @@ import {
   type ModuleContext,
 } from '#/server/modules.js'
 import { liveDownloadStats } from '#/services/cinema-sources/index.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -313,17 +314,11 @@ async function requesters(): Promise<Record<string, string>> {
 }
 
 async function addFile(target: { movieId?: string; episodeId?: string }) {
-  const objectId = `obj-${randomUUID()}`
-  await ctx.db
-    .insert(iamObjectClaims)
-    .values({ objectId, app: 'cinema', bytes: 1024n })
-  await ctx.db.insert(cinemaMediaFiles).values({
-    objectId,
-    filename: 'video.mp4',
-    container: 'mp4',
-    movieId: target.movieId ?? null,
-    episodeId: target.episodeId ?? null,
-  })
+  const [file] = await ctx.db
+    .insert(cinemaMediaFiles)
+    .values({ filename: 'video.mp4', ...target })
+    .returning()
+  await addHlsVideo(ctx, file!.id, 1024n)
 }
 
 async function addMovieToLibrary(): Promise<void> {

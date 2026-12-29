@@ -106,17 +106,6 @@ export async function getMediaFileById(
   return row ?? null
 }
 
-/** A media file by its Storage Gateway object ID, with size and match details. */
-export async function getMediaFileByObjectId(
-  db: DbOrTx,
-  objectId: string,
-): Promise<MediaFileDetails | null> {
-  const [row] = await selectMediaFiles(db).where(
-    eq(cinemaMediaFiles.objectId, objectId),
-  )
-  return row ?? null
-}
-
 /**
  * A page of library media files ordered by added_at then ID, optionally filtered by match
  * status, series, search text, and whether the matcher's next try is due by dueAt.
@@ -168,16 +157,6 @@ export async function getMediaFilePage(
 
 const variantClaim = alias(iamObjectClaims, 'media_file_variant_claim')
 
-// Whether the joined file's MP4 still has an active claim.
-function hasActiveMp4(db: DbOrTx): SQL<boolean> {
-  return sql<boolean>`${exists(
-    db
-      .select({ one: sql`1` })
-      .from(iamObjectClaims)
-      .where(activeClaimOn(iamObjectClaims, cinemaMediaFiles.objectId)),
-  )}`
-}
-
 // Whether one of the joined file's video variants still has an active claim.
 function hasActiveVariant(db: DbOrTx): SQL<boolean> {
   return sql<boolean>`${exists(
@@ -203,7 +182,6 @@ async function lookupOriginalForTarget(
     .select({
       targetId: targetTable.id,
       file: cinemaMediaFiles,
-      hasMp4: hasActiveMp4(db),
       hasVariant: hasActiveVariant(db),
     })
     .from(targetTable)
@@ -221,8 +199,7 @@ async function lookupOriginalForTarget(
   if (!row) {
     return { status: 'missing_target' }
   }
-  // A file stored only as HLS pieces plays from its variant like one with an MP4.
-  if (!row.file || !(row.hasMp4 || row.hasVariant)) {
+  if (!row.file || !row.hasVariant) {
     return { status: 'no_file' }
   }
   return {
@@ -231,7 +208,7 @@ async function lookupOriginalForTarget(
   }
 }
 
-/** Resolves a movie or episode and its original media file with an active MP4 or video variant. */
+/** Resolves a movie or episode and its original media file with an active video variant. */
 export function getOriginalMediaFileByTarget(
   db: DbOrTx,
   target: MediaFileTarget,

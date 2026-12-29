@@ -124,7 +124,6 @@ async function addFile(
     .insert(cinemaMediaFiles)
     .values({
       filename: 'video.mp4',
-      container: 'mp4',
       height: 1080,
       videoCodec: options.codec ?? 'h264',
       durationMs: DURATION_MS,

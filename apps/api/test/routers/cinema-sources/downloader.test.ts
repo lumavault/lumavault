@@ -339,6 +339,45 @@ async function store(task: DownloadTask, bytes = mp4Bytes()): Promise<string> {
   return uploaded.id
 }
 
+// A distinct MP4 for each HLS piece of a file.
+function mp4Copy(n: number): Uint8Array {
+  const bytes = mp4Bytes()
+  bytes[bytes.length - 1] = n
+  return bytes
+}
+
+// Uploads a file as its HLS video and one audio track per language tag, and returns the fields
+// a finish names them by.
+async function storeFile(task: DownloadTask, languages = ['']) {
+  const hlsVideoObjectId = await store(task)
+  const tracks = []
+  for (const track of audioTracks(languages)) {
+    const objectId = await store(task, mp4Copy(track.streamIndex))
+    tracks.push({ ...track, objectId })
+  }
+  return { filename: 'download.mp4', hlsVideoObjectId, audioTracks: tracks }
+}
+
+// Adds the test movie with a file a Super-Admin added by hand, which has no matched preset.
+async function addHandUpload() {
+  const [movie] = await ctx.db
+    .insert(cinemaMovies)
+    .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
+    .returning()
+  const [file] = await ctx.db
+    .insert(cinemaMediaFiles)
+    .values({ filename: 'old.mp4', movieId: movie!.id })
+    .returning()
+  const objectId = `obj-existing-${Date.now()}`
+  await ctx.db
+    .insert(iamObjectClaims)
+    .values({ objectId, app: 'cinema', bytes: 10n })
+  await ctx.db
+    .insert(cinemaVideoVariants)
+    .values({ mediaFileId: file!.id, objectId })
+  return file!
+}
+
 // A distinct MP4 for a quality copy.
 function copyBytes(n: number): Uint8Array {
   const bytes = mp4Bytes()
@@ -484,11 +523,11 @@ describe('a fake downloader working a job', () => {
     expect(progress.cancelled).toBe(false)
     expect(progress.leaseExpiresAt).toBeDefined()
 
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     const { mediaFileId } = await client.finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
 
@@ -498,13 +537,18 @@ describe('a fake downloader working a job', () => {
       .select()
       .from(cinemaMediaFiles)
       .where(eq(cinemaMediaFiles.id, mediaFileId))
-    expect(file?.objectId).toBe(objectId)
     expect(file?.movieId).toBe(playable.get(MOVIE_TMDB_ID))
+
+    const variants = await ctx.db
+      .select()
+      .from(cinemaVideoVariants)
+      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
+    expect(variants.map((v) => v.objectId)).toEqual([upload.hlsVideoObjectId])
 
     const [claimRow] = await ctx.db
       .select()
       .from(iamObjectClaims)
-      .where(eq(iamObjectClaims.objectId, objectId))
+      .where(eq(iamObjectClaims.objectId, upload.hlsVideoObjectId))
     expect(claimRow).toMatchObject({
       app: 'cinema',
       householdId: null,
@@ -520,7 +564,7 @@ describe('a fake downloader working a job', () => {
     const again = await client.finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
     expect(again.mediaFileId).toBe(mediaFileId)
@@ -529,13 +573,13 @@ describe('a fake downloader working a job', () => {
   it('adds a requested episode linked to its series', async () => {
     const jobId = await queueJob({ episode: [1, 2] })
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     const { mediaFileId } = await sourcesClient(
       admin.headers,
     ).finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
 
@@ -551,36 +595,20 @@ describe('a fake downloader working a job', () => {
   })
 
   it('releases the new object and ends ready when the title already has a file', async () => {
-    const [movie] = await ctx.db
-      .insert(cinemaMovies)
-      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
-      .returning()
-    const existingObject = `obj-existing-${Date.now()}`
-    await ctx.db
-      .insert(iamObjectClaims)
-      .values({ objectId: existingObject, app: 'cinema', bytes: 10n })
-    const [existing] = await ctx.db
-      .insert(cinemaMediaFiles)
-      .values({
-        objectId: existingObject,
-        filename: 'old.mp4',
-        container: 'mp4',
-        movieId: movie!.id,
-      })
-      .returning()
+    const existing = await addHandUpload()
 
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     const res = await sourcesClient(admin.headers).finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
 
-    expect(res.mediaFileId).toBe(existing!.id)
-    expect(await ctx.gateway.stat(objectId)).toBeNull()
+    expect(res.mediaFileId).toBe(existing.id)
+    expect(await ctx.gateway.stat(upload.hlsVideoObjectId)).toBeNull()
     // A hand upload never counts as downloaded, so the job keeps no file link.
     expect(await jobRow(jobId)).toMatchObject({
       status: 'ready',
@@ -591,7 +619,7 @@ describe('a fake downloader working a job', () => {
   it('refuses and removes an object committed 37 hours ago', async () => {
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     const stat = ctx.gateway.stat.bind(ctx.gateway)
     const spy = vi.spyOn(ctx.gateway, 'stat').mockImplementation(async (id) => {
       const stored = await stat(id)
@@ -608,7 +636,7 @@ describe('a fake downloader working a job', () => {
           sourcesClient(admin.headers).finishDownloadJob({
             jobId,
             leaseToken: task.leaseToken,
-            objectId,
+            ...upload,
             quality: storedQuality(),
           }),
         ),
@@ -616,39 +644,34 @@ describe('a fake downloader working a job', () => {
     } finally {
       spy.mockRestore()
     }
-    expect(await ctx.gateway.stat(objectId)).toBeNull()
+    expect(await ctx.gateway.stat(upload.hlsVideoObjectId)).toBeNull()
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
 
-  it('refuses a file that is not MP4 or MOV and removes it', async () => {
+  it('refuses an HLS video that is not an MP4 and removes it', async () => {
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task, new Uint8Array(64).fill(7))
+    const upload = {
+      ...(await storeFile(task)),
+      hlsVideoObjectId: await store(task, new Uint8Array(64).fill(7)),
+    }
     expect(
       await codeOf(
         sourcesClient(admin.headers).finishDownloadJob({
           jobId,
           leaseToken: task.leaseToken,
-          objectId,
+          ...upload,
           quality: storedQuality(),
         }),
       ),
     ).toBe(Code.InvalidArgument)
-    expect(await ctx.gateway.stat(objectId)).toBeNull()
+    expect(await ctx.gateway.stat(upload.hlsVideoObjectId)).toBeNull()
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
 
-  // Distinct MP4 starts, so each HLS copy is its own object.
-  function mp4Copy(n: number): Uint8Array {
-    const bytes = mp4Bytes()
-    bytes[bytes.length - 1] = n
-    return bytes
-  }
-
-  it('stores a multi-audio file with its HLS copies, so the player can switch languages', async () => {
+  it('stores a multi-audio file with its HLS pieces, so the player can switch languages', async () => {
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
     const hlsVideoObjectId = await store(task, mp4Copy(1))
     const hindi = await store(task, mp4Copy(2))
     const tamil = await store(task, mp4Copy(3))
@@ -659,7 +682,7 @@ describe('a fake downloader working a job', () => {
     ).finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
-      objectId,
+      filename: 'multi.mp4',
       quality: storedQuality(),
       hlsVideoObjectId,
       audioTracks: [
@@ -708,13 +731,7 @@ describe('a fake downloader working a job', () => {
       ['eac3', hindi, hindiFallback],
       ['aac', tamil, null],
     ])
-    for (const id of [
-      objectId,
-      hlsVideoObjectId,
-      hindi,
-      tamil,
-      hindiFallback,
-    ]) {
+    for (const id of [hlsVideoObjectId, hindi, tamil, hindiFallback]) {
       expect(claims.find((row) => row.objectId === id)).toMatchObject({
         app: 'cinema',
         uploadedBy: null,
@@ -740,68 +757,7 @@ describe('a fake downloader working a job', () => {
     ])
   })
 
-  it('stores a single-track file with its HLS copies as a variant', async () => {
-    const jobId = await queueJob({})
-    const task = await claim()
-    const objectId = await store(task)
-    const hlsVideoObjectId = await store(task, mp4Copy(1))
-    const english = await store(task, mp4Copy(2))
-    const { mediaFileId } = await sourcesClient(
-      admin.headers,
-    ).finishDownloadJob({
-      jobId,
-      leaseToken: task.leaseToken,
-      objectId,
-      quality: storedQuality(),
-      hlsVideoObjectId,
-      audioTracks: [
-        {
-          streamIndex: 1,
-          language: 'en',
-          codec: 'aac',
-          channels: 2,
-          isDefault: true,
-          objectId: english,
-        },
-      ],
-    })
-
-    const variants = await ctx.db
-      .select()
-      .from(cinemaVideoVariants)
-      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
-    expect(variants.map((v) => v.objectId)).toEqual([hlsVideoObjectId])
-  })
-
-  it('stores a file with no audio as an HLS video with no tracks', async () => {
-    const jobId = await queueJob({})
-    const task = await claim()
-    const objectId = await store(task)
-    const hlsVideoObjectId = await store(task, mp4Copy(1))
-    const { mediaFileId } = await sourcesClient(
-      admin.headers,
-    ).finishDownloadJob({
-      jobId,
-      leaseToken: task.leaseToken,
-      objectId,
-      quality: storedQuality(),
-      hlsVideoObjectId,
-    })
-
-    const variants = await ctx.db
-      .select()
-      .from(cinemaVideoVariants)
-      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
-    expect(variants.map((v) => v.objectId)).toEqual([hlsVideoObjectId])
-    expect(
-      await ctx.db
-        .select()
-        .from(cinemaAudioTracks)
-        .where(eq(cinemaAudioTracks.mediaFileId, mediaFileId)),
-    ).toEqual([])
-  })
-
-  it('stores a file with no MP4 from its HLS pieces, which plays, downloads and keeps its name', async () => {
+  it('stores a file that plays, downloads, keeps its name and releases its objects', async () => {
     const jobId = await queueJob({})
     const task = await claim()
     const hlsVideoObjectId = await store(task, mp4Copy(1))
@@ -830,11 +786,7 @@ describe('a fake downloader working a job', () => {
       .select()
       .from(cinemaMediaFiles)
       .where(eq(cinemaMediaFiles.id, mediaFileId))
-    expect(file).toMatchObject({
-      objectId: null,
-      filename: 'The.Matrix.1999.1080p.mp4',
-      container: 'mp4',
-    })
+    expect(file?.filename).toBe('The.Matrix.1999.1080p.mp4')
     const claimed = (await ctx.db.select().from(iamObjectClaims)).map(
       (row) => row.objectId,
     )
@@ -854,10 +806,6 @@ describe('a fake downloader working a job', () => {
     expect(await cinema.getPlaybackFile({ target })).toMatchObject({
       mediaFileId,
     })
-    const evicted = (await getEvictionFiles(ctx.db, new Date(0))).find(
-      (f) => f.mediaFileId === mediaFileId,
-    )
-    expect(evicted).toMatchObject({ objectId: null })
 
     // Removing it releases the objects it has and nothing else.
     expect(await removeMediaFile(ctx, mediaFileId)).toBe(true)
@@ -869,26 +817,30 @@ describe('a fake downloader working a job', () => {
     }
   })
 
-  it('refuses a finish with neither an MP4 nor an HLS video', async () => {
+  it('refuses a finish with no HLS video and removes its audio', async () => {
     const jobId = await queueJob({})
     const task = await claim()
+    const english = await store(task, mp4Copy(1))
     const err = await sourcesClient(admin.headers)
       .finishDownloadJob({
         jobId,
         leaseToken: task.leaseToken,
         quality: storedQuality(),
         filename: 'movie.mp4',
-        audioTracks: [{ streamIndex: 1, codec: 'aac', channels: 2 }],
+        audioTracks: [
+          { streamIndex: 1, codec: 'aac', channels: 2, objectId: english },
+        ],
       })
       .catch((e: unknown) => ConnectError.from(e))
     expect(err).toMatchObject({
       code: Code.InvalidArgument,
-      rawMessage: 'a finish needs object_id or hls_video_object_id',
+      rawMessage: 'hls_video_object_id is required',
     })
+    expect(await ctx.gateway.stat(english)).toBeNull()
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
 
-  it('refuses a finish with no MP4 and no audio track, which could not play, and removes its HLS video', async () => {
+  it('refuses a finish with no audio track, which could not play, and removes its HLS video', async () => {
     const jobId = await queueJob({})
     const task = await claim()
     const hlsVideoObjectId = await store(task, mp4Copy(1))
@@ -903,13 +855,13 @@ describe('a fake downloader working a job', () => {
       .catch((e: unknown) => ConnectError.from(e))
     expect(err).toMatchObject({
       code: Code.InvalidArgument,
-      rawMessage: 'a finish with no object_id needs an audio track',
+      rawMessage: 'a finish needs an audio track',
     })
     expect(await ctx.gateway.stat(hlsVideoObjectId)).toBeNull()
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
 
-  it('refuses a finish with no MP4 and no filename and removes its HLS pieces', async () => {
+  it('refuses a finish with no filename and removes its HLS pieces', async () => {
     const jobId = await queueJob({})
     const task = await claim()
     const hlsVideoObjectId = await store(task, mp4Copy(1))
@@ -927,7 +879,7 @@ describe('a fake downloader working a job', () => {
       .catch((e: unknown) => ConnectError.from(e))
     expect(err).toMatchObject({
       code: Code.InvalidArgument,
-      rawMessage: 'filename is required when object_id is empty',
+      rawMessage: 'filename is required',
     })
     expect(await ctx.gateway.stat(hlsVideoObjectId)).toBeNull()
     expect(await ctx.gateway.stat(english)).toBeNull()
@@ -948,7 +900,7 @@ describe('a fake downloader working a job', () => {
             jobId,
             leaseToken: task.leaseToken,
             // A fresh upload each time, since a refused finish removes its uploads.
-            objectId: await store(task),
+            ...(await storeFile(task)),
             quality: storedQuality(),
             filename,
           }),
@@ -957,50 +909,9 @@ describe('a fake downloader working a job', () => {
     }
   })
 
-  it('stores a single-track file with its track and no HLS copies, which does not play', async () => {
+  it('refuses an audio track with only an AAC fallback and removes every upload', async () => {
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
-    const { mediaFileId } = await sourcesClient(
-      admin.headers,
-    ).finishDownloadJob({
-      jobId,
-      leaseToken: task.leaseToken,
-      objectId,
-      quality: storedQuality(),
-      audioTracks: [
-        { streamIndex: 1, language: 'en', codec: 'aac', channels: 2 },
-      ],
-    })
-
-    const [file] = await ctx.db
-      .select()
-      .from(cinemaMediaFiles)
-      .where(eq(cinemaMediaFiles.id, mediaFileId))
-    expect(
-      await ctx.db
-        .select()
-        .from(cinemaVideoVariants)
-        .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId)),
-    ).toEqual([])
-    const tracks = await ctx.db
-      .select()
-      .from(cinemaAudioTracks)
-      .where(eq(cinemaAudioTracks.mediaFileId, mediaFileId))
-    expect(tracks.map((track) => track.language)).toEqual(['en'])
-    expect(
-      await codeOf(
-        cinemaClient(admin.headers).getPlayback({
-          target: { target: { case: 'movieId', value: file!.movieId! } },
-        }),
-      ),
-    ).toBe(Code.FailedPrecondition)
-  })
-
-  it('refuses an AAC fallback without its audio copy and removes every upload', async () => {
-    const jobId = await queueJob({})
-    const task = await claim()
-    const objectId = await store(task)
     const hlsVideoObjectId = await store(task, mp4Copy(1))
     const english = await store(task, mp4Copy(2))
     const fallback = await store(task, mp4Copy(3))
@@ -1009,7 +920,7 @@ describe('a fake downloader working a job', () => {
         sourcesClient(admin.headers).finishDownloadJob({
           jobId,
           leaseToken: task.leaseToken,
-          objectId,
+          filename: 'movie.mp4',
           quality: storedQuality(),
           hlsVideoObjectId,
           audioTracks: [
@@ -1019,7 +930,7 @@ describe('a fake downloader working a job', () => {
         }),
       ),
     ).toBe(Code.InvalidArgument)
-    for (const id of [objectId, hlsVideoObjectId, english, fallback]) {
+    for (const id of [hlsVideoObjectId, english, fallback]) {
       expect(await ctx.gateway.stat(id)).toBeNull()
     }
   })
@@ -1027,7 +938,6 @@ describe('a fake downloader working a job', () => {
   it('refuses an AAC fallback that repeats an audio copy and removes every upload', async () => {
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
     const hlsVideoObjectId = await store(task, mp4Copy(1))
     const english = await store(task, mp4Copy(2))
     expect(
@@ -1035,7 +945,7 @@ describe('a fake downloader working a job', () => {
         sourcesClient(admin.headers).finishDownloadJob({
           jobId,
           leaseToken: task.leaseToken,
-          objectId,
+          filename: 'movie.mp4',
           quality: storedQuality(),
           hlsVideoObjectId,
           audioTracks: [
@@ -1049,73 +959,28 @@ describe('a fake downloader working a job', () => {
         }),
       ),
     ).toBe(Code.InvalidArgument)
-    for (const id of [objectId, hlsVideoObjectId, english]) {
+    for (const id of [hlsVideoObjectId, english]) {
       expect(await ctx.gateway.stat(id)).toBeNull()
     }
   })
 
-  it('refuses HLS audio copies without the video copy and removes every upload', async () => {
-    const jobId = await queueJob({})
-    const task = await claim()
-    const objectId = await store(task)
-    const hindi = await store(task, mp4Copy(2))
-    expect(
-      await codeOf(
-        sourcesClient(admin.headers).finishDownloadJob({
-          jobId,
-          leaseToken: task.leaseToken,
-          objectId,
-          quality: storedQuality(),
-          audioTracks: [
-            { streamIndex: 1, channels: 2, objectId: hindi },
-            { streamIndex: 2, channels: 2 },
-          ],
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(await ctx.gateway.stat(objectId)).toBeNull()
-    expect(await ctx.gateway.stat(hindi)).toBeNull()
-    expect((await jobRow(jobId)).status).toBe('downloading')
-  })
-
-  it('removes the HLS copies with the file when the title already has one', async () => {
-    const [movie] = await ctx.db
-      .insert(cinemaMovies)
-      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
-      .returning()
-    const existingObject = `obj-existing-${Date.now()}`
-    await ctx.db
-      .insert(iamObjectClaims)
-      .values({ objectId: existingObject, app: 'cinema', bytes: 10n })
-    await ctx.db.insert(cinemaMediaFiles).values({
-      objectId: existingObject,
-      filename: 'old.mp4',
-      container: 'mp4',
-      movieId: movie!.id,
-    })
+  it('removes every upload when the title already has one', async () => {
+    await addHandUpload()
 
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
-    const hlsVideoObjectId = await store(task, mp4Copy(1))
-    const copies = [
-      await store(task, mp4Copy(2)),
-      await store(task, mp4Copy(3)),
-    ]
+    const upload = await storeFile(task, ['en', 'hi'])
     await sourcesClient(admin.headers).finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
-      objectId,
+      ...upload,
       quality: storedQuality(),
-      hlsVideoObjectId,
-      audioTracks: copies.map((copy, i) => ({
-        streamIndex: i + 1,
-        channels: 2,
-        objectId: copy,
-      })),
     })
 
-    for (const id of [objectId, hlsVideoObjectId, ...copies]) {
+    for (const id of [
+      upload.hlsVideoObjectId,
+      ...upload.audioTracks.map((track) => track.objectId),
+    ]) {
       expect(await ctx.gateway.stat(id)).toBeNull()
     }
   })
@@ -1191,11 +1056,11 @@ describe('a fake downloader working a job', () => {
   it('never deletes an object that is already claimed when finishing fails', async () => {
     const firstJob = await queueJob({})
     const first = await claim()
-    const objectId = await store(first)
+    const upload = await storeFile(first)
     await sourcesClient(admin.headers).finishDownloadJob({
       jobId: firstJob,
       leaseToken: first.leaseToken,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
 
@@ -1206,12 +1071,12 @@ describe('a fake downloader working a job', () => {
         sourcesClient(admin.headers).finishDownloadJob({
           jobId: secondJob,
           leaseToken: second.leaseToken,
-          objectId,
+          ...upload,
           quality: storedQuality(),
         }),
       ),
     ).toBe(Code.AlreadyExists)
-    expect(await ctx.gateway.stat(objectId)).not.toBeNull()
+    expect(await ctx.gateway.stat(upload.hlsVideoObjectId)).not.toBeNull()
     expect((await jobRow(secondJob)).status).toBe('downloading')
   })
 })
@@ -1220,18 +1085,18 @@ describe('finishing after a passing error', () => {
   it('keeps the upload through a TMDB outage, so the retry adds the file', async () => {
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     const finish = () =>
       sourcesClient(admin.headers).finishDownloadJob({
         jobId,
         leaseToken: task.leaseToken,
-        objectId,
+        ...upload,
         quality: storedQuality(),
       })
 
     tmdbDown = true
     expect(await codeOf(finish())).toBe(Code.Unavailable)
-    expect(await ctx.gateway.stat(objectId)).not.toBeNull()
+    expect(await ctx.gateway.stat(upload.hlsVideoObjectId)).not.toBeNull()
     expect((await jobRow(jobId)).status).toBe('downloading')
 
     tmdbDown = false
@@ -1245,12 +1110,12 @@ describe('finishing after a passing error', () => {
   it('answers Unavailable and keeps the upload when Postgres drops mid-finish', async () => {
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     const finish = () =>
       sourcesClient(admin.headers).finishDownloadJob({
         jobId,
         leaseToken: task.leaseToken,
-        objectId,
+        ...upload,
         quality: storedQuality(),
       })
 
@@ -1266,7 +1131,7 @@ describe('finishing after a passing error', () => {
     } finally {
       spy.mockRestore()
     }
-    expect(await ctx.gateway.stat(objectId)).not.toBeNull()
+    expect(await ctx.gateway.stat(upload.hlsVideoObjectId)).not.toBeNull()
 
     const res = await finish()
     expect(res.mediaFileId).not.toBe('')
@@ -1274,37 +1139,21 @@ describe('finishing after a passing error', () => {
   })
 
   it('answers a repeated duplicate finish with the same file', async () => {
-    const [movie] = await ctx.db
-      .insert(cinemaMovies)
-      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
-      .returning()
-    const existingObject = `obj-existing-${Date.now()}`
-    await ctx.db
-      .insert(iamObjectClaims)
-      .values({ objectId: existingObject, app: 'cinema', bytes: 10n })
-    const [existing] = await ctx.db
-      .insert(cinemaMediaFiles)
-      .values({
-        objectId: existingObject,
-        filename: 'old.mp4',
-        container: 'mp4',
-        movieId: movie!.id,
-      })
-      .returning()
+    const existing = await addHandUpload()
 
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     const finish = () =>
       sourcesClient(admin.headers).finishDownloadJob({
         jobId,
         leaseToken: task.leaseToken,
-        objectId,
+        ...upload,
         quality: storedQuality(),
       })
 
-    expect((await finish()).mediaFileId).toBe(existing!.id)
-    expect((await finish()).mediaFileId).toBe(existing!.id)
+    expect((await finish()).mediaFileId).toBe(existing.id)
+    expect((await finish()).mediaFileId).toBe(existing.id)
   })
 })
 
@@ -1315,8 +1164,6 @@ describe('swapping in an upgraded copy', () => {
   async function storedCopy(options: {
     addedAt: Date
     quality?: 'none' | '1080p'
-    // False for a copy stored only as HLS pieces.
-    mp4?: boolean
   }) {
     const [movie] = await ctx.db
       .insert(cinemaMovies)
@@ -1325,14 +1172,12 @@ describe('swapping in an upgraded copy', () => {
     const suffix = `${Date.now()}-${Math.random()}`
     const objects = {
       video: `obj-old-video-${suffix}`,
-      hls: `obj-old-hls-${suffix}`,
       subtitle: `obj-old-sub-${suffix}`,
       audio: `obj-old-audio-${suffix}`,
       fallback: `obj-old-fallback-${suffix}`,
     }
     await ctx.db.insert(iamObjectClaims).values([
-      { objectId: objects.video, app: 'cinema', bytes: 5000n },
-      { objectId: objects.hls, app: 'cinema', bytes: 4000n },
+      { objectId: objects.video, app: 'cinema', bytes: 4000n },
       { objectId: objects.subtitle, app: 'cinema', bytes: 10n },
       { objectId: objects.audio, app: 'cinema', bytes: 20n },
       { objectId: objects.fallback, app: 'cinema', bytes: 15n },
@@ -1340,9 +1185,7 @@ describe('swapping in an upgraded copy', () => {
     const [file] = await ctx.db
       .insert(cinemaMediaFiles)
       .values({
-        objectId: options.mp4 === false ? null : objects.video,
         filename: 'old.mp4',
-        container: 'mp4',
         movieId: movie!.id,
         addedAt: options.addedAt,
         ...(options.quality === 'none'
@@ -1357,7 +1200,7 @@ describe('swapping in an upgraded copy', () => {
       .returning()
     await ctx.db
       .insert(cinemaVideoVariants)
-      .values({ mediaFileId: file!.id, objectId: objects.hls })
+      .values({ mediaFileId: file!.id, objectId: objects.video })
     // Extracted from the download, so a replace releases it with the rest of the old copy.
     await ctx.db.insert(cinemaSubtitleTracks).values({
       mediaFileId: file!.id,
@@ -1371,49 +1214,20 @@ describe('swapping in an upgraded copy', () => {
       objectId: objects.audio,
       aacFallbackObjectId: objects.fallback,
     })
-    if (options.mp4 === false) {
-      // The video object is never linked, so only the HLS pieces belong to the file.
-      const { video: _unlinked, ...owned } = objects
-      return { movie: movie!, file: file!, objects: owned }
-    }
     return { movie: movie!, file: file!, objects }
   }
 
   async function finishWith(
     quality: QualityPreset,
-    options: {
-      kind?: 'redownload'
-      durationMs?: bigint
-      hlsOnly?: boolean
-    } = {},
+    options: { kind?: 'redownload'; durationMs?: bigint } = {},
   ) {
     const jobId = await queueJob({ kind: options.kind })
     const task = await claim()
-    const objectId = await store(task)
-    // An HLS-only copy uploads its MP4 bytes as the HLS video and one AAC track.
-    const hls = options.hlsOnly
-      ? {
-          objectId: '',
-          hlsVideoObjectId: objectId,
-          filename: 'new.mp4',
-          audioTracks: [
-            {
-              streamIndex: 1,
-              codec: 'aac',
-              channels: 2,
-              isDefault: true,
-              objectId: await store(
-                task,
-                new Uint8Array(mp4Bytes()).fill(9, 60),
-              ),
-            },
-          ],
-        }
-      : { objectId, audioTracks: audioTracks(['']) }
+    const upload = await storeFile(task)
     const res = await sourcesClient(admin.headers).finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
-      ...hls,
+      ...upload,
       quality: {
         ...storedQuality(quality),
         ...(options.durationMs === undefined
@@ -1422,27 +1236,30 @@ describe('swapping in an upgraded copy', () => {
       },
       conversionRuleVersion: 1,
     })
-    return { jobId, objectId, mediaFileId: res.mediaFileId }
+    return {
+      jobId,
+      objectId: upload.hlsVideoObjectId,
+      mediaFileId: res.mediaFileId,
+    }
   }
 
   // Claims a re-download, uploads its copy, and tries to finish it with the given probe.
   async function tryRedownload(quality: QualityPreset, durationMs?: bigint) {
     const jobId = await queueJob({ kind: 'redownload' })
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     const code = await codeOf(
       sourcesClient(admin.headers).finishDownloadJob({
         jobId,
         leaseToken: task.leaseToken,
-        objectId,
-        audioTracks: audioTracks(['']),
+        ...upload,
         quality: {
           ...storedQuality(quality),
           ...(durationMs === undefined ? {} : { durationMs }),
         },
       }),
     )
-    return { jobId, task, objectId, code }
+    return { jobId, task, objectId: upload.hlsVideoObjectId, code }
   }
 
   describe('finishing a re-download', () => {
@@ -1506,33 +1323,6 @@ describe('swapping in an upgraded copy', () => {
       expect(new URL(tracks[0]!.url).pathname).toBe(`/v1/stream/${handObject}`)
 
       // The hand-added subtitle stays; the extracted one goes with the old copy.
-      const pending = (await ctx.db.select().from(cinemaPendingReleases)).map(
-        (row) => row.objectId,
-      )
-      expect(pending.sort()).toEqual(Object.values(old.objects).sort())
-    })
-
-    it('replaces a file stored with no MP4 by a copy with no MP4', async () => {
-      const old = await storedCopy({ addedAt: new Date(), mp4: false })
-
-      const swapped = await finishWith(QualityPreset.QUALITY_PRESET_1080P, {
-        kind: 'redownload',
-        hlsOnly: true,
-      })
-
-      expect(await jobRow(swapped.jobId)).toMatchObject({
-        status: 'ready',
-        mediaFileId: swapped.mediaFileId,
-      })
-      const [file] = await ctx.db
-        .select()
-        .from(cinemaMediaFiles)
-        .where(eq(cinemaMediaFiles.movieId, old.movie.id))
-      expect(file).toMatchObject({
-        id: swapped.mediaFileId,
-        objectId: null,
-        filename: 'new.mp4',
-      })
       const pending = (await ctx.db.select().from(cinemaPendingReleases)).map(
         (row) => row.objectId,
       )
@@ -1629,7 +1419,7 @@ describe('swapping in an upgraded copy', () => {
       const old = await storedCopy({ addedAt: new Date() })
       const jobId = await queueJob({ kind: 'redownload' })
       const task = await claim()
-      const objectId = await store(task)
+      const upload = await storeFile(task)
 
       await cinemaClient(admin.headers).deleteMediaFiles({
         mediaFileIds: [old.file.id],
@@ -1641,12 +1431,12 @@ describe('swapping in an upgraded copy', () => {
           sourcesClient(admin.headers).finishDownloadJob({
             jobId,
             leaseToken: task.leaseToken,
-            objectId,
+            ...upload,
             quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
           }),
         ),
       ).toBe(Code.FailedPrecondition)
-      expect(await ctx.gateway.stat(objectId)).toBeNull()
+      expect(await ctx.gateway.stat(upload.hlsVideoObjectId)).toBeNull()
       expect(
         await ctx.db
           .select()
@@ -1664,14 +1454,8 @@ describe('swapping in an upgraded copy', () => {
       .insert(cinemaMovies)
       .values({ tmdbId: OTHER_MOVIE_TMDB_ID, title: 'Other', overview: '' })
       .returning()
-    const newerObject = `obj-newer-${Date.now()}`
-    await ctx.db
-      .insert(iamObjectClaims)
-      .values({ objectId: newerObject, app: 'cinema', bytes: 1n })
     await ctx.db.insert(cinemaMediaFiles).values({
-      objectId: newerObject,
       filename: 'newer.mp4',
-      container: 'mp4',
       movieId: newer!.id,
       addedAt: new Date('2026-02-01T00:00:00Z'),
     })
@@ -1688,7 +1472,6 @@ describe('swapping in an upgraded copy', () => {
       .from(cinemaMediaFiles)
       .where(eq(cinemaMediaFiles.id, swapped.mediaFileId))
     expect(file).toMatchObject({
-      objectId: swapped.objectId,
       movieId: old.movie.id,
       height: 2160,
       videoCodec: 'h264',
@@ -1735,7 +1518,7 @@ describe('swapping in an upgraded copy', () => {
 
     // Pending objects still count toward the library's usage.
     const storage = await getCinemaLibraryStorage(ctx)
-    const oldBytes = 5000n + 4000n + 10n + 20n
+    const oldBytes = 4000n + 10n + 20n + 15n
     expect(storage.storedBytes).toBeGreaterThanOrEqual(oldBytes)
 
     const recentAfter = await getRecentlyAddedMovies(ctx.db, {
@@ -1743,28 +1526,6 @@ describe('swapping in an upgraded copy', () => {
       limit: 10,
     })
     expect(recentAfter.map((m) => m.id)).toEqual(recentBefore.map((m) => m.id))
-  })
-
-  it('upgrades a file stored with no MP4, releasing only the objects it had', async () => {
-    const old = await storedCopy({ addedAt: new Date(), mp4: false })
-
-    const swapped = await finishWith(QualityPreset.QUALITY_PRESET_4K, {
-      hlsOnly: true,
-    })
-
-    const [file] = await ctx.db
-      .select()
-      .from(cinemaMediaFiles)
-      .where(eq(cinemaMediaFiles.movieId, old.movie.id))
-    expect(file).toMatchObject({
-      id: swapped.mediaFileId,
-      objectId: null,
-      matchedPreset: '4k',
-    })
-    const pending = (await ctx.db.select().from(cinemaPendingReleases)).map(
-      (row) => row.objectId,
-    )
-    expect(pending.sort()).toEqual(Object.values(old.objects).sort())
   })
 
   it("keeps the title's plays on an upgrade but releases its hand-added subtitles", async () => {
@@ -1819,17 +1580,17 @@ describe('swapping in an upgraded copy', () => {
   it('refuses a finish without the probed quality and removes the upload', async () => {
     const jobId = await queueJob({})
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     expect(
       await codeOf(
         sourcesClient(admin.headers).finishDownloadJob({
           jobId,
           leaseToken: task.leaseToken,
-          objectId,
+          ...upload,
         }),
       ),
     ).toBe(Code.InvalidArgument)
-    expect(await ctx.gateway.stat(objectId)).toBeNull()
+    expect(await ctx.gateway.stat(upload.hlsVideoObjectId)).toBeNull()
     expect((await jobRow(jobId)).status).toBe('downloading')
   })
 
@@ -1846,15 +1607,14 @@ describe('swapping in an upgraded copy', () => {
         originalLanguage: 'ja',
       })
       const task = await claim()
-      const objectId = await store(task)
+      const upload = await storeFile(task, languages)
       const finish = sourcesClient(admin.headers).finishDownloadJob({
         jobId,
         leaseToken: task.leaseToken,
-        objectId,
+        ...upload,
         quality: storedQuality(quality),
-        audioTracks: audioTracks(languages),
       })
-      return { jobId, objectId, finish }
+      return { jobId, objectId: upload.hlsVideoObjectId, finish }
     }
 
     async function storeEpisode(languages: string[]): Promise<string> {
@@ -1976,9 +1736,8 @@ describe('swapping in an upgraded copy', () => {
       ).finishDownloadJob({
         jobId: first.jobId,
         leaseToken: first.leaseToken,
-        objectId: await store(first),
+        ...(await storeFile(first, stored)),
         quality: storedQuality(preset),
-        audioTracks: audioTracks(stored),
       })
       const jobId = await queueJob({
         episode: [1, 1],
@@ -2000,9 +1759,8 @@ describe('swapping in an upgraded copy', () => {
       return sourcesClient(admin.headers).finishDownloadJob({
         jobId: task.jobId,
         leaseToken: task.leaseToken,
-        objectId: await store(task, copyBytes(1)),
+        ...(await storeFile(task, languages)),
         quality: storedQuality(preset),
-        audioTracks: audioTracks(languages),
       })
     }
 
@@ -2120,13 +1878,11 @@ describe('swapping in an upgraded copy', () => {
   })
 
   describe('finishing with quality copies', () => {
-    // Claims an upgrade and uploads its file and HLS video under the live lease.
+    // Claims an upgrade and uploads its file under the live lease.
     async function startUpgrade() {
       const jobId = await queueJob({ kind: 'upgrade' })
       const task = await claim()
-      const objectId = await store(task)
-      const hlsVideoObjectId = await store(task, copyBytes(0))
-      return { jobId, task, objectId, hlsVideoObjectId }
+      return { jobId, task, upload: await storeFile(task) }
     }
 
     async function playedFileId(movieId: string): Promise<string> {
@@ -2198,7 +1954,7 @@ describe('swapping in an upgraded copy', () => {
       const old = await storedCopy({
         addedAt: new Date('2026-01-01T00:00:00Z'),
       })
-      const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
+      const { jobId, task, upload } = await startUpgrade()
       const client = sourcesClient(admin.headers)
       const lease = { jobId, leaseToken: task.leaseToken }
       const report = (kind: CopyKind, percent: number) =>
@@ -2218,7 +1974,6 @@ describe('swapping in an upgraded copy', () => {
       await report(CopyKind.H264_720P, 0)
       const copy720 = await storeCopy(task, CopyKind.H264_720P, copyBytes(2))
       await report(CopyKind.H264_480P, 0)
-      const audioObjectId = await store(task, copyBytes(3))
 
       // Every copy is made and uploaded, and players still get the old file.
       expect(await playedFileId(old.movie.id)).toBe(old.file.id)
@@ -2230,10 +1985,8 @@ describe('swapping in an upgraded copy', () => {
       const finish = () =>
         client.finishDownloadJob({
           ...lease,
-          objectId,
+          ...upload,
           quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
-          hlsVideoObjectId,
-          audioTracks: [{ ...audioTracks([''])[0]!, objectId: audioObjectId }],
           copies: [
             { kind: CopyKind.H264_1080P, objectId: copy1080 },
             { kind: CopyKind.H264_720P, objectId: copy720 },
@@ -2257,7 +2010,7 @@ describe('swapping in an upgraded copy', () => {
         .from(cinemaVideoVariants)
         .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
       expect(variants.map((v) => v.objectId).sort()).toEqual(
-        [hlsVideoObjectId, copy1080, copy720].sort(),
+        [upload.hlsVideoObjectId, copy1080, copy720].sort(),
       )
       const [file] = await ctx.db
         .select()
@@ -2300,55 +2053,28 @@ describe('swapping in an upgraded copy', () => {
       expect(events.filter((e) => e.kind === 'finished')).toHaveLength(1)
     })
 
-    it('swaps once to a file with no MP4 and its copies, and plays its HLS video', async () => {
+    it('plays the original of a file swapped in with its copies', async () => {
       const old = await storedCopy({ addedAt: new Date() })
-      const jobId = await queueJob({ kind: 'upgrade' })
-      const task = await claim()
-      const hlsVideoObjectId = await store(task, copyBytes(0))
-      const audioObjectId = await store(task, copyBytes(3))
+      const { jobId, task, upload } = await startUpgrade()
       const copy1080 = await storeCopy(task, CopyKind.H264_1080P, copyBytes(1))
       const copy720 = await storeCopy(task, CopyKind.H264_720P, copyBytes(2))
-      expect(await playedFileId(old.movie.id)).toBe(old.file.id)
 
-      const { mediaFileId, duplicate } = await sourcesClient(
+      const { mediaFileId } = await sourcesClient(
         admin.headers,
       ).finishDownloadJob({
         jobId,
         leaseToken: task.leaseToken,
-        filename: 'new.mp4',
+        ...upload,
         quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
-        hlsVideoObjectId,
-        audioTracks: [
-          {
-            streamIndex: 1,
-            codec: 'aac',
-            channels: 2,
-            isDefault: true,
-            objectId: audioObjectId,
-          },
-        ],
         copies: [
           { kind: CopyKind.H264_1080P, objectId: copy1080 },
           { kind: CopyKind.H264_720P, objectId: copy720 },
         ],
       })
-      expect(duplicate).toBe(false)
 
-      const [file] = await ctx.db
-        .select()
-        .from(cinemaMediaFiles)
-        .where(eq(cinemaMediaFiles.movieId, old.movie.id))
-      expect(file).toMatchObject({ id: mediaFileId, objectId: null })
-      const variants = await ctx.db
-        .select()
-        .from(cinemaVideoVariants)
-        .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
-      expect(variants.map((v) => v.objectId).sort()).toEqual(
-        [hlsVideoObjectId, copy1080, copy720].sort(),
-      )
       // HLS plays the first variant, which must be the original and not a copy.
       const [first] = await listVideoVariantsByMediaFileId(ctx.db, mediaFileId)
-      expect(first?.objectId).toBe(hlsVideoObjectId)
+      expect(first?.objectId).toBe(upload.hlsVideoObjectId)
       const playback = await cinemaClient(admin.headers).getPlayback({
         target: { target: { case: 'movieId', value: old.movie.id } },
         capabilities: { containers: ['mp4', 'hls'] },
@@ -2357,22 +2083,17 @@ describe('swapping in an upgraded copy', () => {
       expect(playback.sources.map((source) => source.mimeType)).toEqual([
         'application/vnd.apple.mpegurl',
       ])
-      const pending = await ctx.db.select().from(cinemaPendingReleases)
-      expect(pending.map((row) => row.objectId).sort()).toEqual(
-        Object.values(old.objects).sort(),
-      )
     })
 
     it('removes the copies with the file when the upgrade is not a better copy', async () => {
       const old = await storedCopy({ addedAt: new Date() })
-      const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
+      const { jobId, task, upload } = await startUpgrade()
       const copy = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
       const res = await sourcesClient(admin.headers).finishDownloadJob({
         jobId,
         leaseToken: task.leaseToken,
-        objectId,
+        ...upload,
         quality: storedQuality(),
-        hlsVideoObjectId,
         copies: [{ kind: CopyKind.H264_720P, objectId: copy }],
       })
       expect(res).toMatchObject({ mediaFileId: old.file.id, duplicate: true })
@@ -2380,32 +2101,18 @@ describe('swapping in an upgraded copy', () => {
       expect(await playedFileId(old.movie.id)).toBe(old.file.id)
     })
 
-    it('refuses copies without the HLS video or a kind named twice, and removes the uploads', async () => {
+    it('refuses a copy kind named twice or a copy that reuses the HLS video, and removes the uploads', async () => {
       await storedCopy({ addedAt: new Date() })
-      const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
+      const { jobId, task, upload } = await startUpgrade()
       const client = sourcesClient(admin.headers)
       const lease = { jobId, leaseToken: task.leaseToken }
-      const noHls = await storeCopy(task, CopyKind.H264_720P, copyBytes(1))
-      expect(
-        await codeOf(
-          client.finishDownloadJob({
-            ...lease,
-            objectId,
-            quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
-            copies: [{ kind: CopyKind.H264_720P, objectId: noHls }],
-          }),
-        ),
-      ).toBe(Code.InvalidArgument)
-      expect(await ctx.gateway.stat(noHls)).toBeNull()
-
       const twice = await storeCopy(task, CopyKind.H264_720P, copyBytes(2))
       expect(
         await codeOf(
           client.finishDownloadJob({
             ...lease,
-            objectId,
+            ...upload,
             quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
-            hlsVideoObjectId,
             copies: [{ kind: CopyKind.H264_720P, objectId: twice }],
             skippedCopies: [
               { kind: CopyKind.H264_720P, reason: CopySkipReason.NO_SPACE },
@@ -2420,10 +2127,11 @@ describe('swapping in an upgraded copy', () => {
         await codeOf(
           client.finishDownloadJob({
             ...lease,
-            objectId,
+            ...upload,
             quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
-            hlsVideoObjectId,
-            copies: [{ kind: CopyKind.H264_720P, objectId: hlsVideoObjectId }],
+            copies: [
+              { kind: CopyKind.H264_720P, objectId: upload.hlsVideoObjectId },
+            ],
           }),
         ),
       ).toBe(Code.InvalidArgument)
@@ -2444,7 +2152,7 @@ describe('swapping in an upgraded copy', () => {
     })
 
     it('makes a copy sent with the finish fit whole, then holds its room until finish', async () => {
-      const { jobId, task, objectId, hlsVideoObjectId } = await startUpgrade()
+      const { jobId, task, upload } = await startUpgrade()
       const prepare = (sizeBytes: bigint, copyKind?: CopyKind) =>
         sourcesClient(admin.headers).prepareDownloadUpload({
           jobId,
@@ -2485,9 +2193,8 @@ describe('swapping in an upgraded copy', () => {
       await sourcesClient(admin.headers).finishDownloadJob({
         jobId,
         leaseToken: task.leaseToken,
-        objectId,
+        ...upload,
         quality: storedQuality(QualityPreset.QUALITY_PRESET_4K),
-        hlsVideoObjectId,
         copies: [{ kind: CopyKind.H264_720P, objectId: copy }],
       })
       expect(await inFlight()).toBeLessThan(before)
@@ -2880,7 +2587,7 @@ describe('cancelling a job', () => {
     const jobId = await queueJob({})
     const client = sourcesClient(admin.headers)
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
 
     const cancelled = await client.cancelDownloadJob({ jobId })
     expect(cancelled.job?.status).toBe(DownloadJobStatus.CANCELLED)
@@ -2908,12 +2615,12 @@ describe('cancelling a job', () => {
         client.finishDownloadJob({
           jobId,
           leaseToken: task.leaseToken,
-          objectId,
+          ...upload,
           quality: storedQuality(),
         }),
       ),
     ).toBe(Code.FailedPrecondition)
-    expect(await ctx.gateway.stat(objectId)).toBeNull()
+    expect(await ctx.gateway.stat(upload.hlsVideoObjectId)).toBeNull()
   })
 
   it('refuses to cancel a finished job and reports a missing one', async () => {
@@ -3349,20 +3056,18 @@ describe('copies of a finished new title', () => {
   const ESTIMATE_720P = (8_160_000n * 3_000_000n) / 8000n
   const ESTIMATE_480P = (8_160_000n * 1_500_000n) / 8000n
 
-  // Finishes a claimed job with an HLS video and the 720p and 480p copies planned.
+  // Finishes a claimed job with the 720p and 480p copies planned.
   async function finishWithCopies() {
     const task = await claim()
-    const objectId = await store(task)
-    const hlsVideoObjectId = await store(task, copyBytes(0))
+    const upload = await storeFile(task)
     const res = await sourcesClient(admin.headers).finishDownloadJob({
       jobId: task.jobId,
       leaseToken: task.leaseToken,
-      objectId,
+      ...upload,
       quality: storedQuality(),
-      hlsVideoObjectId,
       plannedCopies: [CopyKind.H264_720P, CopyKind.H264_480P],
     })
-    return { task, hlsVideoObjectId, ...res }
+    return { task, hlsVideoObjectId: upload.hlsVideoObjectId, ...res }
   }
 
   async function mediaFile(id: string) {
@@ -3459,29 +3164,13 @@ describe('copies of a finished new title', () => {
   })
 
   it('says a duplicate finish was not stored, and takes no copies for it', async () => {
-    const [movie] = await ctx.db
-      .insert(cinemaMovies)
-      .values({ tmdbId: MOVIE_TMDB_ID, title: 'The Matrix', overview: '' })
-      .returning()
-    const existingObject = `obj-existing-${Date.now()}`
-    await ctx.db
-      .insert(iamObjectClaims)
-      .values({ objectId: existingObject, app: 'cinema', bytes: 10n })
-    const [existing] = await ctx.db
-      .insert(cinemaMediaFiles)
-      .values({
-        objectId: existingObject,
-        filename: 'old.mp4',
-        container: 'mp4',
-        movieId: movie!.id,
-      })
-      .returning()
+    const existing = await addHandUpload()
 
     await queueJob({})
     const { task, mediaFileId, duplicate } = await finishWithCopies()
-    expect(mediaFileId).toBe(existing!.id)
+    expect(mediaFileId).toBe(existing.id)
     expect(duplicate).toBe(true)
-    expect((await mediaFile(existing!.id))?.pendingCopyKinds).toEqual([])
+    expect((await mediaFile(existing.id))?.pendingCopyKinds).toEqual([])
     expect(
       await codeOf(storeCopy(task, CopyKind.H264_720P, copyBytes(1))),
     ).toBe(Code.FailedPrecondition)
@@ -3490,9 +3179,9 @@ describe('copies of a finished new title', () => {
     const again = await sourcesClient(admin.headers).finishDownloadJob({
       jobId: task.jobId,
       leaseToken: task.leaseToken,
-      objectId: 'obj-unused',
+      hlsVideoObjectId: 'obj-unused',
     })
-    expect(again).toMatchObject({ mediaFileId: existing!.id, duplicate: true })
+    expect(again).toMatchObject({ mediaFileId: existing.id, duplicate: true })
   })
 
   it('refuses AddCopy on a removed file and deletes the upload', async () => {
@@ -3539,31 +3228,6 @@ describe('copies of a finished new title', () => {
       .set({ pendingCopiesUntil: new Date(Date.now() - 1000) })
       .where(eq(cinemaMediaFiles.id, mediaFileId))
     expect(await copiesInFlight()).toBe(before)
-  })
-
-  it('takes no copies for a file with no HLS video, so a copy never plays as the original', async () => {
-    await queueJob({})
-    const before = await copiesInFlight()
-    const task = await claim()
-    const objectId = await store(task)
-    const client = sourcesClient(admin.headers)
-    const { mediaFileId } = await client.finishDownloadJob({
-      jobId: task.jobId,
-      leaseToken: task.leaseToken,
-      objectId,
-      quality: storedQuality(),
-      plannedCopies: [CopyKind.H264_720P],
-    })
-    expect((await mediaFile(mediaFileId))?.pendingCopyKinds).toEqual([])
-    expect(await copiesInFlight()).toBe(before)
-    expect(
-      await codeOf(storeCopy(task, CopyKind.H264_720P, copyBytes(1))),
-    ).toBe(Code.FailedPrecondition)
-    const variants = await ctx.db
-      .select()
-      .from(cinemaVideoVariants)
-      .where(eq(cinemaVideoVariants.mediaFileId, mediaFileId))
-    expect(variants).toEqual([])
   })
 
   it('refuses AddCopy and SkipCopy before the job finished', async () => {
@@ -3665,7 +3329,7 @@ describe('access', () => {
           sizeBytes: 10n,
           manifestHash: TEST_MANIFEST_HASH,
         }),
-      () => client.finishDownloadJob({ ...lease, objectId: 'obj' }),
+      () => client.finishDownloadJob({ ...lease }),
       () => client.failDownloadJob({ ...lease, error: 'x' }),
       () => client.reportRaceWinner({ ...lease, candidateIndex: 0 }),
       () => client.planCopies({ ...lease }),
@@ -3725,10 +3389,10 @@ describe('the job event log', () => {
       downloadedBytes: 1000n,
       step: DownloadStep.SAVING,
     })
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     const { mediaFileId } = await client.finishDownloadJob({
       ...lease,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
 
@@ -3972,10 +3636,10 @@ describe('release history recording', () => {
         step: DownloadStep.DOWNLOADING,
       })
     }
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     await client.finishDownloadJob({
       ...lease,
-      objectId,
+      ...upload,
       quality: storedQuality(QualityPreset.QUALITY_PRESET_1080P),
     })
 
@@ -3997,7 +3661,6 @@ describe('release history recording', () => {
       stallCount: 2,
       matchedPreset: '1080p',
       videoCodec: 'h264',
-      container: 'mp4',
       releaseType: 'web',
       releaseGroup: 'NTb',
       bingeGroup: 'torrentio|1080p|FLUX',
@@ -4029,10 +3692,10 @@ describe('release history recording', () => {
         reason: FileChoiceReason.SOURCE_INDEX,
       },
     })
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     await client.finishDownloadJob({
       ...lease,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
 
@@ -4075,10 +3738,10 @@ describe('release history recording', () => {
         reason: FileChoiceReason.LARGEST_VIDEO,
       },
     })
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     await client.finishDownloadJob({
       ...lease,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
 
@@ -4112,10 +3775,10 @@ describe('release history recording', () => {
       error: 'stalled',
       step: DownloadStep.DOWNLOADING,
     })
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     await client.finishDownloadJob({
       ...lease,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
 
@@ -4172,11 +3835,11 @@ describe('release history recording', () => {
     const jobId = await queueJob({ candidates: [candidate(0)] })
     const client = sourcesClient(admin.headers)
     const task = await claim()
-    const objectId = await store(task)
+    const upload = await storeFile(task)
     await client.finishDownloadJob({
       jobId,
       leaseToken: task.leaseToken,
-      objectId,
+      ...upload,
       quality: storedQuality(),
     })
 

@@ -13,6 +13,7 @@ import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { getSubtitleTrackById } from '#/data/cinema/subtitle/get-subtitle.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -21,7 +22,6 @@ import {
   cinemaMovies,
   cinemaSeries,
   cinemaSubtitleTracks,
-  cinemaVideoVariants,
 } from '#/db/schemas/cinema.js'
 import { cinemaPendingReleases } from '#/db/schemas/cinema/quality.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
@@ -41,6 +41,7 @@ import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import { APP_NAMESPACE, reserveUpload } from '#/services/quotas/index.js'
+import { claimObject } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -248,20 +249,21 @@ const fakeTmdb: TmdbClient = {
   },
 }
 
+// Stores a library file whose HLS video is on the Gateway.
 async function addMp4(filename = 'Arrival.2016.mp4') {
   const data = mp4Bytes()
-  const prepared = await iamClient(app, superAdmin.headers).prepareUpload({
-    app: App.CINEMA,
-    sizeBytes: BigInt(data.byteLength),
-    sharedLibrary: true,
-    manifestHash: TEST_MANIFEST_HASH,
-  })
   const objectId = gateway.commit({ filename, mimeType: 'video/mp4', data })
-  const res = await cinemaClient(app, superAdmin.headers).addMediaFile({
-    reservationId: prepared.reservationId,
+  await database.db.insert(iamObjectClaims).values({
     objectId,
+    app: 'cinema',
+    bytes: BigInt(data.byteLength),
   })
-  return { file: res.file!, reservationId: prepared.reservationId, objectId }
+  const [file] = await database.db
+    .insert(cinemaMediaFiles)
+    .values({ filename })
+    .returning()
+  await createVideoVariant(database.db, file!.id, objectId)
+  return { file: file!, objectId }
 }
 
 async function uploadSubtitle(options: {
@@ -521,12 +523,22 @@ describe('AddSubtitleTrack, ListSubtitleTracks, and DeleteSubtitleTracks', () =>
     const secondFile = await addMp4('second.mp4')
     const admin = cinemaClient(app, superAdmin.headers)
 
-    // Reusing a live media file object in AddSubtitleTrack must fail without releasing the video.
+    const { reservationId } = await iamClient(
+      app,
+      superAdmin.headers,
+    ).prepareUpload({
+      app: App.CINEMA,
+      sizeBytes: 24n,
+      sharedLibrary: true,
+      manifestHash: TEST_MANIFEST_HASH,
+    })
+
+    // Reusing a live HLS video in AddSubtitleTrack must fail without releasing the video.
     expect(
       await codeOf(
         admin.addSubtitleTrack({
           mediaFileId: firstFile.file.id,
-          reservationId: firstFile.reservationId,
+          reservationId,
           objectId: firstFile.objectId,
           language: 'en',
         }),
@@ -536,17 +548,6 @@ describe('AddSubtitleTrack, ListSubtitleTracks, and DeleteSubtitleTracks', () =>
 
     const sub = await uploadSubtitle({ mediaFileId: firstFile.file.id })
     await sub.call()
-
-    // Reusing a live subtitle object in AddMediaFile must fail without releasing the subtitle.
-    expect(
-      await codeOf(
-        admin.addMediaFile({
-          reservationId: sub.reservationId,
-          objectId: sub.objectId,
-        }),
-      ),
-    ).toBe(Code.AlreadyExists)
-    expect(gateway.objects.has(sub.objectId)).toBe(true)
 
     // Reusing a subtitle object on a different media file must fail without releasing it.
     expect(
@@ -706,7 +707,7 @@ describe('AddSubtitleTrack, ListSubtitleTracks, and DeleteSubtitleTracks', () =>
 
 describe('cleanup on media file delete and replacement', () => {
   it('releases all attached subtitle objects when DeleteMediaFiles runs', async () => {
-    const { file } = await addMp4('delete-with-subs.mp4')
+    const { file, objectId } = await addMp4('delete-with-subs.mp4')
     const sub1 = await uploadSubtitle({ mediaFileId: file.id, language: 'en' })
     const sub2 = await uploadSubtitle({ mediaFileId: file.id, language: 'es' })
     await sub1.call()
@@ -716,7 +717,7 @@ describe('cleanup on media file delete and replacement', () => {
       mediaFileIds: [file.id],
     })
 
-    expect(gateway.objects.has(file.objectId)).toBe(false)
+    expect(gateway.objects.has(objectId)).toBe(false)
     expect(gateway.objects.has(sub1.objectId)).toBe(false)
     expect(gateway.objects.has(sub2.objectId)).toBe(false)
     const remainingTracks = await database.db
@@ -816,50 +817,23 @@ describe('GetPlayback with subtitles against a running Gateway', () => {
     const adminIam = iamClient(realApp, superAdmin.headers)
     const adminCinema = cinemaClient(realApp, superAdmin.headers)
 
-    // Upload an MP4 and match it to a movie.
-    const videoData = mp4Bytes()
-    const videoUpload = await sdk.prepareUpload(videoData)
-    const videoPrep = await adminIam.prepareUpload({
-      app: App.CINEMA,
-      sizeBytes: BigInt(videoData.byteLength),
-      sharedLibrary: true,
-      manifestHash: videoUpload.manifestHash,
-    })
-    const videoObj = await sdk.upload(videoUpload, {
-      namespace: Namespace.CINEMA,
-      ticket: videoPrep.uploadTicket,
-      filename: 'Arrival.mp4',
-      mimeType: 'video/mp4',
-    })
-    const addedVideo = await adminCinema.addMediaFile({
-      reservationId: videoPrep.reservationId,
-      objectId: videoObj.id,
-    })
+    const { file } = await addMp4('Arrival.mp4')
     const matched = await adminCinema.matchMediaFile({
-      mediaFileId: addedVideo.file!.id,
+      mediaFileId: file.id,
       target: { case: 'tmdbMovieId', value: ++nextTmdbId },
     })
     const movieId =
       matched.file!.match.case === 'movie'
         ? matched.file!.match.value.movieId
         : ''
-    // GetPlayback plays only HLS, so the file also needs a video variant and its own audio.
-    const [videoVariantId, audioId] = [`obj-${randomUUID()}`, `obj-${randomUUID()}`]
-    await database.db.insert(iamObjectClaims).values([
-      { objectId: videoVariantId, app: 'cinema', bytes: 1024n },
-      { objectId: audioId, app: 'cinema', bytes: 1024n },
-    ])
-    await database.db.insert(cinemaVideoVariants).values({
-      mediaFileId: addedVideo.file!.id,
-      objectId: videoVariantId,
-    })
+    // GetPlayback also needs an audio track stored on its own.
     await database.db.insert(cinemaAudioTracks).values({
-      mediaFileId: addedVideo.file!.id,
+      mediaFileId: file.id,
       streamIndex: 1,
       codec: 'aac',
       channels: 2,
       isDefault: true,
-      objectId: audioId,
+      objectId: await claimObject(database, 1024n),
     })
 
     // Upload a WebVTT subtitle track to the media file.
@@ -878,7 +852,7 @@ describe('GetPlayback with subtitles against a running Gateway', () => {
       mimeType: 'text/vtt',
     })
     await adminCinema.addSubtitleTrack({
-      mediaFileId: addedVideo.file!.id,
+      mediaFileId: file.id,
       reservationId: subPrep.reservationId,
       objectId: subObj.id,
       language: 'eng',
