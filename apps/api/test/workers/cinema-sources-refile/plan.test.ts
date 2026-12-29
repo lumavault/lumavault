@@ -1,0 +1,114 @@
+import {
+  planSeasonRefile,
+  type SeasonEpisode,
+} from '#/workers/cinema-sources-refile/index.js'
+import { describe, expect, it } from 'vitest'
+
+const TITLES = [
+  'Pilot',
+  'The Bicycle Thief',
+  'Come Fly with Me',
+  'The Incident',
+  'Coal Digger',
+  'Run for Your Wife',
+]
+
+/** A season whose episodes hold the given file names, in episode order. Null is no file. */
+function season(filenames: (string | null)[], fromJob = true): SeasonEpisode[] {
+  return TITLES.map((title, i) => {
+    const filename = filenames[i] ?? null
+    return {
+      id: `episode-${i + 1}`,
+      episodeNumber: i + 1,
+      title,
+      file: filename ? { id: `file-${i + 1}`, filename, fromJob } : null,
+    }
+  })
+}
+
+const moves = (episodes: SeasonEpisode[]) =>
+  planSeasonRefile(episodes).moves.map(
+    ({ from, to }) => `${from.episodeNumber}>${to.episodeNumber}`,
+  )
+
+describe('planSeasonRefile', () => {
+  it('moves the files of a disc-order pack to the episodes they name', () => {
+    const plan = planSeasonRefile(
+      season([
+        'show.s01e01.Pilot.1080p.mkv',
+        'show.s01e02.Run for Your Wife.1080p.mkv',
+        'show.s01e03.The Bicycle Thief.1080p.mkv',
+        'show.s01e04.Come Fly with Me.1080p.mkv',
+        'show.s01e05.The Incident.1080p.mkv',
+        'show.s01e06.Coal Digger.1080p.mkv',
+      ]),
+    )
+    expect(plan.unclear).toBe(false)
+    expect(plan.duplicates).toEqual([])
+    expect(
+      plan.moves.map(({ from, to }) => [from.episodeNumber, to.episodeNumber]),
+    ).toEqual([
+      [2, 6],
+      [3, 2],
+      [4, 3],
+      [5, 4],
+      [6, 5],
+    ])
+  })
+
+  it('moves a file to an episode that has none', () => {
+    expect(
+      moves(season([null, null, 'show.s01e03.The Bicycle Thief.mkv'])),
+    ).toEqual(['3>2'])
+  })
+
+  it('calls a misfiled file a duplicate when its episode keeps a file', () => {
+    const plan = planSeasonRefile(
+      season([
+        null,
+        'show.s01e02.Run for Your Wife.mkv',
+        'show.s01e03.The Bicycle Thief.mkv',
+        'Show.S01E04.1080p.WEB-DL.mkv',
+        'show.s01e05.The Incident.mkv',
+        'show.s01e06.Coal Digger.mkv',
+      ]),
+    )
+    expect(plan.duplicates.map((e) => e.episodeNumber)).toEqual([5])
+    expect(
+      plan.moves.map(({ from, to }) => [from.episodeNumber, to.episodeNumber]),
+    ).toEqual([
+      [2, 6],
+      [3, 2],
+      [6, 5],
+    ])
+  })
+
+  it('leaves untitled and rightly named files alone', () => {
+    const plan = planSeasonRefile(
+      season([
+        'Show.S01E01.1080p.WEB-DL.mkv',
+        'show.s01e02.The Bicycle Thief.mkv',
+        'Show.S01E03.PROPER.1080p.mkv',
+      ]),
+    )
+    expect(plan).toEqual({ moves: [], duplicates: [], unclear: false })
+  })
+
+  it('leaves a file no download job made alone', () => {
+    const plan = planSeasonRefile(
+      season([null, 'show.s01e02.Run for Your Wife.mkv'], false),
+    )
+    expect(plan).toEqual({ moves: [], duplicates: [], unclear: false })
+  })
+
+  it('touches nothing when two files name the same episode', () => {
+    const plan = planSeasonRefile(
+      season([
+        'show.s01e01.Coal Digger.mkv',
+        'show.s01e02.Coal Digger.mkv',
+        'show.s01e03.The Bicycle Thief.mkv',
+      ]),
+    )
+    expect(plan).toEqual({ moves: [], duplicates: [], unclear: true })
+  })
+})

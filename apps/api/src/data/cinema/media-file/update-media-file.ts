@@ -15,6 +15,7 @@ import type {
   BackfillReasonValue,
   BackfillStateValue,
   LinkMediaFileResult,
+  MediaFileEpisodeMove,
   MediaFileMatchTarget,
   MediaFileRow,
 } from './types.js'
@@ -133,6 +134,39 @@ export async function linkMediaFileToTarget(
     replacedFileId,
     replacedObjectIds,
   }
+}
+
+/**
+ * Moves original files to other episodes together, so files that trade places never share an
+ * episode. Changes nothing and returns false when a file is no longer on the episode it moves
+ * from. Call inside a transaction, with every target either empty or left by one of the moves.
+ */
+export async function moveMediaFilesToEpisodes(
+  db: DbOrTx,
+  moves: MediaFileEpisodeMove[],
+): Promise<boolean> {
+  const ids = moves.map((move) => move.mediaFileId)
+  const locked = await db
+    .select({ id: cinemaMediaFiles.id, episodeId: cinemaMediaFiles.episodeId })
+    .from(cinemaMediaFiles)
+    .where(inArray(cinemaMediaFiles.id, ids))
+    .for('update')
+  const episodeOf = new Map(locked.map((row) => [row.id, row.episodeId]))
+  if (moves.some((m) => episodeOf.get(m.mediaFileId) !== m.fromEpisodeId)) {
+    return false
+  }
+  // Unlink first: the one original per episode index is checked row by row.
+  await db
+    .update(cinemaMediaFiles)
+    .set({ episodeId: null })
+    .where(inArray(cinemaMediaFiles.id, ids))
+  for (const move of moves) {
+    await db
+      .update(cinemaMediaFiles)
+      .set({ episodeId: move.toEpisodeId })
+      .where(eq(cinemaMediaFiles.id, move.mediaFileId))
+  }
+  return true
 }
 
 /**
