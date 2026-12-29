@@ -230,27 +230,20 @@ async function insertEpisode() {
 }
 
 // A stored media file for the target. With hls, it gets a video variant and one stored audio
-// track whose layouts are saved unless the variant's video is given as a Gateway object, and
-// mp4 false stores it with no MP4.
+// track whose layouts are saved unless the variant's video is given as a Gateway object.
 async function insertFile(
   target: { movieId?: string; episodeId?: string },
-  hls?: { video?: SyntheticFmp4; videoObjectId?: string; mp4?: boolean },
+  hls?: { video?: SyntheticFmp4; videoObjectId?: string },
 ) {
-  const objectId = hls?.mp4 === false ? null : `obj-${randomUUID()}`
-  if (objectId) {
-    await claim(objectId)
-  }
   const [file] = await database.db
     .insert(cinemaMediaFiles)
     .values({
-      objectId,
       filename: 'title.mkv',
-      container: 'mp4',
       movieId: target.movieId ?? null,
       episodeId: target.episodeId ?? null,
     })
     .returning()
-  // A track kept inside the original only, which HLS cannot serve.
+  // A track with no object of its own, which HLS cannot serve.
   await database.db.insert(cinemaAudioTracks).values({
     mediaFileId: file!.id,
     streamIndex: 2,
@@ -304,7 +297,7 @@ async function insertCopies(
   const movie = await insertMovie()
   const [file] = await database.db
     .insert(cinemaMediaFiles)
-    .values({ filename: 'title.mkv', container: 'mp4', movieId: movie.id })
+    .values({ filename: 'title.mkv', movieId: movie.id })
     .returning()
   const videoIds: string[] = []
   for (const [name, sizeBytes] of videos) {
@@ -632,29 +625,17 @@ describe('StartDownload', () => {
     }
   })
 
-  it('starts a download for a file stored with no MP4', async () => {
-    const movie = await insertMovie()
-    const file = await insertFile({ movieId: movie.id }, { mp4: false })
-
-    const reply = await cinemaClient(alice.headers).startDownload({
-      target: movieRef(movie.id),
-      capabilities: IPHONE,
-    })
-    expect(reply.mediaFileId).toBe(file.id)
-    expect(reply.master?.mimeType).toBe('application/vnd.apple.mpegurl')
-  })
-
-  it('fails with FAILED_PRECONDITION for a title with no file or no HLS file', async () => {
+  it('fails with FAILED_PRECONDITION for a title with no file, no video, or no HLS on the device', async () => {
     const fileless = await insertMovie()
-    const mp4Only = await insertMovie()
-    await insertFile({ movieId: mp4Only.id })
+    const noVideo = await insertMovie()
+    await insertFile({ movieId: noVideo.id })
     const playable = await insertMovie()
     await insertFile({ movieId: playable.id }, {})
     const client = cinemaClient(alice.headers)
 
     const cases = [
       { target: movieRef(fileless.id), capabilities: IPHONE },
-      { target: movieRef(mp4Only.id), capabilities: IPHONE },
+      { target: movieRef(noVideo.id), capabilities: IPHONE },
       // A device that declares no HLS cannot take a download.
       {
         target: movieRef(playable.id),
@@ -671,7 +652,7 @@ describe('StartDownload', () => {
     }
     expect(failures).toEqual([
       ['movie has no playable source', NoPlayableSourceReason.NO_FILE],
-      ['movie has no HLS file', NoPlayableSourceReason.NOT_CONVERTED],
+      ['movie has no playable source', NoPlayableSourceReason.NO_FILE],
       ['device does not play HLS', NoPlayableSourceReason.UNSPECIFIED],
     ])
     expect(await eventsFor(alice.id)).toEqual([])

@@ -10,20 +10,17 @@ import { LumaVaultClient, Namespace } from '@lumavault/sdk'
 import {
   BackfillState,
   CinemaService,
-  MediaContainer,
   MediaFileFilter,
   MediaFileKind,
-  UnsupportedMediaFormatErrorSchema,
   type ContinueWatchingItem,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
 import { RPC_INTERNAL_MESSAGE } from '#/constants.js'
-import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { deleteMediaFile } from '#/data/cinema/media-file/delete-media-file.js'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
-import { getActiveObjectClaim } from '#/data/iam/object-claim/get-object-claim.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -31,7 +28,6 @@ import {
   cinemaMediaFiles,
   cinemaMovies,
   cinemaSeries,
-  cinemaVideoVariants,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
 import { iamHouseholds, iamObjectClaims } from '#/db/schemas/iam.js'
@@ -46,12 +42,7 @@ import { DELETE_BATCH_MAX_IDS } from '#/routers/cinema/constants.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
-import {
-  APP_NAMESPACE,
-  reserveUpload,
-  signObjectReadTicket,
-  storeServerObject,
-} from '#/services/quotas/index.js'
+import { APP_NAMESPACE, signObjectReadTicket } from '#/services/quotas/index.js'
 import {
   continueWatchingOf,
   recentlyAddedOf,
@@ -68,7 +59,7 @@ import {
   startTestGateway,
   type TestGateway,
 } from '#test/support/gateway.js'
-import { iamClient, TEST_MANIFEST_HASH } from '#test/support/rpc.js'
+import { iamClient } from '#test/support/rpc.js'
 import { eq } from 'drizzle-orm'
 import type { Hono } from 'hono'
 import {
@@ -211,28 +202,6 @@ function ftypBytes(
   return buf
 }
 
-function ebmlBytes(docType: string): Uint8Array {
-  const docTypeBytes = Buffer.from(docType, 'ascii')
-  return Uint8Array.from([
-    0x1a,
-    0x45,
-    0xdf,
-    0xa3,
-    0x9f,
-    0x42,
-    0x82,
-    0x80 | docTypeBytes.length,
-    ...docTypeBytes,
-  ])
-}
-
-function aviBytes(): Uint8Array {
-  const buf = new Uint8Array(16)
-  buf.set(Buffer.from('RIFF', 'ascii'), 0)
-  buf.set(Buffer.from('AVI ', 'ascii'), 8)
-  return buf
-}
-
 async function catchConnectError(
   promise: Promise<unknown>,
 ): Promise<ConnectError | null> {
@@ -315,33 +284,34 @@ afterAll(async () => {
   await database?.drop()
 })
 
-async function prepareSharedCinemaUpload(
-  caller: TestUser,
-  data: Uint8Array,
-  options: {
-    filename?: string
-    mimeType?: string
-    sizeBytes?: bigint
-    reserveBytes?: bigint
-  } = {},
-) {
-  const actualSize = options.sizeBytes ?? BigInt(data.byteLength)
-  const reserveSize =
-    options.reserveBytes ?? (actualSize > 0n ? actualSize : 64n)
-  const { reservationId } = await iamClient(app, caller.headers).prepareUpload({
-    app: App.CINEMA,
-    sizeBytes: reserveSize,
-    sharedLibrary: true,
-    manifestHash: TEST_MANIFEST_HASH,
-  })
+// Stores a library file whose HLS video is on the Gateway.
+async function addFile(
+  filename: string,
+  sizeBytes = 512n,
+  addedAt = new Date(),
+): Promise<{ id: string; objectId: string }> {
+  const [file] = await database.db
+    .insert(cinemaMediaFiles)
+    .values({ filename, addedAt })
+    .returning()
+  const objectId = await commitClaimed(filename, sizeBytes)
+  await createVideoVariant(database.db, file!.id, objectId)
+  return { id: file!.id, objectId }
+}
+
+async function commitClaimed(
+  filename: string,
+  sizeBytes: bigint,
+): Promise<string> {
   const objectId = gateway.commit({
-    app: 'cinema',
-    filename: options.filename ?? 'movie.mp4',
-    mimeType: options.mimeType,
-    data,
-    sizeBytes: actualSize,
+    filename,
+    data: new Uint8Array(0),
+    sizeBytes,
   })
-  return { reservationId, objectId }
+  await database.db
+    .insert(iamObjectClaims)
+    .values({ objectId, app: 'cinema', bytes: sizeBytes })
+  return objectId
 }
 
 describe('Super-Admin access', () => {
@@ -349,10 +319,6 @@ describe('Super-Admin access', () => {
     string,
     (client: Client<typeof CinemaService>) => Promise<unknown>,
   ][] = [
-    [
-      'AddMediaFile',
-      (c) => c.addMediaFile({ reservationId: randomUUID(), objectId: 'obj-1' }),
-    ],
     ['ListMediaFiles', (c) => c.listMediaFiles({})],
     [
       'DeleteMediaFiles',
@@ -383,638 +349,7 @@ describe('Super-Admin access', () => {
   )
 })
 
-describe('AddMediaFile', () => {
-  it('adds MP4 and QuickTime MOV files and lists them with filename, container, and size', async () => {
-    const mp4Upload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
-      { filename: 'Dune.Part.Two.2024.mp4', sizeBytes: 4_200_000_000n },
-    )
-    const movUpload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('qt  ', ['qt  ']),
-      { filename: 'Home.Movie.mov', sizeBytes: 980_000_000n },
-    )
-
-    const client = cinemaClient(app, superAdmin.headers)
-    const mp4Res = await client.addMediaFile(mp4Upload)
-    const movRes = await client.addMediaFile(movUpload)
-
-    expect(mp4Res.file).toMatchObject({
-      objectId: mp4Upload.objectId,
-      filename: 'Dune.Part.Two.2024.mp4',
-      sizeBytes: 4_200_000_000n,
-      kind: MediaFileKind.ORIGINAL,
-      container: MediaContainer.MP4,
-      match: { case: undefined },
-    })
-    expect(mp4Res.file!.id).toMatch(/^[0-9a-f-]{36}$/)
-    expect(mp4Res.file!.addedAt).toBeDefined()
-
-    expect(movRes.file).toMatchObject({
-      objectId: movUpload.objectId,
-      filename: 'Home.Movie.mov',
-      sizeBytes: 980_000_000n,
-      kind: MediaFileKind.ORIGINAL,
-      container: MediaContainer.MOV,
-      match: { case: undefined },
-    })
-
-    const listed = await client.listMediaFiles({})
-    expect(listed.files.map((f) => f.id)).toEqual([
-      mp4Res.file!.id,
-      movRes.file!.id,
-    ])
-    expect(listed.files.map((f) => f.container)).toEqual([
-      MediaContainer.MP4,
-      MediaContainer.MOV,
-    ])
-    expect(listed.files.map((f) => f.sizeBytes)).toEqual([
-      4_200_000_000n,
-      980_000_000n,
-    ])
-
-    const byId = await getMediaFileById(database.db, mp4Res.file!.id)
-    expect(byId?.file.filename).toBe('Dune.Part.Two.2024.mp4')
-    expect(await getMediaFileById(database.db, 'not-a-uuid')).toBeNull()
-  })
-
-  it('recognizes MP4 files with a vendor major brand and mp42 compatible brand', async () => {
-    const upload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('XAVC', ['XAVC', 'mp42', 'iso2']),
-      { filename: 'camera.mp4', sizeBytes: 512n },
-    )
-    const res = await cinemaClient(app, superAdmin.headers).addMediaFile(upload)
-    expect(res.file?.container).toBe(MediaContainer.MP4)
-  })
-
-  it('is idempotent when called again with the same reservation and object', async () => {
-    const upload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('mp42', ['mp42', 'isom']),
-      { filename: 'retry.mp4', sizeBytes: 128n },
-    )
-    const client = cinemaClient(app, superAdmin.headers)
-    const first = await client.addMediaFile(upload)
-    const second = await client.addMediaFile(upload)
-    expect(second.file).toEqual(first.file)
-  })
-
-  it('rejects an MKV renamed to .mp4 with UnsupportedMediaFormatError and deletes it from the Gateway', async () => {
-    const upload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ebmlBytes('matroska'),
-      { filename: 'Inception.2010.mp4', sizeBytes: 1024n },
-    )
-    const err = await catchConnectError(
-      cinemaClient(app, superAdmin.headers).addMediaFile(upload),
-    )
-
-    expect(err).not.toBeNull()
-    expect(err!.code).toBe(Code.InvalidArgument)
-    const [detail] = err!.findDetails(UnsupportedMediaFormatErrorSchema)
-    expect(detail).toMatchObject({
-      detectedFormat: 'video/x-matroska',
-      supportedContainers: [MediaContainer.MP4, MediaContainer.MOV],
-    })
-
-    expect(gateway.deleted).toContain(upload.objectId)
-    expect(gateway.objects.has(upload.objectId)).toBe(false)
-
-    const [claim] = await database.db
-      .select()
-      .from(iamObjectClaims)
-      .where(eq(iamObjectClaims.objectId, upload.objectId))
-    expect(claim?.releasedAt).not.toBeNull()
-
-    const rows = await database.db.select().from(cinemaMediaFiles)
-    expect(rows).toHaveLength(0)
-  })
-
-  it.each([
-    ['WebM', ebmlBytes('webm'), 'video/webm'],
-    ['AVI', aviBytes(), 'video/x-msvideo'],
-    ['HEIC image', ftypBytes('heic', ['mif1', 'heic']), 'image/heic'],
-    [
-      'random bytes',
-      Uint8Array.from([0xde, 0xad, 0xbe, 0xef, 1, 2, 3, 4, 5, 6, 7, 8]),
-      '',
-    ],
-    ['empty file', new Uint8Array(0), ''],
-  ])(
-    'rejects %s renamed to .mp4 and releases the object',
-    async (_label, bytes, expectedFormat) => {
-      const upload = await prepareSharedCinemaUpload(superAdmin, bytes, {
-        filename: 'fake.mp4',
-        sizeBytes: BigInt(bytes.byteLength),
-        reserveBytes: 256n,
-      })
-      const err = await catchConnectError(
-        cinemaClient(app, superAdmin.headers).addMediaFile(upload),
-      )
-
-      expect(err?.code).toBe(Code.InvalidArgument)
-      const [detail] = err!.findDetails(UnsupportedMediaFormatErrorSchema)
-      expect(detail).toMatchObject({
-        detectedFormat: expectedFormat,
-        supportedContainers: [MediaContainer.MP4, MediaContainer.MOV],
-      })
-      expect(gateway.objects.has(upload.objectId)).toBe(false)
-    },
-  )
-
-  it('rejects bad IDs, wrong reservations, and non-shared-library uploads', async () => {
-    const client = cinemaClient(app, superAdmin.headers)
-    const mp4 = ftypBytes('isom', ['isom'])
-
-    expect(
-      await codeOf(client.addMediaFile({ reservationId: '', objectId: 'obj' })),
-    ).toBe(Code.InvalidArgument)
-    expect(
-      await codeOf(
-        client.addMediaFile({ reservationId: 'not-a-uuid', objectId: 'obj' }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(
-      await codeOf(
-        client.addMediaFile({ reservationId: randomUUID(), objectId: '' }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          reservationId: randomUUID(),
-          objectId: '../escape',
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          reservationId: randomUUID(),
-          objectId: randomUUID(),
-        }),
-      ),
-    ).toBe(Code.NotFound)
-
-    // Reservation belonging to a different Super-Admin.
-    const otherUpload = await prepareSharedCinemaUpload(otherSuperAdmin, mp4)
-    expect(await codeOf(client.addMediaFile(otherUpload))).toBe(
-      Code.PermissionDenied,
-    )
-
-    // Household-billed Cinema reservation is refused without modifying household bytes.
-    // PrepareUpload refuses both, so reserve directly to prove the finish refuses them too.
-    const householdRes = await reserveUpload(ctx, {
-      userId: superAdmin.id,
-      app: 'cinema',
-      sizeBytes: 100n,
-      billing: { kind: 'household', householdId },
-    })
-    const householdObj = gateway.commit({
-      app: 'cinema',
-      filename: 'hh.mp4',
-      data: mp4,
-      sizeBytes: 100n,
-    })
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          reservationId: householdRes.reservationId,
-          objectId: householdObj,
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    const [hh] = await database.db
-      .select()
-      .from(iamHouseholds)
-      .where(eq(iamHouseholds.householdId, householdId))
-    expect(hh?.usedBytes).toBe(0n)
-
-    // Shared-library Arcade reservation is refused by CinemaService.
-    const arcadeRes = await reserveUpload(ctx, {
-      userId: superAdmin.id,
-      app: 'arcade',
-      sizeBytes: 100n,
-      billing: { kind: 'shared' },
-    })
-    const arcadeObj = gateway.commit({
-      app: 'arcade',
-      filename: 'rom.gba',
-      data: mp4,
-      sizeBytes: 100n,
-    })
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          reservationId: arcadeRes.reservationId,
-          objectId: arcadeObj,
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-
-    // Missing Gateway object fails with NotFound.
-    const missingRes = await iamClient(app, superAdmin.headers).prepareUpload({
-      app: App.CINEMA,
-      sizeBytes: 100n,
-      sharedLibrary: true,
-      manifestHash: TEST_MANIFEST_HASH,
-    })
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          reservationId: missingRes.reservationId,
-          objectId: randomUUID(),
-        }),
-      ),
-    ).toBe(Code.NotFound)
-
-    // Reusing an already-claimed object with a new reservation fails with AlreadyExists.
-    const claimed = await prepareSharedCinemaUpload(superAdmin, mp4)
-    await client.addMediaFile(claimed)
-    const secondRes = await iamClient(app, superAdmin.headers).prepareUpload({
-      app: App.CINEMA,
-      sizeBytes: 100n,
-      sharedLibrary: true,
-      manifestHash: TEST_MANIFEST_HASH,
-    })
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          reservationId: secondRes.reservationId,
-          objectId: claimed.objectId,
-        }),
-      ),
-    ).toBe(Code.AlreadyExists)
-  })
-
-  it('stores normalized audio tracks and optional claimed rendition objects', async () => {
-    const upload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
-      { filename: 'multi-audio.mp4', sizeBytes: 2_000n },
-    )
-    const renditionBytes = ftypBytes('isom', ['isom'])
-    const rendition = await prepareSharedCinemaUpload(
-      superAdmin,
-      renditionBytes,
-      { filename: 'track-fre.m4a' },
-    )
-
-    const client = cinemaClient(app, superAdmin.headers)
-    const res = await client.addMediaFile({
-      ...upload,
-      audioTracks: [
-        {
-          streamIndex: 2,
-          language: 'fre',
-          label: ' French 5.1 ',
-          codec: ' ac3 ',
-          channels: 6,
-          isDefault: false,
-          reservationId: rendition.reservationId,
-          objectId: rendition.objectId,
-        },
-        {
-          streamIndex: 0,
-          language: 'eng',
-          label: 'English',
-          codec: 'aac',
-          channels: 2,
-          isDefault: true,
-        },
-        {
-          streamIndex: 3,
-          language: 'und',
-          label: 'Commentary',
-          codec: 'aac',
-          channels: 2,
-          isDefault: false,
-        },
-        {
-          streamIndex: 4,
-          language: 'pt-br',
-          label: 'Portuguese',
-          codec: 'aac',
-          channels: 2,
-          isDefault: false,
-        },
-      ],
-    })
-
-    // The size adds up the video and the rendition, the same as the library list reports.
-    const size = 2_000n + BigInt(renditionBytes.byteLength)
-    expect(res.file!.sizeBytes).toBe(size)
-    const listed = await client.listMediaFiles({})
-    expect(listed.files.find((f) => f.id === res.file!.id)?.sizeBytes).toBe(
-      size,
-    )
-
-    const tracks = await listAudioTracksByMediaFileId(database.db, res.file!.id)
-    expect(tracks).toHaveLength(4)
-    expect(
-      tracks.map((t) => ({
-        streamIndex: t.streamIndex,
-        language: t.language,
-        label: t.label,
-        codec: t.codec,
-        channels: t.channels,
-        isDefault: t.isDefault,
-        objectId: t.objectId,
-      })),
-    ).toEqual([
-      {
-        streamIndex: 0,
-        language: 'en',
-        label: 'English',
-        codec: 'aac',
-        channels: 2,
-        isDefault: true,
-        objectId: null,
-      },
-      {
-        streamIndex: 2,
-        language: 'fr',
-        label: 'French 5.1',
-        codec: 'ac3',
-        channels: 6,
-        isDefault: false,
-        objectId: rendition.objectId,
-      },
-      {
-        streamIndex: 3,
-        language: null,
-        label: 'Commentary',
-        codec: 'aac',
-        channels: 2,
-        isDefault: false,
-        objectId: null,
-      },
-      {
-        streamIndex: 4,
-        language: 'pt-BR',
-        label: 'Portuguese',
-        codec: 'aac',
-        channels: 2,
-        isDefault: false,
-        objectId: null,
-      },
-    ])
-  })
-
-  it('rejects malformed language, duplicate streamIndex, and non-positive channels after releasing uploaded objects', async () => {
-    const client = cinemaClient(app, superAdmin.headers)
-    const mp4 = ftypBytes('isom', ['isom', 'mp41'], 512)
-
-    // Malformed language code releases main object and any audio rendition object.
-    const badLangUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'bad-lang.mp4',
-    })
-    const rendition = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom']),
-      { filename: 'rendition.m4a' },
-    )
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          ...badLangUpload,
-          audioTracks: [
-            {
-              streamIndex: 0,
-              language: 'not_a_tag!',
-              channels: 2,
-              reservationId: rendition.reservationId,
-              objectId: rendition.objectId,
-            },
-          ],
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(gateway.objects.has(badLangUpload.objectId)).toBe(false)
-    expect(gateway.objects.has(rendition.objectId)).toBe(false)
-
-    // An unrelated Cinema object passed without a reservation is rejected and left alone.
-    const artUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'art-adopt.mp4',
-    })
-    const art = await storeServerObject(
-      { db: database.db, gateway },
-      {
-        app: 'cinema',
-        filename: 'poster.jpg',
-        mimeType: 'image/jpeg',
-        bytes: new Uint8Array([1, 2, 3]),
-      },
-    )
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          ...artUpload,
-          audioTracks: [
-            {
-              streamIndex: 0,
-              language: 'en',
-              channels: 2,
-              objectId: art.objectId,
-            },
-          ],
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(gateway.objects.has(artUpload.objectId)).toBe(false)
-    expect(gateway.objects.has(art.objectId)).toBe(true)
-    expect(await getActiveObjectClaim(database.db, art.objectId)).not.toBeNull()
-
-    // Duplicate streamIndex releases uploaded object.
-    const dupIndexUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'dup-index.mp4',
-    })
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          ...dupIndexUpload,
-          audioTracks: [
-            { streamIndex: 1, language: 'en', channels: 2 },
-            { streamIndex: 1, language: 'es', channels: 2 },
-          ],
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(gateway.objects.has(dupIndexUpload.objectId)).toBe(false)
-
-    // Non-positive channels releases uploaded object.
-    const zeroChanUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'zero-chan.mp4',
-    })
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          ...zeroChanUpload,
-          audioTracks: [{ streamIndex: 0, language: 'en', channels: 0 }],
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(gateway.objects.has(zeroChanUpload.objectId)).toBe(false)
-  })
-
-  it('claims audio rendition reservations submitted on AudioTrackInput', async () => {
-    const videoUpload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
-      { filename: 'with-reserved-audio.mp4', sizeBytes: 4_000n },
-    )
-    const audio1 = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom']),
-      { filename: 'with-reserved-audio.audio.1.mp4', sizeBytes: 500n },
-    )
-
-    const client = cinemaClient(app, superAdmin.headers)
-    const res = await client.addMediaFile({
-      ...videoUpload,
-      audioTracks: [
-        {
-          streamIndex: 1,
-          language: 'eng',
-          label: 'English',
-          codec: 'aac',
-          channels: 2,
-          isDefault: true,
-          reservationId: audio1.reservationId,
-          objectId: audio1.objectId,
-        },
-      ],
-    })
-
-    const tracks = await listAudioTracksByMediaFileId(database.db, res.file!.id)
-    expect(tracks).toHaveLength(1)
-    expect(tracks[0]).toMatchObject({
-      streamIndex: 1,
-      language: 'en',
-      objectId: audio1.objectId,
-    })
-
-    const [claim] = await database.db
-      .select()
-      .from(iamObjectClaims)
-      .where(eq(iamObjectClaims.objectId, audio1.objectId))
-    expect(claim?.releasedAt).toBeNull()
-    expect(claim?.app).toBe('cinema')
-  })
-
-  it('stores an optional demuxed MP4 HLS video object and rejects invalid or conflicting HLS video uploads', async () => {
-    const mp4 = ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512)
-    const mov = ftypBytes('qt  ', ['qt  '])
-    const videoUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'with-hls-video.mp4',
-      sizeBytes: 4_000n,
-    })
-    const hlsVideoUpload = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'with-hls-video.video.mp4',
-      sizeBytes: 3_000n,
-    })
-
-    const client = cinemaClient(app, superAdmin.headers)
-    const added = await client.addMediaFile({
-      ...videoUpload,
-      hlsVideoReservationId: hlsVideoUpload.reservationId,
-      hlsVideoObjectId: hlsVideoUpload.objectId,
-    })
-
-    const variants = await database.db
-      .select()
-      .from(cinemaVideoVariants)
-      .where(eq(cinemaVideoVariants.mediaFileId, added.file!.id))
-    expect(variants.map((v) => v.objectId)).toEqual([hlsVideoUpload.objectId])
-
-    // Unpaired HLS video arguments reject and release newly uploaded primary and audio objects.
-    const unpairedMain = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'unpaired.mp4',
-    })
-    const unpairedAudio = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'unpaired.audio.mp4',
-    })
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          ...unpairedMain,
-          hlsVideoReservationId: randomUUID(),
-          hlsVideoObjectId: '',
-          audioTracks: [
-            {
-              streamIndex: 1,
-              language: 'en',
-              channels: 2,
-              reservationId: unpairedAudio.reservationId,
-              objectId: unpairedAudio.objectId,
-            },
-          ],
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(gateway.objects.has(unpairedMain.objectId)).toBe(false)
-    expect(gateway.objects.has(unpairedAudio.objectId)).toBe(false)
-
-    // QuickTime MOV is rejected for hls_video_object_id and both objects are released.
-    const movMain = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'mov-hls-main.mp4',
-    })
-    const movHls = await prepareSharedCinemaUpload(superAdmin, mov, {
-      filename: 'mov-hls.mov',
-    })
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          ...movMain,
-          hlsVideoReservationId: movHls.reservationId,
-          hlsVideoObjectId: movHls.objectId,
-        }),
-      ),
-    ).toBe(Code.InvalidArgument)
-    expect(gateway.objects.has(movMain.objectId)).toBe(false)
-    expect(gateway.objects.has(movHls.objectId)).toBe(false)
-
-    // Reusing an existing HLS video object ID on another file fails with AlreadyExists without releasing it.
-    const conflictMain = await prepareSharedCinemaUpload(superAdmin, mp4, {
-      filename: 'conflict-hls-main.mp4',
-    })
-    const conflictRes = await iamClient(app, superAdmin.headers).prepareUpload({
-      app: App.CINEMA,
-      sizeBytes: 3_000n,
-      sharedLibrary: true,
-      manifestHash: TEST_MANIFEST_HASH,
-    })
-    expect(
-      await codeOf(
-        client.addMediaFile({
-          ...conflictMain,
-          hlsVideoReservationId: conflictRes.reservationId,
-          hlsVideoObjectId: hlsVideoUpload.objectId,
-        }),
-      ),
-    ).toBe(Code.AlreadyExists)
-    expect(gateway.objects.has(conflictMain.objectId)).toBe(false)
-    expect(gateway.objects.has(hlsVideoUpload.objectId)).toBe(true)
-  })
-})
-
 describe('ListMediaFiles', () => {
-  async function addSample(filename: string, sizeBytes: bigint, addedAt: Date) {
-    const upload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom']),
-      { filename, sizeBytes },
-    )
-    const res = await cinemaClient(app, superAdmin.headers).addMediaFile(upload)
-    await database.db
-      .update(cinemaMediaFiles)
-      .set({ addedAt })
-      .where(eq(cinemaMediaFiles.id, res.file!.id))
-    return res.file!
-  }
-
   async function collectAllPages(
     client: Client<typeof CinemaService>,
     filter: MediaFileFilter,
@@ -1033,7 +368,7 @@ describe('ListMediaFiles', () => {
 
   it('shows a failed re-download only for a file its rule wanted replaced', async () => {
     const client = cinemaClient(app, superAdmin.headers)
-    const { id } = await addSample('failed.mp4', 100n, new Date())
+    const { id } = await addFile('failed.mp4', 100n, new Date())
     const shownFor = async (backfillReason: 'old_rule' | 'missing_copies') => {
       await database.db
         .update(cinemaMediaFiles)
@@ -1050,19 +385,19 @@ describe('ListMediaFiles', () => {
 
   it('filters by all, unspecified, unmatched, and matched with movie and episode joins', async () => {
     const t0 = new Date('2026-01-01T00:00:00.100Z')
-    const f1 = await addSample('unmatched-1.mp4', 100n, t0)
-    const f2 = await addSample('movie-1.mp4', 200n, t0)
-    const f3 = await addSample(
+    const f1 = await addFile('unmatched-1.mp4', 100n, t0)
+    const f2 = await addFile('movie-1.mp4', 200n, t0)
+    const f3 = await addFile(
       'unmatched-2.mp4',
       300n,
       new Date('2026-01-01T00:00:01.000Z'),
     )
-    const f4 = await addSample(
+    const f4 = await addFile(
       'episode-1.mp4',
       400n,
       new Date('2026-01-01T00:00:02.000Z'),
     )
-    const f5 = await addSample(
+    const f5 = await addFile(
       'movie-no-year.mp4',
       500n,
       new Date('2026-01-01T00:00:03.000Z'),
@@ -1142,6 +477,8 @@ describe('ListMediaFiles', () => {
     expect(matched.files.map((f) => f.id)).toEqual([f2.id, f4.id, f5.id])
     expect(matched.files[0]).toMatchObject({
       id: f2.id,
+      filename: 'movie-1.mp4',
+      kind: MediaFileKind.ORIGINAL,
       sizeBytes: 200n,
       match: {
         case: 'movie',
@@ -1226,18 +563,18 @@ describe('ListMediaFiles', () => {
 
   it('searches filenames case-insensitively, takes wildcards literally, and pages through results', async () => {
     const t0 = new Date('2026-01-01T00:00:00.000Z')
-    const dune1 = await addSample('Dune.2021.mp4', 100n, t0)
-    const dune2 = await addSample(
+    const dune1 = await addFile('Dune.2021.mp4', 100n, t0)
+    const dune2 = await addFile(
       'dune.part.two.mp4',
       200n,
       new Date('2026-01-01T00:00:01.000Z'),
     )
-    const percent = await addSample(
+    const percent = await addFile(
       '100%_real.mp4',
       300n,
       new Date('2026-01-01T00:00:02.000Z'),
     )
-    await addSample('severance.mp4', 400n, new Date('2026-01-01T00:00:03.000Z'))
+    await addFile('severance.mp4', 400n, new Date('2026-01-01T00:00:03.000Z'))
 
     const client = cinemaClient(app, superAdmin.headers)
 
@@ -1289,18 +626,8 @@ describe('ListMediaFiles', () => {
 })
 
 describe('DeleteMediaFiles', () => {
-  async function addMp4(filename: string, sizeBytes = 512n) {
-    const upload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
-      { filename, sizeBytes },
-    )
-    const res = await cinemaClient(app, superAdmin.headers).addMediaFile(upload)
-    return res.file!
-  }
-
   it('deletes an unmatched file, releases its claim, and removes it from Gateway and ListMediaFiles', async () => {
-    const file = await addMp4('unmatched.mp4', 1024n)
+    const file = await addFile('unmatched.mp4', 1024n)
 
     // A Super-Admin without a household can also delete shared library files.
     await cinemaClient(app, otherSuperAdmin.headers).deleteMediaFiles({
@@ -1330,7 +657,7 @@ describe('DeleteMediaFiles', () => {
   })
 
   it('succeeds when deleting an already-deleted or unknown file ID and rejects bad IDs', async () => {
-    const file = await addMp4('twice.mp4')
+    const file = await addFile('twice.mp4')
     const client = cinemaClient(app, superAdmin.headers)
 
     await client.deleteMediaFiles({ mediaFileIds: [file.id] })
@@ -1351,12 +678,13 @@ describe('DeleteMediaFiles', () => {
       await codeOf(client.deleteMediaFiles({ mediaFileIds: ['not-a-uuid'] })),
     ).toBe(Code.InvalidArgument)
     expect(await deleteMediaFile(database.db, 'not-a-uuid')).toBeNull()
+    expect(await getMediaFileById(database.db, 'not-a-uuid')).toBeNull()
   })
 
   it('deletes several files in one call and deletes a repeated ID once', async () => {
-    const first = await addMp4('batch-1.mp4')
-    const second = await addMp4('batch-2.mp4')
-    const third = await addMp4('batch-3.mp4')
+    const first = await addFile('batch-1.mp4')
+    const second = await addFile('batch-2.mp4')
+    const third = await addFile('batch-3.mp4')
     const client = cinemaClient(app, superAdmin.headers)
 
     const res = await client.deleteMediaFiles({
@@ -1372,7 +700,7 @@ describe('DeleteMediaFiles', () => {
   })
 
   it('rejects more IDs than the batch limit and one bad ID without deleting anything', async () => {
-    const file = await addMp4('kept.mp4')
+    const file = await addFile('kept.mp4')
     const client = cinemaClient(app, superAdmin.headers)
 
     expect(
@@ -1393,9 +721,9 @@ describe('DeleteMediaFiles', () => {
   })
 
   it('reports a file whose Gateway delete fails and still deletes the rest', async () => {
-    const first = await addMp4('partial-1.mp4')
-    const failing = await addMp4('partial-2.mp4')
-    const third = await addMp4('partial-3.mp4')
+    const first = await addFile('partial-1.mp4')
+    const failing = await addFile('partial-2.mp4')
+    const third = await addFile('partial-3.mp4')
     const client = cinemaClient(app, superAdmin.headers)
     const realDelete = gateway.delete.bind(gateway)
     const deleteSpy = vi
@@ -1428,78 +756,47 @@ describe('DeleteMediaFiles', () => {
   })
 
   it('releases HLS video and audio rendition objects and cascades audio_tracks rows on delete', async () => {
-    const upload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
-      { filename: 'with-audio.mp4', sizeBytes: 1024n },
-    )
-    const hlsVideoUpload = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512),
-      { filename: 'with-audio.video.mp4', sizeBytes: 768n },
-    )
-    const rendition = await prepareSharedCinemaUpload(
-      superAdmin,
-      ftypBytes('isom', ['isom']),
-      { filename: 'audio-es.m4a' },
-    )
+    const file = await addFile('with-audio.mp4', 768n)
+    const renditionId = await commitClaimed('audio-es.m4a', 64n)
+    await database.db.insert(cinemaAudioTracks).values([
+      { mediaFileId: file.id, streamIndex: 0, language: 'en' },
+      {
+        mediaFileId: file.id,
+        streamIndex: 1,
+        language: 'es',
+        objectId: renditionId,
+      },
+    ])
 
-    const client = cinemaClient(app, superAdmin.headers)
-    const added = await client.addMediaFile({
-      ...upload,
-      hlsVideoReservationId: hlsVideoUpload.reservationId,
-      hlsVideoObjectId: hlsVideoUpload.objectId,
-      audioTracks: [
-        {
-          streamIndex: 0,
-          language: 'en',
-          label: 'English',
-          codec: 'aac',
-          channels: 2,
-          isDefault: true,
-        },
-        {
-          streamIndex: 1,
-          language: 'es',
-          label: 'Spanish',
-          codec: 'aac',
-          channels: 2,
-          isDefault: false,
-          reservationId: rendition.reservationId,
-          objectId: rendition.objectId,
-        },
-      ],
+    await cinemaClient(app, superAdmin.headers).deleteMediaFiles({
+      mediaFileIds: [file.id],
     })
 
-    await client.deleteMediaFiles({ mediaFileIds: [added.file!.id] })
-
-    expect(gateway.deleted).toContain(added.file!.objectId)
-    expect(gateway.deleted).toContain(hlsVideoUpload.objectId)
-    expect(gateway.deleted).toContain(rendition.objectId)
-    expect(gateway.objects.has(hlsVideoUpload.objectId)).toBe(false)
-    expect(gateway.objects.has(rendition.objectId)).toBe(false)
+    expect(gateway.deleted.toSorted()).toEqual(
+      [file.objectId, renditionId].toSorted(),
+    )
 
     const [hlsVideoClaim] = await database.db
       .select()
       .from(iamObjectClaims)
-      .where(eq(iamObjectClaims.objectId, hlsVideoUpload.objectId))
+      .where(eq(iamObjectClaims.objectId, file.objectId))
     expect(hlsVideoClaim?.releasedAt).toBeInstanceOf(Date)
 
     const [renditionClaim] = await database.db
       .select()
       .from(iamObjectClaims)
-      .where(eq(iamObjectClaims.objectId, rendition.objectId))
+      .where(eq(iamObjectClaims.objectId, renditionId))
     expect(renditionClaim?.releasedAt).toBeInstanceOf(Date)
 
     const remainingTracks = await database.db
       .select()
       .from(cinemaAudioTracks)
-      .where(eq(cinemaAudioTracks.mediaFileId, added.file!.id))
+      .where(eq(cinemaAudioTracks.mediaFileId, file.id))
     expect(remainingTracks).toHaveLength(0)
   })
 
   it('reports an unexpected error with a generic reason, not its own text', async () => {
-    const file = await addMp4('hidden-reason.mp4')
+    const file = await addFile('hidden-reason.mp4')
     const client = cinemaClient(app, superAdmin.headers)
     const deleteSpy = vi
       .spyOn(gateway, 'delete')
@@ -1516,7 +813,7 @@ describe('DeleteMediaFiles', () => {
   })
 
   it('keeps the media file row when Gateway deletion fails so a retry completes cleanly', async () => {
-    const file = await addMp4('retry-delete.mp4')
+    const file = await addFile('retry-delete.mp4')
     const client = cinemaClient(app, superAdmin.headers)
     const deleteSpy = vi
       .spyOn(gateway, 'delete')
@@ -1548,7 +845,7 @@ describe('DeleteMediaFiles', () => {
   })
 
   it('hides a movie from library lists after deleting its file but keeps it in Continue Watching and GetMovie as not available', async () => {
-    const file = await addMp4('Dune.Part.Two.2024.mp4', 4_000n)
+    const file = await addFile('Dune.Part.Two.2024.mp4', 4_000n)
     const [movie] = await database.db
       .insert(cinemaMovies)
       .values({
@@ -1634,7 +931,7 @@ describe('DeleteMediaFiles', () => {
     })
 
     // Adding a replacement file brings the movie back with its saved watch progress.
-    const replacement = await addMp4('Dune.Part.Two.2024.Remux.mp4', 8_000n)
+    const replacement = await addFile('Dune.Part.Two.2024.Remux.mp4', 8_000n)
     await database.db
       .update(cinemaMediaFiles)
       .set({ movieId: movie!.id })
@@ -1683,8 +980,8 @@ describe('DeleteMediaFiles', () => {
       })
       .returning()
 
-    const file1 = await addMp4('Severance.S01E01.mp4', 1_000n)
-    const file2 = await addMp4('Severance.S01E02.mp4', 1_200n)
+    const file1 = await addFile('Severance.S01E01.mp4', 1_000n)
+    const file2 = await addFile('Severance.S01E02.mp4', 1_200n)
     await database.db
       .update(cinemaMediaFiles)
       .set({ episodeId: ep1!.id })
@@ -1783,7 +1080,7 @@ describe('DeleteMediaFiles', () => {
     })
 
     // Re-attaching a file to episode 2 restores the series and its saved progress.
-    const replacement = await addMp4('Severance.S01E02.v2.mp4', 1_500n)
+    const replacement = await addFile('Severance.S01E02.v2.mp4', 1_500n)
     await database.db
       .update(cinemaMediaFiles)
       .set({ episodeId: ep2!.id })
@@ -1839,7 +1136,7 @@ describe('DeleteMediaFiles against a running Gateway', () => {
     const mp4 = ftypBytes('isom', ['isom', 'iso2', 'avc1', 'mp41'], 512)
     const sdk = new LumaVaultClient({ baseUrl: gw.baseUrl })
     const upload = await sdk.prepareUpload(mp4)
-    const { reservationId, uploadTicket } = await iamClient(
+    const { uploadTicket } = await iamClient(
       gwApp,
       gwAdmin.headers,
     ).prepareUpload({
@@ -1857,11 +1154,17 @@ describe('DeleteMediaFiles against a running Gateway', () => {
     })
 
     const cinema = cinemaClient(gwApp, gwAdmin.headers)
-    const added = await cinema.addMediaFile({
-      reservationId,
+    await gwDatabase.db.insert(iamObjectClaims).values({
       objectId: uploaded.id,
+      app: 'cinema',
+      bytes: BigInt(mp4.byteLength),
     })
-    const mediaFileId = added.file!.id
+    const [file] = await gwDatabase.db
+      .insert(cinemaMediaFiles)
+      .values({ filename: 'gateway-delete.mp4' })
+      .returning()
+    const mediaFileId = file!.id
+    await createVideoVariant(gwDatabase.db, mediaFileId, uploaded.id)
 
     expect(await gwCtx.gateway.stat(uploaded.id)).not.toBeNull()
     const { ticket: readTicket } = await signObjectReadTicket(

@@ -30,6 +30,7 @@ import {
   UPGRADE_CHECK_INTERVAL_MS,
   upgradeLowCopies,
 } from '#/workers/cinema-sources-upgrade/index.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import { createTestContext } from '#test/support/context.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq, isNull } from 'drizzle-orm'
@@ -114,17 +115,11 @@ async function addMovieFile(options: FileOptions = {}) {
     .insert(cinemaMovies)
     .values({ tmdbId, title: `Movie ${tmdbId}` })
     .returning()
-  const objectId = `obj-${randomUUID()}`
-  await ctx.db
-    .insert(iamObjectClaims)
-    .values({ objectId, app: 'cinema', bytes: 1000n })
   const preset = options.preset === undefined ? '1080p' : options.preset
   const [file] = await ctx.db
     .insert(cinemaMediaFiles)
     .values({
-      objectId,
       filename: 'video.mp4',
-      container: 'mp4',
       movieId: movie!.id,
       addedAt: ago((options.addedDaysAgo ?? 1) * DAY_MS),
       upgradeCheckedAt: options.checkedAt ?? null,
@@ -138,6 +133,7 @@ async function addMovieFile(options: FileOptions = {}) {
           }),
     })
     .returning()
+  await addHlsVideo(ctx, file!.id)
   if (options.downloaded ?? true) {
     await ctx.db.insert(cinemaDownloadJobs).values({
       tmdbMovieId: tmdbId,

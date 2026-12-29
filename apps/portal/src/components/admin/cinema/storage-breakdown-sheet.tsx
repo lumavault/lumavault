@@ -114,7 +114,7 @@ function breakdownRow({ object }: StoredObject): BreakdownRow {
       }
     }
     default:
-      return { section: 'Video', label: 'Whole MP4' }
+      return { section: 'Video', label: 'Unknown' }
   }
 }
 

@@ -7,6 +7,7 @@ import {
 } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -275,13 +276,9 @@ describe('cinema-matcher worker', () => {
     })
     const [row] = await database.db
       .insert(cinemaMediaFiles)
-      .values({
-        objectId,
-        filename,
-        container: 'mp4',
-        kind: 'original',
-      })
+      .values({ filename, kind: 'original' })
       .returning()
+    await createVideoVariant(database.db, row!.id, objectId)
     return { id: row!.id, objectId }
   }
 

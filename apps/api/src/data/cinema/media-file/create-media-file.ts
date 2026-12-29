@@ -3,7 +3,7 @@ import { cinemaMediaFiles } from '#/db/schemas/cinema.js'
 
 import type { MediaFileRow, NewMediaFile } from './types.js'
 
-/** Records a new unmatched original media file. Fails with a unique violation if objectId is already recorded. */
+/** Records a new unmatched original media file. */
 export async function createMediaFile(
   db: DbOrTx,
   input: NewMediaFile,
@@ -11,9 +11,7 @@ export async function createMediaFile(
   const [row] = await db
     .insert(cinemaMediaFiles)
     .values({
-      objectId: input.objectId,
       filename: input.filename,
-      container: input.container,
       kind: 'original',
       conversionRuleVersion: input.conversionRuleVersion ?? null,
       backfillState: input.backfillState ?? null,

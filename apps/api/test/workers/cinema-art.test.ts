@@ -43,6 +43,7 @@ import {
   copyPendingCinemaArt,
   createCinemaArtWorker,
 } from '#/workers/cinema-art/index.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -1078,21 +1079,11 @@ describe('cinema-art worker end-to-end with running Gateway and browse RPCs', ()
     movieId?: string
     episodeId?: string
   }): Promise<void> {
-    const objectId = `vid-${randomUUID()}`
-    await database.db.insert(iamObjectClaims).values({
-      objectId,
-      householdId: null,
-      app: 'cinema',
-      bytes: 1024n,
-    })
-    await database.db.insert(cinemaMediaFiles).values({
-      objectId,
-      filename: 'playable.mp4',
-      movieId: target.movieId ?? null,
-      episodeId: target.episodeId ?? null,
-      container: 'mp4',
-      kind: 'original',
-    })
+    const [file] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({ filename: 'playable.mp4', ...target })
+      .returning()
+    await addHlsVideo(database, file!.id)
   }
 
   async function expectGatewayImage(

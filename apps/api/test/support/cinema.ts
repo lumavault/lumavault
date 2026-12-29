@@ -17,6 +17,7 @@ import type { IamApp } from '#/iam/constants.js'
 import type { ModuleContext } from '#/server/modules.js'
 import { eq } from 'drizzle-orm'
 
+import { addHlsVideo } from './cinema-objects.js'
 import { signUp, type TestUser } from './context.js'
 
 /** The My List kind and TMDB ID of a library movie or series, for seeding saves. */
@@ -146,18 +147,16 @@ export function cinemaSeed(getCtx: () => ModuleContext) {
     addedAt?: Date
     filename?: string
   }) {
-    const objectId = await claimObject()
     const [row] = await getCtx()
       .db.insert(cinemaMediaFiles)
       .values({
-        objectId,
         filename: options.filename ?? 'video.mp4',
         movieId: options.movieId ?? null,
         episodeId: options.episodeId ?? null,
-        container: 'mp4',
         addedAt: options.addedAt ?? new Date(),
       })
       .returning()
+    await addHlsVideo(getCtx(), row!.id, 1024n)
     return row!
   }
 

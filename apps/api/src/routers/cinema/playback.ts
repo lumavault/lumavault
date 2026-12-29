@@ -70,7 +70,7 @@ export const module: ApiModule = {
         listAudioTracksByMediaFileId(ctx.db, file.id),
         listVideoVariantsByMediaFileId(ctx.db, file.id),
       ])
-      const missing = missingHlsReason(videoVariants.length > 0, audioTracks)
+      const missing = missingHlsReason(audioTracks)
       if (missing !== null) {
         throw noPlayableSourceError(
           target,

@@ -4,7 +4,6 @@ import {
   DeleteMediaFilesResponseSchema,
   ListMediaFilesResponseSchema,
   ListTitlesResponseSchema,
-  MediaContainer,
   MediaFileFilter,
   type DeleteMediaFilesRequest,
   type ListMediaFilesRequest,
@@ -21,10 +20,8 @@ const MOVIE_FILES = create(ListMediaFilesResponseSchema, {
   files: [
     {
       id: 'file-1',
-      objectId: 'obj-1',
       filename: 'dune.mov',
       sizeBytes: 8n * GIB,
-      container: MediaContainer.MOV,
       match: {
         case: 'movie',
         value: {
@@ -61,10 +58,8 @@ const SERIES_EPISODE_FILES = create(ListMediaFilesResponseSchema, {
   files: [
     {
       id: 'file-2',
-      objectId: 'obj-2',
       filename: 'the-bear-1x02.mp4',
       sizeBytes: 1536n * 1024n * 1024n,
-      container: MediaContainer.MP4,
       match: {
         case: 'episode',
         value: {
@@ -80,10 +75,8 @@ const SERIES_EPISODE_FILES = create(ListMediaFilesResponseSchema, {
     },
     {
       id: 'file-2b',
-      objectId: 'obj-2b',
       filename: 'the-bear-2x01.mp4',
       sizeBytes: GIB,
-      container: MediaContainer.MP4,
       match: {
         case: 'episode',
         value: {
@@ -104,17 +97,13 @@ const UNMATCHED_FILES = create(ListMediaFilesResponseSchema, {
   files: [
     {
       id: 'file-3',
-      objectId: 'obj-3',
       filename: 'home-movie.mp4',
       sizeBytes: 512n * 1024n * 1024n,
-      container: MediaContainer.MP4,
     },
     {
       id: 'file-4',
-      objectId: 'obj-4',
       filename: 'mystery-clip.mov',
       sizeBytes: GIB,
-      container: MediaContainer.MOV,
     },
   ],
 })

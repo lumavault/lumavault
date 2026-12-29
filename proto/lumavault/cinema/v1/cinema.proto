@@ -129,11 +129,6 @@ service CinemaService {
 
   // Library management. Restricted to library managers (Super-Admin in v1).
 
-  // Finishes a shared-library Cinema upload reservation, verifies the object is MP4 or MOV,
-  // and registers it as an unmatched original media file. Rejects unsupported formats with
-  // INVALID_ARGUMENT and UnsupportedMediaFormatError after deleting the object.
-  rpc AddMediaFile(AddMediaFileRequest) returns (AddMediaFileResponse);
-
   // Lists library media files with an optional match-status filter, filename search, and cursor pagination.
   rpc ListMediaFiles(ListMediaFilesRequest) returns (ListMediaFilesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -723,8 +718,7 @@ message PlaybackSource {
   // Storage Gateway stream URL supporting HTTP 206 byte-range requests, with a short-lived
   // read ticket minted by CinemaService embedded in the token query parameter.
   string url = 1;
-  // MIME type of the stream, for example "video/mp4", "video/quicktime", or
-  // "application/vnd.apple.mpegurl" for HLS playlists.
+  // MIME type of the stream, "application/vnd.apple.mpegurl" for HLS playlists.
   string mime_type = 2;
   google.protobuf.Timestamp expires_at = 3;
 }
@@ -872,12 +866,6 @@ message SetWatchedResponse {
 
 // Library management and catalog lookup messages.
 
-enum MediaContainer {
-  MEDIA_CONTAINER_UNSPECIFIED = 0;
-  MEDIA_CONTAINER_MP4 = 1;
-  MEDIA_CONTAINER_MOV = 2;
-}
-
 enum MediaFileKind {
   MEDIA_FILE_KIND_UNSPECIFIED = 0;
   MEDIA_FILE_KIND_ORIGINAL = 1;
@@ -924,12 +912,12 @@ message MatchedEpisode {
 }
 
 message MediaFile {
+  reserved 2, 6;
+  reserved "object_id", "container";
   string id = 1;
-  string object_id = 2;
   string filename = 3;
   uint64 size_bytes = 4;
   MediaFileKind kind = 5;
-  MediaContainer container = 6;
   // Unset while the file is unmatched.
   oneof match {
     MatchedMovie movie = 7;
@@ -937,39 +925,6 @@ message MediaFile {
   }
   google.protobuf.Timestamp added_at = 9;
   BackfillState backfill_state = 10;
-}
-
-// AudioTrackInput registers an audio stream discovered on an uploaded media file.
-message AudioTrackInput {
-  uint32 stream_index = 1;
-  // Optional BCP-47 language code.
-  string language = 2;
-  string label = 3;
-  string codec = 4;
-  uint32 channels = 5;
-  bool is_default = 6;
-  // Optional claimed object ID for an extracted audio rendition.
-  string object_id = 7;
-  // Optional reservation ID from IamService.PrepareUpload for a newly uploaded audio rendition.
-  string reservation_id = 8;
-}
-
-message AddMediaFileRequest {
-  // Reservation ID from IamService.PrepareUpload with shared_library set to true.
-  string reservation_id = 1;
-  // Object ID returned by StorageService.CommitObject.
-  string object_id = 2;
-  repeated AudioTrackInput audio_tracks = 3;
-  // Optional reservation ID from IamService.PrepareUpload for a demuxed video-only fMP4
-  // used for HLS playback. Must be paired with hls_video_object_id.
-  string hls_video_reservation_id = 4;
-  // Optional object ID returned by StorageService.CommitObject for the demuxed HLS video.
-  // Must be paired with hls_video_reservation_id.
-  string hls_video_object_id = 5;
-}
-
-message AddMediaFileResponse {
-  MediaFile file = 1;
 }
 
 message ListMediaFilesRequest {
@@ -1143,13 +1098,6 @@ message DeleteSubtitleTracksResponse {}
 
 // Typed Connect error detail messages.
 
-// Attached to INVALID_ARGUMENT when an uploaded file is not MP4 or MOV.
-message UnsupportedMediaFormatError {
-  // Best-effort detected format or MIME type, empty if unrecognized.
-  string detected_format = 1;
-  repeated MediaContainer supported_containers = 2;
-}
-
 enum CatalogErrorReason {
   CATALOG_ERROR_REASON_UNSPECIFIED = 0;
   // Server has no metadata catalog API key configured (FAILED_PRECONDITION).
@@ -1169,9 +1117,9 @@ message CatalogError {
 enum NoPlayableSourceReason {
   // No reason given, for example a device that cannot play the stored video.
   NO_PLAYABLE_SOURCE_REASON_UNSPECIFIED = 0;
-  // The title has no file in the library.
+  // The title has no file with a stored video in the library.
   NO_PLAYABLE_SOURCE_REASON_NO_FILE = 1;
-  // The file's HLS video or audio is not stored yet.
+  // The file has audio, but no track is stored on its own, which HLS needs.
   NO_PLAYABLE_SOURCE_REASON_NOT_CONVERTED = 2;
   // The file has HLS video but no audio track at all.
   NO_PLAYABLE_SOURCE_REASON_NO_AUDIO = 3;

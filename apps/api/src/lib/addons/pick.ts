@@ -645,11 +645,7 @@ function layoutMatchesCandidate(
   candidate: AddonCandidate,
   layout: ShowLayoutEntry,
 ): boolean {
-  if (
-    layout.releaseType === null &&
-    layout.videoCodec === null &&
-    layout.container === null
-  ) {
+  if (layout.releaseType === null && layout.videoCodec === null) {
     return false
   }
   if (
@@ -662,9 +658,6 @@ function layoutMatchesCandidate(
     layout.videoCodec !== null &&
     candidate.videoCodec !== layout.videoCodec
   ) {
-    return false
-  }
-  if (layout.container !== null && candidate.container !== layout.container) {
     return false
   }
   return true

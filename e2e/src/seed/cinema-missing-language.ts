@@ -51,9 +51,9 @@ async function addStoredEpisode(
   const fileId = await rowId(
     db,
     `insert into cinema.media_files
-       (filename, container, episode_id, height, video_codec, duration_ms, matched_preset,
+       (filename, episode_id, height, video_codec, duration_ms, matched_preset,
         failed_copy_kinds, pending_copy_kinds)
-     values ($1, 'mp4', $2, 2160, 'hevc', 1500000, '4k', '{}', '{}') returning id`,
+     values ($1, $2, 2160, 'hevc', 1500000, '4k', '{}', '{}') returning id`,
     [`Seed.Frieren.S01E0${number}.mkv`, episodeId],
   )
   for (const [index, language] of languages.entries()) {
@@ -86,9 +86,9 @@ async function addStoredMovie(
   const fileId = await rowId(
     db,
     `insert into cinema.media_files
-       (filename, container, movie_id, height, video_codec, duration_ms, matched_preset,
+       (filename, movie_id, height, video_codec, duration_ms, matched_preset,
         failed_copy_kinds, pending_copy_kinds)
-     values ($1, 'mp4', $2, 2160, 'hevc', 7200000, '4k', '{}', '{}') returning id`,
+     values ($1, $2, 2160, 'hevc', 7200000, '4k', '{}', '{}') returning id`,
     [`Seed.${title}.mkv`, movieId],
   )
   await db.query(

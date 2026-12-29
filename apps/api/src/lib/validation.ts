@@ -60,11 +60,12 @@ export function requiredObjectIdSchema(field = 'object_id') {
     )
 }
 
-/** Schema for an optional file name: trimmed, not too long, with no path separators. */
-export function optionalFilenameSchema(field: string) {
+/** Schema for a required file name: trimmed, not too long, with no path separators. */
+export function requiredFilenameSchema(field: string) {
   return z
     .string()
     .trim()
+    .min(1, `${field} is required`)
     .max(MAX_FILENAME_LENGTH, `${field} is too long`)
     .refine(hasNoPathSeparator, `${field} is not valid`)
 }

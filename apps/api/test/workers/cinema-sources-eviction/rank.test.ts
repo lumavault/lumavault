@@ -27,6 +27,7 @@ import {
   keepScore,
   rankEvictionCandidates,
 } from '#/workers/cinema-sources-eviction/index.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import { myListTitleOf } from '#test/support/cinema.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { eq } from 'drizzle-orm'
@@ -170,17 +171,15 @@ async function addFile(
     | { tmdbSeriesId: number; seasonNumber: number; episodeNumber: number },
   options: FileOptions,
 ): Promise<string> {
-  const objectId = await claim(options.bytes ?? 1000n)
   const [file] = await database.db
     .insert(cinemaMediaFiles)
     .values({
-      objectId,
       filename: 'video.mp4',
-      container: 'mp4',
       addedAt: options.addedAt,
       ...target,
     })
     .returning()
+  await addHlsVideo(database, file!.id, options.bytes)
   if (options.downloaded !== false) {
     await database.db.insert(cinemaDownloadJobs).values({
       ...tmdb,

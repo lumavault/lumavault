@@ -166,31 +166,22 @@ async function claimObject(
 
 // A stored media file. It has HLS by default: a video variant and one English audio track
 // stored on its own. Turn either off to build a file GetPlayback cannot play.
-// releasedAt releases the MP4's claim, or the video variant's when the file has no MP4.
+// releasedAt releases the video variant's claim.
 async function attachClaimedFile(options: {
   movieId?: string
   episodeId?: string
   filename?: string
   sizeBytes?: bigint
   releasedAt?: Date | null
-  // False for a file stored only as HLS pieces.
-  mp4?: boolean
   videoVariant?: boolean
   audio?: boolean
 }) {
-  const releasedAt = options.releasedAt ?? null
-  const objectId =
-    options.mp4 === false
-      ? null
-      : await claimObject('obj', options.sizeBytes ?? 4096n, releasedAt)
   const [row] = await database.db
     .insert(cinemaMediaFiles)
     .values({
-      objectId,
       filename: options.filename ?? 'movie.mp4',
       movieId: options.movieId ?? null,
       episodeId: options.episodeId ?? null,
-      container: 'mp4',
     })
     .returning()
   if (options.videoVariant ?? true) {
@@ -199,7 +190,7 @@ async function attachClaimedFile(options: {
       objectId: await claimObject(
         'obj-video',
         options.sizeBytes ?? 4096n,
-        objectId ? null : releasedAt,
+        options.releasedAt ?? null,
       ),
     })
   }
@@ -737,22 +728,25 @@ describe('resume position and duration', () => {
       { audio: false },
       true,
       NoPlayableSourceReason.NOT_CONVERTED,
+      'movie has no HLS file',
     ],
     [
       'no video variant',
       { videoVariant: false },
       true,
-      NoPlayableSourceReason.NOT_CONVERTED,
+      NoPlayableSourceReason.NO_FILE,
+      'movie has no playable source',
     ],
     [
       'no audio track at all',
       { audio: false },
       false,
       NoPlayableSourceReason.NO_AUDIO,
+      'movie has no HLS file',
     ],
   ])(
     'fails with NoPlayableSourceError and logs nothing for a file with %s',
-    async (_name, options, unstoredAudio, reason) => {
+    async (_name, options, unstoredAudio, reason, message) => {
       const movie = await insertMovie({ title: 'Missing HLS' })
       const file = await attachClaimedFile({ movieId: movie.id, ...options })
       if (unstoredAudio) {
@@ -774,7 +768,7 @@ describe('resume position and duration', () => {
         }),
       )
       expect(err?.code).toBe(Code.FailedPrecondition)
-      expect(err?.rawMessage).toBe('movie has no HLS file')
+      expect(err?.rawMessage).toBe(message)
       const [detail] = err!.findDetails(NoPlayableSourceErrorSchema)
       expect(detail?.target?.target).toEqual({
         case: 'movieId',
@@ -922,46 +916,11 @@ describe('playback events', () => {
   })
 })
 
-describe('a file stored only as HLS pieces', () => {
-  it('plays over HLS alone, with no MP4 source', async () => {
-    const movie = await insertMovie({ title: 'HLS Only' })
-    const file = await attachClaimedFile({ movieId: movie.id, mp4: false })
-    const client = cinemaClient(alice.headers)
-
-    const playback = await client.getPlayback({
-      target: movieRef(movie.id),
-      capabilities: { containers: ['hls', 'mp4'] },
-    })
-    expect(playback.sources.map((source) => source.mimeType)).toEqual([
-      'application/vnd.apple.mpegurl',
-    ])
-    expect(playback.mediaFileId).toBe(file.id)
-    expect(
-      await client.getPlaybackFile({ target: movieRef(movie.id) }),
-    ).toMatchObject({ mediaFileId: file.id })
-  })
-
-  it('still plays once the MP4 claim is released', async () => {
-    const movie = await insertMovie({ title: 'MP4 Released' })
-    const file = await attachClaimedFile({
-      movieId: movie.id,
-      releasedAt: new Date(),
-    })
-
-    const playback = await cinemaClient(alice.headers).getPlayback({
-      target: movieRef(movie.id),
-    })
-    expect(playback.sources.map((source) => source.mimeType)).toEqual([
-      'application/vnd.apple.mpegurl',
-    ])
-    expect(playback.mediaFileId).toBe(file.id)
-  })
-
-  it('is unavailable once its video variant claim is released', async () => {
-    const movie = await insertMovie({ title: 'HLS Only, Released' })
+describe('a file whose video was released', () => {
+  it('is unavailable to play', async () => {
+    const movie = await insertMovie({ title: 'Video Released' })
     await attachClaimedFile({
       movieId: movie.id,
-      mp4: false,
       releasedAt: new Date(),
     })
     const client = cinemaClient(alice.headers)
@@ -1034,7 +993,6 @@ describe('qualities and players', () => {
     const ids = names.map((name) => `obj-${name}-${randomUUID()}`)
     const file = await attachClaimedFile({
       movieId: movie.id,
-      mp4: false,
       videoVariant: false,
     })
     await database.db.insert(iamObjectClaims).values(

@@ -30,7 +30,6 @@ export interface ReleaseHistoryMetadata {
   packScope?: AddonPackScope | null
   matchedPreset?: ReleaseHistoryRow['matchedPreset']
   videoCodec?: string | null
-  container?: string | null
   releaseType?: AddonReleaseType | null
   releaseGroup?: string | null
   bingeGroup?: string | null

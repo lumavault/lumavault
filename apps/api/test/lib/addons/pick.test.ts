@@ -919,9 +919,7 @@ describe('rankCandidates with release history and season packs', () => {
         preferredLayout: {
           releaseGroups: new Set(['flux']),
           bingeGroups: new Set(),
-          layouts: [
-            { releaseType: 'web', videoCodec: 'h264', container: 'mkv' },
-          ],
+          layouts: [{ releaseType: 'web', videoCodec: 'h264' }],
         },
         preferSeasonPacks: true,
       }),

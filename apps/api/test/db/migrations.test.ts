@@ -451,15 +451,13 @@ describe('video layout re-read migration', () => {
           bytes: 10n,
         })),
       )
-      await legacy.db
-        .insert(cinemaSchemaTables.cinemaObjectLayouts)
-        .values(
-          layouts.map((layout) => ({
-            ...layout,
-            sizeBytes: 10,
-            fragments: [],
-          })),
-        )
+      await legacy.db.insert(cinemaSchemaTables.cinemaObjectLayouts).values(
+        layouts.map((layout) => ({
+          ...layout,
+          sizeBytes: 10,
+          fragments: [],
+        })),
+      )
 
       await migrateAll(legacy.pool)
 
@@ -482,19 +480,12 @@ describe('HDR copies migration', () => {
     try {
       await migrateBefore(legacy, 'cinema', '0051_hdr_copies_on')
       const files = cinemaSchemaTables.cinemaMediaFiles
-      await legacy.db.insert(iamSchemaTables.iamObjectClaims).values(
-        ['failed', 'fine'].map((objectId) => ({
-          objectId,
-          app: 'cinema' as const,
-          bytes: 10n,
-        })),
-      )
       // Raw SQL, since Drizzle would name columns that later migrations add.
       await legacy.pool.query(
         `insert into cinema.media_files
-           (object_id, filename, container, failed_copy_kinds, pending_copy_kinds)
-         values ('failed', 'failed.mp4', 'mp4', '{h264_480p}', '{}'),
-                ('fine', 'fine.mp4', 'mp4', '{}', '{}')`,
+           (filename, container, failed_copy_kinds, pending_copy_kinds)
+         values ('failed.mp4', 'mp4', '{h264_480p}', '{}'),
+                ('fine.mp4', 'mp4', '{}', '{}')`,
       )
 
       await migrateAll(legacy.pool)
@@ -532,6 +523,101 @@ describe('backfill reason migration', () => {
         { filename: 'done.mp4', reason: 'old_rule' },
         { filename: 'new.mp4', reason: null },
       ])
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+})
+
+describe('whole MP4 columns migration', () => {
+  const TAG = '0056_drop_media_file_mp4'
+
+  // One file per entry, each with an HLS video, and with a whole MP4 when it says so.
+  async function seedFiles(
+    legacy: TestDatabase,
+    files: { name: string; mp4: boolean }[],
+  ): Promise<void> {
+    for (const { name, mp4 } of files) {
+      await legacy.pool.query(
+        `insert into iam.object_claims (object_id, app, bytes)
+         values ($1, 'cinema', 10), ($2, 'cinema', 20)`,
+        [`${name}-mp4`, `${name}-video`],
+      )
+      await legacy.pool.query(
+        `with file as (
+           insert into cinema.media_files
+             (object_id, filename, container, failed_copy_kinds, pending_copy_kinds)
+           values ($1, $2, 'mp4', '{}', '{}') returning id
+         )
+         insert into cinema.video_variants (media_file_id, object_id)
+         select id, $3 from file`,
+        [mp4 ? `${name}-mp4` : null, `${name}.mp4`, `${name}-video`],
+      )
+    }
+  }
+
+  async function rows(legacy: TestDatabase, query: string) {
+    return (await legacy.pool.query(query)).rows
+  }
+
+  const COLUMNS = `select column_name from information_schema.columns
+    where table_schema = 'cinema' and table_name = 'media_files'
+      and column_name in ('object_id', 'container') order by column_name`
+  const CLAIMS = 'select * from iam.object_claims order by object_id'
+  const FILES = 'select * from cinema.media_files order by filename'
+
+  it('stops with a clear error and changes nothing while a file still has an MP4', async () => {
+    const legacy = await createEmptyTestDatabase()
+    try {
+      await migrateBefore(legacy, 'cinema', TAG)
+      await seedFiles(legacy, [
+        { name: 'kept', mp4: true },
+        { name: 'clean', mp4: false },
+      ])
+      const before = [await rows(legacy, FILES), await rows(legacy, CLAIMS)]
+
+      const err = await migrateAll(legacy.pool).catch((e: Error) => e)
+
+      expect(((err as Error).cause as Error).message).toMatch(
+        /^1 media file\(s\) still store a whole MP4, so nothing was changed\./,
+      )
+      expect(await rows(legacy, COLUMNS)).toEqual([
+        { column_name: 'container' },
+        { column_name: 'object_id' },
+      ])
+      expect([await rows(legacy, FILES), await rows(legacy, CLAIMS)]).toEqual(
+        before,
+      )
+    } finally {
+      await legacy.drop()
+    }
+  }, 30_000)
+
+  it('drops the columns and keeps every file, video and claim when no file has an MP4', async () => {
+    const legacy = await createEmptyTestDatabase()
+    try {
+      await migrateBefore(legacy, 'cinema', TAG)
+      await seedFiles(legacy, [
+        { name: 'one', mp4: false },
+        { name: 'two', mp4: false },
+      ])
+      const claims = await rows(legacy, CLAIMS)
+
+      await migrateAll(legacy.pool)
+
+      expect(await rows(legacy, COLUMNS)).toEqual([])
+      expect(
+        await rows(
+          legacy,
+          `select f.filename, v.object_id from cinema.media_files f
+           join cinema.video_variants v on v.media_file_id = f.id
+           order by f.filename`,
+        ),
+      ).toEqual([
+        { filename: 'one.mp4', object_id: 'one-video' },
+        { filename: 'two.mp4', object_id: 'two-video' },
+      ])
+      expect(await rows(legacy, CLAIMS)).toEqual(claims)
     } finally {
       await legacy.drop()
     }

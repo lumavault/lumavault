@@ -18,12 +18,12 @@ import {
   CatalogErrorSchema,
   CatalogKind,
   CinemaService,
-  MediaContainer,
   MediaFileFilter,
   MediaFileKind,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createHouseholdFor } from '#/auth/server-helpers.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -367,13 +367,9 @@ async function seedUnmatchedFile(
   })
   const [row] = await database.db
     .insert(cinemaMediaFiles)
-    .values({
-      objectId,
-      filename,
-      container: 'mp4',
-      kind: 'original',
-    })
+    .values({ filename, kind: 'original' })
     .returning()
+  await createVideoVariant(database.db, row!.id, objectId)
   return { id: row!.id, objectId }
 }
 
@@ -907,11 +903,9 @@ describe('MatchMediaFile', () => {
     expect(res.replacedExisting).toBe(false)
     expect(res.file).toMatchObject({
       id: file.id,
-      objectId: file.objectId,
       filename: 'Dune.Part.Two.2024.mp4',
       sizeBytes: 4_200_000n,
       kind: MediaFileKind.ORIGINAL,
-      container: MediaContainer.MP4,
       match: {
         case: 'movie',
         value: {
@@ -1171,8 +1165,9 @@ describe('MatchMediaFile', () => {
 
     const remaining = await database.db.select().from(cinemaMediaFiles)
     expect(remaining).toHaveLength(1)
-    expect(gateway.deleted).toHaveLength(1)
-    expect(gateway.deleted[0]).not.toBe(remaining[0]!.objectId)
+    const kept = remaining[0]!.id === fileA.id ? fileA : fileB
+    const removed = kept === fileA ? fileB : fileA
+    expect(gateway.deleted).toEqual([removed.objectId])
   })
 
   it('rejects invalid inputs and missing media files or catalog items', async () => {

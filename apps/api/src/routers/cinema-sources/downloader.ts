@@ -90,7 +90,7 @@ import { INFO_HASH_RE } from '#/lib/addons/constants.js'
 import { isHigherPreset, type AddonPackScope } from '#/lib/addons/index.js'
 import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
 import { log } from '#/lib/logger.js'
-import { detectMediaContainer } from '#/lib/media-container.js'
+import { isMp4 } from '#/lib/media-container.js'
 import type { StoredObject } from '#/lib/storage-gateway.js'
 import {
   nonNegativeBigintSchema,
@@ -100,7 +100,6 @@ import {
   requiredSha256Schema,
   requiredUuidSchema,
 } from '#/lib/validation.js'
-import { unsupportedMediaFormatError } from '#/routers/cinema/convert.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
 import {
   copyEstimateBytes,
@@ -161,7 +160,7 @@ import {
   downloadStepToWire,
   downloadTaskToWire,
   finishCopiesFromWire,
-  finishedUploadFromWire,
+  finishFilenameFromWire,
   notRelayJobError,
   plannedCopyToWire,
   probedVideoFromWire,
@@ -173,7 +172,6 @@ import {
   type CopyQueueEntryValue,
   type DownloadedAudio,
   type FinishCopies,
-  type FinishedUpload,
   type LiveJobReport,
 } from './convert.js'
 import { claimedTask, recordRaceWinner } from './race.js'
@@ -417,11 +415,14 @@ function progressEvents(
   return events
 }
 
-/** The committed object and its container, or an error that tells the downloader to fail it. */
-async function inspectObject(
+/**
+ * A stored HLS copy, or an error that tells the downloader to fail it. Playback reads MP4
+ * fragments, so any other container is refused.
+ */
+async function inspectHlsCopy(
   ctx: ModuleContext,
   objectId: string,
-): Promise<{ stored: StoredObject; container: 'mp4' | 'mov' }> {
+): Promise<StoredObject> {
   const [stored, head] = await Promise.all([
     ctx.gateway.stat(objectId),
     ctx.gateway.readHead(objectId, MEDIA_CONTAINER_HEAD_BYTES),
@@ -442,14 +443,13 @@ async function inspectObject(
   if (late) {
     throw late
   }
-  const detected = detectMediaContainer(head)
-  if (!detected.ok) {
-    throw unsupportedMediaFormatError(detected.detectedFormat)
+  if (!isMp4(head)) {
+    throw new ConnectError('HLS copies must be MP4 files', Code.InvalidArgument)
   }
-  return { stored, container: detected.container }
+  return stored
 }
 
-/** The object IDs of a download's HLS video and audio copies and fallbacks, empty when it has none. */
+/** The object IDs of a download's HLS video, audio tracks and AAC fallbacks. */
 function hlsCopyObjectIds(audio: DownloadedAudio): string[] {
   return [
     audio.hlsVideoObjectId,
@@ -458,18 +458,6 @@ function hlsCopyObjectIds(audio: DownloadedAudio): string[] {
       track.aacFallbackObjectId ?? null,
     ]),
   ].filter((id) => id !== null)
-}
-
-/** A stored HLS copy. Playback reads MP4 fragments, so any other container is refused. */
-async function inspectHlsCopy(
-  ctx: ModuleContext,
-  objectId: string,
-): Promise<StoredObject> {
-  const { stored, container } = await inspectObject(ctx, objectId)
-  if (container !== 'mp4') {
-    throw new ConnectError('HLS copies must be MP4 files', Code.InvalidArgument)
-  }
-  return stored
 }
 
 /**
@@ -612,7 +600,6 @@ async function recordFinishedRelease(
   tx: DbOrTx,
   job: DownloadJobRow,
   quality: MediaFileQuality,
-  container: 'mp4' | 'mov',
 ): Promise<void> {
   const candidate = job.candidates?.[job.attempts]
   if (!isTorrentCandidate(candidate)) {
@@ -633,7 +620,6 @@ async function recordFinishedRelease(
     packScope,
     matchedPreset: quality.matchedPreset,
     videoCodec: quality.videoCodec,
-    container,
     releaseType: candidate.releaseType ?? null,
     releaseGroup: candidate.releaseGroup ?? null,
     bingeGroup: candidate.bingeGroup ?? null,
@@ -657,17 +643,13 @@ type FinishOutcome =
 async function finishJob(
   ctx: ModuleContext,
   lease: DownloadJobLease,
-  upload: FinishedUpload,
+  filename: string,
   quality: MediaFileQuality,
   audio: DownloadedAudio,
   ruleVersion: number | null,
   copies: FinishCopies,
 ): Promise<FinishOutcome> {
   const job = await getLeasedJob(ctx, lease)
-  const mp4 = upload.objectId ? await inspectObject(ctx, upload.objectId) : null
-  // HLS copies are always MP4, so a file without its own MP4 takes that container.
-  const container = mp4?.container ?? 'mp4'
-  const filename = upload.filename ?? mp4?.stored.filename ?? ''
   const hlsCopies = await Promise.all(
     hlsCopyObjectIds(audio).map((id) => inspectHlsCopy(ctx, id)),
   )
@@ -751,7 +733,7 @@ async function finishJob(
       })
       await finished(current.id)
       if (wrongAudio === null) {
-        await recordFinishedRelease(tx, locked, quality, container)
+        await recordFinishedRelease(tx, locked, quality)
       } else {
         // Not marked good, or ranking would prefer the same release at the next check.
         log().info(
@@ -766,11 +748,7 @@ async function finishJob(
       }
     }
 
-    for (const claimed of [
-      ...(mp4 ? [mp4.stored] : []),
-      ...hlsCopies,
-      ...qualityCopies,
-    ]) {
+    for (const claimed of [...hlsCopies, ...qualityCopies]) {
       await claimServerObject(tx, {
         app: 'cinema',
         objectId: claimed.id,
@@ -778,9 +756,7 @@ async function finishJob(
       })
     }
     const file = await createMediaFile(tx, {
-      objectId: upload.objectId,
       filename,
-      container,
       quality,
       // An upgrade keeps the title's place in Recently added.
       addedAt: current?.addedAt,
@@ -788,17 +764,14 @@ async function finishJob(
       ...(locked.kind === 'redownload'
         ? { backfillState: 'done', backfillReason: current?.backfillReason }
         : {}),
-      // Copies are variants beside the HLS video, so a file without one gets none.
-      ...(copies.planned.length > 0 && audio.hlsVideoObjectId
+      ...(copies.planned.length > 0
         ? {
             pendingCopyKinds: copies.planned,
             pendingCopiesUntil: new Date(Date.now() + PENDING_COPIES_MS),
           }
         : {}),
     })
-    if (audio.hlsVideoObjectId) {
-      await createVideoVariant(tx, file.id, audio.hlsVideoObjectId)
-    }
+    await createVideoVariant(tx, file.id, audio.hlsVideoObjectId)
     // In the same transaction as the swap, so players move only once every copy is in.
     for (const copy of copies.made) {
       await createVideoVariant(tx, file.id, copy.objectId)
@@ -861,7 +834,7 @@ async function finishJob(
       error: null,
     })
     await finished(file.id)
-    await recordFinishedRelease(tx, locked, quality, container)
+    await recordFinishedRelease(tx, locked, quality)
     return { kind: 'stored' as const, mediaFileId: file.id, duplicate: false }
   })
 }
@@ -1199,12 +1172,8 @@ export const module: ApiModule = {
       async (req, call) => {
         await requireSuperAdmin(call, ctx)
         const lease = leaseFrom(req)
-        const objectId = req.objectId.trim()
-          ? parseInput(objectIdSchema, req.objectId)
-          : null
         // Every upload the request names, so a refused finish can remove them all.
         const uploaded = [
-          req.objectId,
           req.hlsVideoObjectId,
           ...req.audioTracks.flatMap((track) => [
             track.objectId,
@@ -1233,19 +1202,12 @@ export const module: ApiModule = {
 
           const quality = storedQualityFromWire(req.quality)
           const audio = downloadedAudioFromWire(req)
-          const upload = finishedUploadFromWire(objectId, req.filename, audio)
+          const filename = finishFilenameFromWire(req.filename)
           // Zero means the downloader did not say, so the file counts as old.
           const ruleVersion = req.conversionRuleVersion || null
           const copies = finishCopiesFromWire(req)
-          if (copies.made.length > 0 && !audio.hlsVideoObjectId) {
-            // Copies are variants beside the HLS video, so one would play as the original.
-            throw new ConnectError(
-              'quality copies need the HLS video',
-              Code.InvalidArgument,
-            )
-          }
           const copyIds = copies.made.map((copy) => copy.objectId)
-          const otherIds = new Set([objectId, ...hlsCopyObjectIds(audio)])
+          const otherIds = new Set(hlsCopyObjectIds(audio))
           if (
             new Set(copyIds).size !== copyIds.length ||
             copyIds.some((id) => otherIds.has(id))
@@ -1258,7 +1220,7 @@ export const module: ApiModule = {
           const outcome = await finishJob(
             ctx,
             lease,
-            upload,
+            filename,
             quality,
             audio,
             ruleVersion,

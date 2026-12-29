@@ -734,10 +734,10 @@ func TestJobWithLocalFileEndsFinishedAndStored(t *testing.T) {
 		t.Errorf("stored %d bytes (%s), want the local file", len(stored), obj.GetMimeType())
 	}
 	finish := api.finishes["job-1"]
-	if finish.GetObjectId() != "" || finish.GetFilename() != "movie.mp4" {
-		t.Errorf("finished with MP4 %q named %q, want no MP4 and movie.mp4", finish.GetObjectId(), finish.GetFilename())
+	if finish.GetFilename() != "movie.mp4" {
+		t.Errorf("finished with a file named %q, want movie.mp4", finish.GetFilename())
 	}
-	// One ticket each for the HLS video piece and its one audio piece, and none for an MP4.
+	// One ticket each for the HLS video piece and its one audio piece.
 	var want []string
 	for _, id := range []string{objectID, finish.GetAudioTracks()[0].GetObjectId()} {
 		piece, _, ok := h.gateway.Object(id)

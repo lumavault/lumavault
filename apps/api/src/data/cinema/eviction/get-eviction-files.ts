@@ -47,9 +47,9 @@ import type { EvictionEpisode, EvictionFile } from './types.js'
  * Every stored Cinema video with the facts eviction ranking reads. Plays, viewers, and requests
  * count only activity at or after activitySince; requesters include every request on the title.
  * My List savers count saves at or after activitySince, by viewers who have Cinema access now.
- * A file is listed while any of its video objects, the MP4 or the HLS video, has an active
- * claim, and its size adds up every object it owns that is still claimed. Files with no active
- * video object, such as one mid-delete, are left out.
+ * A file is listed while any of its video variants has an active claim, and its size adds up
+ * every object it owns that is still claimed. Files with no active variant, such as one
+ * mid-delete, are left out.
  */
 export async function getEvictionFiles(
   db: DbOrTx,
@@ -59,7 +59,6 @@ export async function getEvictionFiles(
     .select({
       file: {
         id: cinemaMediaFiles.id,
-        objectId: cinemaMediaFiles.objectId,
         movieId: cinemaMediaFiles.movieId,
         episodeId: cinemaMediaFiles.episodeId,
         filename: cinemaMediaFiles.filename,
@@ -313,7 +312,6 @@ export async function getEvictionFiles(
     }
     return {
       mediaFileId: file.id,
-      objectId: file.objectId,
       movieId: file.movieId,
       episodeId: file.episodeId,
       filename: file.filename,

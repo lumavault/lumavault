@@ -203,9 +203,9 @@ async function addStoredCopy(
   }
   await db.query(
     `insert into cinema.media_files
-       (filename, container, movie_id, height, video_codec, duration_ms, matched_preset,
+       (filename, movie_id, height, video_codec, duration_ms, matched_preset,
         failed_copy_kinds, pending_copy_kinds)
-     values ($1, 'mp4', $2, $3, 'hevc', $4, $5, '{}', '{}')`,
+     values ($1, $2, $3, 'hevc', $4, $5, '{}', '{}')`,
     [
       `Seed.${title.replaceAll(' ', '.')}.mkv`,
       movieId,

@@ -161,12 +161,7 @@ describe('listMediaFilesWantingCopies', () => {
     const movie = matched ? await addMovie(database, nextTmdbId++) : null
     const [file] = await database.db
       .insert(cinemaMediaFiles)
-      .values({
-        objectId: await claimObject(database, 1000n),
-        filename: 'video.mp4',
-        container: 'mp4',
-        movieId: movie?.id ?? null,
-      })
+      .values({ filename: 'video.mp4', movieId: movie?.id ?? null })
       .returning()
     if (original) {
       await addVariant(file!.id, original)

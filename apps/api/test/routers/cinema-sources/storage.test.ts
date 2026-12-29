@@ -18,6 +18,7 @@ import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { getEvictionFiles } from '#/data/cinema/eviction/get-eviction-files.js'
 import { getMediaFileById } from '#/data/cinema/media-file/get-media-file.js'
 import type { CopyKindValue } from '#/data/cinema/media-file/types.js'
+import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
   cinemaAudioTracks,
@@ -349,13 +350,9 @@ describe('library usage', () => {
         .returning()
       const [file] = await tx
         .insert(cinemaMediaFiles)
-        .values({
-          objectId,
-          filename: 'a.mp4',
-          container: 'mp4',
-          movieId: movie!.id,
-        })
+        .values({ filename: 'a.mp4', movieId: movie!.id })
         .returning()
+      await createVideoVariant(tx, file!.id, objectId)
       await tx
         .update(cinemaDownloadJobs)
         .set({ status: 'ready', mediaFileId: file!.id })
@@ -595,7 +592,6 @@ describe('quality copies', () => {
       .insert(cinemaMediaFiles)
       .values({
         filename: 'video.mkv',
-        container: 'mp4',
         failedCopyKinds,
         addedAt: new Date((addedAt -= 60_000)),
         ...match,
@@ -687,11 +683,6 @@ describe('quality copies', () => {
       { bytes: 3000n, layout: H264_1080P },
       { bytes: 1000n, layout: null },
     ])
-    const mp4 = await claimObject(database, 8000n)
-    await ctx.db
-      .update(cinemaMediaFiles)
-      .set({ objectId: mp4 })
-      .where(eq(cinemaMediaFiles.id, fileId))
     await ctx.db.insert(cinemaAudioTracks).values([
       {
         mediaFileId: fileId,
@@ -760,7 +751,6 @@ describe('quality copies', () => {
           },
         },
       ],
-      [8000n, { case: 'mp4' }],
       [
         300n,
         {
@@ -777,7 +767,7 @@ describe('quality copies', () => {
       [200n, { case: 'audio', value: { language: '', label: 'Commentary' } }],
       [5n, { case: 'subtitle', value: { language: 'es', isForced: true } }],
     ])
-    expect(totalBytes).toBe(21605n)
+    expect(totalBytes).toBe(13605n)
     const [evictionFile] = await getEvictionFiles(ctx.db, new Date(0))
     expect(evictionFile?.sizeBytes).toBe(totalBytes)
     expect((await getMediaFileById(ctx.db, fileId))?.sizeBytes).toBe(totalBytes)

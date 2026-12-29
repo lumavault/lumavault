@@ -22,11 +22,7 @@ afterAll(async () => {
 async function addFile(): Promise<string> {
   const [file] = await database.db
     .insert(cinemaMediaFiles)
-    .values({
-      objectId: await claimObject(database, 1000n),
-      filename: 'video.mp4',
-      container: 'mp4',
-    })
+    .values({ filename: 'video.mp4' })
     .returning()
   return file!.id
 }

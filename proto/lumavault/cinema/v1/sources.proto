@@ -1168,17 +1168,15 @@ message GetMediaFileStorageResponse {
 
 // One object a media file owns in storage.
 message StoredObject {
+  reserved 2;
+  reserved "mp4";
   uint64 size_bytes = 1;
   oneof object {
-    StoredMp4 mp4 = 2;
     StoredVideo video = 3;
     StoredAudio audio = 4;
     StoredSubtitle subtitle = 5;
   }
 }
-
-// The whole MP4 of an older file, with its video and audio in one object.
-message StoredMp4 {}
 
 // A video-only stream: the original or a quality copy of it.
 message StoredVideo {
@@ -1623,16 +1621,15 @@ message PrepareDownloadUploadResponse {
 }
 
 message FinishDownloadJobRequest {
+  reserved 3;
+  reserved "object_id";
   string job_id = 1;
   string lease_token = 2;
-  // Object ID of the whole MP4 returned by StorageService.CommitObject, empty for a file stored
-  // only as HLS pieces, which then needs hls_video_object_id and filename.
-  string object_id = 3;
   StoredQuality quality = 4;
-  // Every audio track of the file, in stream order.
+  // Every audio track of the file, in stream order. At least one is required.
   repeated DownloadedAudioTrack audio_tracks = 5;
-  // Object ID of the video-only fragmented MP4 used for HLS playback. When set, every audio
-  // track carries its HLS audio copy, and a file with no audio has no tracks.
+  // Object ID of the video-only fragmented MP4 used for HLS playback, returned by
+  // StorageService.CommitObject. Required.
   string hls_video_object_id = 6;
   // The conversion rule the downloader made the file with. The API downloads files made by an
   // older rule again.
@@ -1641,12 +1638,11 @@ message FinishDownloadJobRequest {
   // estimated size counts toward the library until each is added or skipped, for 7 days at
   // most.
   repeated CopyKind planned_copies = 8;
-  // The name the library shows for the file. When empty the MP4's stored filename is used, so
-  // it is required when object_id is empty.
+  // The name the library shows for the file. Required.
   string filename = 9;
   // Quality copies made before finish, as an upgrade or re-download does, added as video
-  // variants in the same swap as the file. Needs hls_video_object_id. A kind appears at most
-  // once across copies, skipped_copies and planned_copies.
+  // variants in the same swap as the file. A kind appears at most once across copies,
+  // skipped_copies and planned_copies.
   repeated FinishedCopy copies = 10;
   // Planned copies that end without being made, as with SkipCopy. They never hold up the swap.
   repeated SkippedCopy skipped_copies = 11;
@@ -1676,8 +1672,8 @@ message DownloadedAudioTrack {
   string codec = 4;
   uint32 channels = 5;
   bool is_default = 6;
-  // Object ID of the track's audio-only fragmented MP4 used for HLS playback, empty when the
-  // file has no HLS video. Codec and channels describe this copy.
+  // Object ID of the track's audio-only fragmented MP4 used for HLS playback. Required. Codec
+  // and channels describe this copy.
   string object_id = 7;
   // Object ID of the track's AAC copy for players that cannot decode codec, empty when the
   // track is AAC already.

@@ -53,7 +53,6 @@ async function claim(
 
 // A media file with a video variant and one audio track that has an AAC fallback.
 async function insertFile(options: { releasedVideo?: boolean } = {}) {
-  const mp4 = await claim('mp4', null)
   const video = await claim(
     'video',
     h264Fmp4(),
@@ -63,7 +62,7 @@ async function insertFile(options: { releasedVideo?: boolean } = {}) {
   const fallback = await claim('fallback', aacFmp4())
   const [file] = await database.db
     .insert(cinemaMediaFiles)
-    .values({ objectId: mp4, filename: 'movie.mp4', container: 'mp4' })
+    .values({ filename: 'movie.mp4' })
     .returning()
   await database.db
     .insert(cinemaVideoVariants)
@@ -77,7 +76,7 @@ async function insertFile(options: { releasedVideo?: boolean } = {}) {
     objectId: audio,
     aacFallbackObjectId: fallback,
   })
-  return { mp4, video, audio, fallback }
+  return { video, audio, fallback }
 }
 
 beforeAll(async () => {
@@ -114,17 +113,12 @@ beforeEach(async () => {
 })
 
 describe('saveMissingObjectLayouts', () => {
-  it('saves the layout of every video variant, audio track and AAC fallback, never the MP4', async () => {
-    const { mp4, video, audio, fallback } = await insertFile()
+  it('saves the layout of every video variant, audio track and AAC fallback', async () => {
+    const { video, audio, fallback } = await insertFile()
 
     const summary = await saveMissingObjectLayouts(ctx, readRange)
     expect(summary).toEqual({ saved: 3, failed: 0, pruned: 0 })
-    const layouts = await listObjectLayouts(ctx.db, [
-      mp4,
-      video,
-      audio,
-      fallback,
-    ])
+    const layouts = await listObjectLayouts(ctx.db, [video, audio, fallback])
     expect([...layouts.keys()].sort()).toEqual([audio, fallback, video].sort())
     expect(layouts.get(video)).toMatchObject({
       codec: 'avc1.64001F',

@@ -13,6 +13,7 @@ import {
 import { cinemaSimilarTitles } from '#/db/schemas/cinema/discovery.js'
 import { cinemaTitleAvailability } from '#/db/schemas/cinema/title-availability.js'
 import { iamObjectClaims } from '#/db/schemas/iam.js'
+import { addHlsVideo } from '#test/support/cinema-objects.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -205,24 +206,16 @@ describe('getDueTitles', () => {
         title: 'Pilot',
       })
       .returning()
-    await database.db.insert(iamObjectClaims).values([
-      { objectId: 'obj-movie', app: 'cinema', bytes: 1n },
-      { objectId: 'obj-episode', app: 'cinema', bytes: 1n },
-    ])
-    await database.db.insert(cinemaMediaFiles).values([
-      {
-        objectId: 'obj-movie',
-        filename: 'movie.mp4',
-        movieId: playable!.id,
-        container: 'mp4',
-      },
-      {
-        objectId: 'obj-episode',
-        filename: 'pilot.mp4',
-        episodeId: episode!.id,
-        container: 'mp4',
-      },
-    ])
+    const files = await database.db
+      .insert(cinemaMediaFiles)
+      .values([
+        { filename: 'movie.mp4', movieId: playable!.id },
+        { filename: 'pilot.mp4', episodeId: episode!.id },
+      ])
+      .returning()
+    for (const file of files) {
+      await addHlsVideo(database, file.id)
+    }
     // Same TMDB ID as the playable series, but a movie, so it stays due.
     await recordUncheckedTitles(database.db, [
       movie(1),

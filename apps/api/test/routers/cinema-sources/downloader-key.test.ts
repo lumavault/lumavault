@@ -21,9 +21,10 @@ import { App, IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { generateApiKey } from '#/auth/api-keys.js'
 import { API_KEY_HEADER, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { REQUEST_ID_HEADER } from '#/constants.js'
+import { listVideoVariantsByMediaFileId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { createApiKey } from '#/data/iam/api-key/create-api-key.js'
 import { user } from '#/db/schemas/auth.js'
-import { cinemaMediaFiles, cinemaSubtitleTracks } from '#/db/schemas/cinema.js'
+import { cinemaSubtitleTracks } from '#/db/schemas/cinema.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { API_KEY_KIND_DOWNLOADER } from '#/iam/constants.js'
 import { createStorageGateway } from '#/lib/storage-gateway.js'
@@ -223,22 +224,30 @@ describe('a downloader signed in with a Downloader key', () => {
       CopyKind.H264_480P,
     ])
 
-    const video = mp4Bytes()
-    const preparedVideo = await sdk.prepareUpload(video)
-    const { uploadTicket } = await sources.prepareDownloadUpload({
-      ...lease,
-      sizeBytes: BigInt(video.byteLength),
-      manifestHash: preparedVideo.manifestHash,
-    })
-    const stored = await sdk.upload(preparedVideo, {
-      namespace: Namespace.CINEMA,
-      filename: 'download.mp4',
-      mimeType: 'video/mp4',
-      ticket: uploadTicket,
-    })
+    const store = async (bytes: Uint8Array) => {
+      const prepared = await sdk.prepareUpload(bytes)
+      const { uploadTicket } = await sources.prepareDownloadUpload({
+        ...lease,
+        sizeBytes: BigInt(bytes.byteLength),
+        manifestHash: prepared.manifestHash,
+      })
+      const stored = await sdk.upload(prepared, {
+        namespace: Namespace.CINEMA,
+        filename: 'download.mp4',
+        mimeType: 'video/mp4',
+        ticket: uploadTicket,
+      })
+      return stored.id
+    }
+    const videoId = await store(mp4Bytes())
+    const audioId = await store(mp4Bytes())
     const { mediaFileId } = await sources.finishDownloadJob({
       ...lease,
-      objectId: stored.id,
+      filename: 'download.mp4',
+      hlsVideoObjectId: videoId,
+      audioTracks: [
+        { streamIndex: 1, codec: 'aac', channels: 2, objectId: audioId },
+      ],
       quality: {
         height: 1080,
         videoCodec: VideoCodec.H264,
@@ -246,11 +255,8 @@ describe('a downloader signed in with a Downloader key', () => {
         matchedPreset: QualityPreset.QUALITY_PRESET_1080P,
       },
     })
-    const [file] = await ctx.db
-      .select()
-      .from(cinemaMediaFiles)
-      .where(eq(cinemaMediaFiles.id, mediaFileId))
-    expect(file?.objectId).toBe(stored.id)
+    const variants = await listVideoVariantsByMediaFileId(ctx.db, mediaFileId)
+    expect(variants.map((v) => v.objectId)).toEqual([videoId])
 
     // Subtitles go up as shared-library Cinema uploads, then attach to the file.
     const vtt = new TextEncoder().encode(SAMPLE_VTT)

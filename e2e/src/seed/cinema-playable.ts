@@ -119,8 +119,8 @@ export async function cinemaPlayable(ctx: SeedContext): Promise<void> {
     )
     const file = await db.query<{ id: string }>(
       `insert into cinema.media_files
-         (filename, container, movie_id, failed_copy_kinds, pending_copy_kinds)
-       values ('Seed.Playable.Copies.2024.mkv', 'mp4', $1, '{}', '{}') returning id`,
+         (filename, movie_id, failed_copy_kinds, pending_copy_kinds)
+       values ('Seed.Playable.Copies.2024.mkv', $1, '{}', '{}') returning id`,
       [movie.rows[0]!.id],
     )
     const fileId = file.rows[0]!.id

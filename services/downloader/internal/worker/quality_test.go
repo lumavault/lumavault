@@ -122,8 +122,8 @@ func TestConverted4KSamplesKeepTheirTier(t *testing.T) {
 			if got := finish.GetQuality().GetMatchedPreset(); got != tc.want {
 				t.Errorf("preset = %s, want %s (failures %v)", got, tc.want, api.failures["job-1"])
 			}
-			if finish.GetObjectId() != "" || finish.GetFilename() != tc.name+".mp4" {
-				t.Errorf("finished with MP4 %q named %q, want no MP4 and %s.mp4", finish.GetObjectId(), finish.GetFilename(), tc.name)
+			if finish.GetFilename() != tc.name+".mp4" {
+				t.Errorf("finished with a file named %q, want %s.mp4", finish.GetFilename(), tc.name)
 			}
 			// The video piece, the AC-3 piece, and its AAC fallback.
 			if n := len(api.manifests["job-1"]); n != 3 {

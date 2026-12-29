@@ -1001,7 +1001,6 @@ describe('chooseCandidatesForQueuedJobs', () => {
       packScope: 'season',
       releaseType: 'web',
       videoCodec: 'h264',
-      container: 'mkv',
       releaseGroup: 'FLUX',
     })
     streams.set(ALPHA_URL, [
@@ -1059,7 +1058,6 @@ describe('chooseCandidatesForQueuedJobs', () => {
       packScope: 'season',
       releaseType: 'web',
       videoCodec: 'h264',
-      container: 'mkv',
       releaseGroup: 'FLUX',
     })
     streams.set(ALPHA_URL, [
