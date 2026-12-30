@@ -3,14 +3,15 @@ import CinemaCore
 import SwiftUI
 import UIKit
 
-// The row of menu buttons under the scrubber, in the web player's order. The Audio and
-// Subtitles menus are added before Speed.
+// The row of menu buttons under the scrubber, in the web player's order.
 struct PlayerMenuRow: View {
     let host: AVPlayerHostController
 
     var body: some View {
         HStack(spacing: 20) {
             Spacer(minLength: 0)
+            SubtitlesMenu(host: host)
+            AudioMenu(host: host)
             SpeedMenu(host: host)
             QualityMenu(host: host)
         }

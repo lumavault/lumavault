@@ -4,12 +4,17 @@ import CinemaCore
 import Foundation
 
 // Steps in on the system's subtitle choice for the app's own rules, and remembers the tracks
-// the viewer picks in AVKit's own menu. The system draws the subtitles, so they also show over
+// the viewer picks, in AVKit's own menu or in the app's. The system draws the subtitles, so they also show over
 // AirPlay and in picture-in-picture.
 @MainActor
 final class SubtitleTrackSelector {
+    // Called when the menu's rows or its checked row change.
+    var onChange: (() -> Void)?
+
     private var rules: SubtitleRules
     private var group: AVMediaSelectionGroup?
+    // The tracks the app's own menu may list.
+    private var menuTracks: [SubtitleOption] = []
     private weak var item: AVPlayerItem?
     private weak var loadingItem: AVPlayerItem?
     private nonisolated(unsafe) var changeObserver: NSObjectProtocol?
@@ -22,6 +27,19 @@ final class SubtitleTrackSelector {
 
     init(preference: SubtitlePreference = SubtitlePreference()) {
         rules = SubtitleRules(preference: preference)
+    }
+
+    // The rows of the app's own Subtitles menu. Empty until a stream's tracks load.
+    var menu: SubtitleMenuRows {
+        item == nil ? SubtitleMenuRows() : SubtitleMenuRows(tracks: menuTracks, selection: rules.selection)
+    }
+
+    // The viewer picked a row in the app's own menu.
+    func pick(_ selection: SubtitleSelection) {
+        guard item != nil else { return }
+        rules.viewerChose(selection)
+        apply(selection)
+        onChange?()
     }
 
     // Applies the starting choice once the item is ready and its audio is chosen.
@@ -40,13 +58,18 @@ final class SubtitleTrackSelector {
         guard let loaded, !options.isEmpty else { return }
         group = loaded
         self.item = item
+        // The player adds a closed caption option to a stream that does not rule captions out,
+        // whether or not it carries any. It is no track of the title's, so it gets no row.
+        menuTracks = zip(options, rules.tracks).filter { $0.0.mediaType != .closedCaption }.map(\.1)
         apply(selection)
         observeChanges(of: item)
+        onChange?()
     }
 
     func audioLanguageChanged(_ language: String) {
         guard item != nil, let selection = rules.audioChanged(to: language) else { return }
         apply(selection)
+        onChange?()
     }
 
     // Stops following the current item; the choice it showed carries to the next stream.
@@ -56,8 +79,10 @@ final class SubtitleTrackSelector {
             self.changeObserver = nil
         }
         group = nil
+        menuTracks = []
         item = nil
         loadingItem = nil
+        onChange?()
     }
 
     // The player closed, so the next stream starts a new title.
@@ -89,13 +114,23 @@ final class SubtitleTrackSelector {
     private func handleSelectionChange(on item: AVPlayerItem) {
         guard let group else { return }
         let selection = item.currentMediaSelection
-        if selection.mediaSelectionCriteriaCanBeAppliedAutomatically(to: group) {
-            rules.playerChanged(to: .automatic)
-            return
-        }
         let index = selection.selectedMediaOption(in: group).flatMap { group.options.firstIndex(of: $0) }
-        rules.playerChanged(to: .chosen(index.map { rules.tracks[$0] }))
+        let playing = SubtitleSelection.chosen(index.map { rules.tracks[$0] })
+        rules.playerReported(
+            playing: playing,
+            systemChoosing: selection.mediaSelectionCriteriaCanBeAppliedAutomatically(to: group),
+            onlyAppPicks: Self.onlyAppPicks
+        )
+        onChange?()
     }
+
+    // On iPhone and iPad only the app changes the selection. Apple TV's own menu changes it too,
+    // and has an Auto row.
+    #if os(iOS)
+    private static let onlyAppPicks = true
+    #else
+    private static let onlyAppPicks = false
+    #endif
 
     private static func track(of option: AVMediaSelectionOption) -> SubtitleOption {
         SubtitleOption(

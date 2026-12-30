@@ -108,6 +108,7 @@ final class AVPlayerHostController {
         audio.onViewerSwitch = { [weak self] language in
             self?.subtitles.audioLanguageChanged(language)
         }
+        followTracks()
         followStream()
     }
 
@@ -174,6 +175,7 @@ final class AVPlayerHostController {
         let item = AVPlayerItem(asset: asset)
         let sameTitle = loadedTitleKey == stream.titleKey
         loadedTitleKey = stream.titleKey
+        audio.reset()
         subtitles.detach()
         observeItem(item, stream: stream, sameTitle: sameTitle)
         player.replaceCurrentItem(with: item)
@@ -261,6 +263,26 @@ final class AVPlayerHostController {
     func setVideoFit(_ fit: PlayerVideoFit) {
         playerView.playerLayer.videoGravity = fit == .fill ? .resizeAspectFill : .resizeAspect
         controls.videoFitChanged(fit)
+    }
+
+    func selectAudioTrack(_ index: Int) {
+        audio.pick(index)
+    }
+
+    func selectSubtitles(_ selection: SubtitleSelection) {
+        subtitles.pick(selection)
+    }
+
+    // Hands the Audio and Subtitles menus their rows, now and each time they change.
+    private func followTracks() {
+        audio.onChange = { [weak self] in
+            guard let self else { return }
+            self.controls.audioTracksChanged(names: self.audio.trackNames, checked: self.audio.selectedIndex)
+        }
+        subtitles.onChange = { [weak self] in
+            guard let self else { return }
+            self.controls.subtitleMenuChanged(self.subtitles.menu)
+        }
     }
 
     // Does nothing when Picture in Picture is not possible. The full player closes once the
