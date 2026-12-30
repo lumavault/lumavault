@@ -16,7 +16,6 @@ import { getSubtitleTrackById } from '#/data/cinema/subtitle/get-subtitle.js'
 import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { user } from '#/db/schemas/auth.js'
 import {
-  cinemaAudioTracks,
   cinemaEpisodes,
   cinemaMediaFiles,
   cinemaMovies,
@@ -41,7 +40,6 @@ import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
 import { loadModules, type ModuleContext } from '#/server/modules.js'
 import { APP_NAMESPACE, reserveUpload } from '#/services/quotas/index.js'
-import { claimObject } from '#test/support/cinema-objects.js'
 import {
   createTestContext,
   signUp,
@@ -791,7 +789,7 @@ describe('cleanup on media file delete and replacement', () => {
   })
 })
 
-describe('GetPlayback with subtitles against a running Gateway', () => {
+describe('ListSubtitleTracks against a running Gateway', () => {
   let realGw: TestGateway
   let realApp: Hono
 
@@ -812,29 +810,12 @@ describe('GetPlayback with subtitles against a running Gateway', () => {
     await realGw?.stop()
   })
 
-  it('serves added WebVTT tracks via GetPlayback with working text/vtt Gateway links', async () => {
+  it('lists added WebVTT tracks with working text/vtt Gateway links', async () => {
     const sdk = new LumaVaultClient({ baseUrl: realGw.baseUrl })
     const adminIam = iamClient(realApp, superAdmin.headers)
     const adminCinema = cinemaClient(realApp, superAdmin.headers)
 
     const { file } = await addMp4('Arrival.mp4')
-    const matched = await adminCinema.matchMediaFile({
-      mediaFileId: file.id,
-      target: { case: 'tmdbMovieId', value: ++nextTmdbId },
-    })
-    const movieId =
-      matched.file!.match.case === 'movie'
-        ? matched.file!.match.value.movieId
-        : ''
-    // GetPlayback also needs an audio track stored on its own.
-    await database.db.insert(cinemaAudioTracks).values({
-      mediaFileId: file.id,
-      streamIndex: 1,
-      codec: 'aac',
-      channels: 2,
-      isDefault: true,
-      objectId: await claimObject(database, 1024n),
-    })
 
     // Upload a WebVTT subtitle track to the media file.
     const vttData = encoder.encode(SAMPLE_VTT)
@@ -861,21 +842,18 @@ describe('GetPlayback with subtitles against a running Gateway', () => {
       isForced: false,
     })
 
-    // Regular viewer calls GetPlayback and fetches the returned subtitle link directly from Gateway.
-    const playback = await cinemaClient(realApp, viewer.headers, {
-      useHttpGet: true,
-    }).getPlayback({
-      target: { target: { case: 'movieId', value: movieId } },
+    const { tracks } = await adminCinema.listSubtitleTracks({
+      mediaFileId: file.id,
     })
-    expect(playback.subtitles).toHaveLength(1)
-    expect(playback.subtitles[0]).toMatchObject({
+    expect(tracks).toHaveLength(1)
+    expect(tracks[0]).toMatchObject({
       language: 'en',
       label: 'English',
       isDefault: true,
       isForced: false,
     })
 
-    const res = await fetch(playback.subtitles[0]!.url)
+    const res = await fetch(tracks[0]!.url)
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('text/vtt')
     expect(await res.text()).toBe(SAMPLE_VTT)

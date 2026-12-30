@@ -24,7 +24,6 @@ import { makeSeries } from '#test/support/cinema-catalog'
 import {
   findVideo,
   hlsSource,
-  makeSubtitleTrack,
   playbackResponse,
   renderPlayer,
 } from '#test/support/render-player'
@@ -248,9 +247,6 @@ function rememberedSubtitles() {
   return JSON.parse(window.localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY)!)
 }
 
-// GetPlayback still signs WebVTT links, which only MP4 file playback reads.
-const unusedLink = makeSubtitleTrack({ id: 'link-en', label: 'Link English' })
-
 function renderLibraryTitle(
   options: {
     mainAudioLanguage?: string
@@ -261,7 +257,6 @@ function renderLibraryTitle(
   return renderPlayer(() =>
     playbackResponse({
       sources: [hlsSource()],
-      subtitles: [unusedLink],
       ...options,
     }),
   )
@@ -370,7 +365,6 @@ describe('Player subtitles from the playlist', () => {
     // Another track's cues never reach the overlay.
     act(() => textTracks[0]!.showCue(64, 66, 'Hello'))
     expect(overlay).not.toHaveTextContent('Hello')
-    expect(screen.queryByRole('option', { name: 'Link English' })).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -733,7 +727,6 @@ describe('Player subtitles on Play now', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     renderRelayPlayer(async () => ({
       sources: [library],
-      subtitles: [makeSubtitleTrack({ label: 'Link English' })],
       fileId: 'f1',
     }))
     const relayed = await playlistLoads([
@@ -760,7 +753,6 @@ describe('Player subtitles on Play now', () => {
       screen.getByRole('option', { name: 'English SDH' }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Japanese' })).toBeNull()
-    expect(screen.queryByRole('option', { name: 'Link English' })).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 

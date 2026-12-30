@@ -4,7 +4,6 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import { listAudioTracksByMediaFileId } from '#/data/cinema/audio/get-audio-tracks.js'
 import { getOriginalMediaFileByTarget } from '#/data/cinema/media-file/get-media-file.js'
-import { listActiveSubtitleTracksByMediaFileId } from '#/data/cinema/subtitle/get-subtitle.js'
 import { getMainAudioLanguage } from '#/data/cinema/title-audio/get-title-audio.js'
 import { listVideoVariantsByMediaFileId } from '#/data/cinema/video-variant/get-video-variant.js'
 import { getWatchProgress } from '#/data/cinema/watch-progress/get-watch-progress.js'
@@ -17,7 +16,6 @@ import { AIRPLAY_PLAYER } from './constants.js'
 import {
   audioTrackToWire,
   createArtUrlSigner,
-  createMediaUrlSigner,
   hlsPlaybackSourceToWire,
   missingHlsReason,
   noPlayableSourceError,
@@ -27,7 +25,6 @@ import {
   qualityTierToWire,
   requireCinemaAccess,
   resumePositionFromProgress,
-  subtitleTrackToWire,
   targetNotFoundError,
 } from './convert.js'
 import { planLadder } from './hls-ladder.js'
@@ -43,7 +40,6 @@ import { createProgressUrlSigner } from './progress-link.js'
 export const module: ApiModule = {
   name: 'cinema-playback',
   rpc(router, ctx) {
-    const signMediaUrl = createMediaUrlSigner(ctx)
     const signHlsMasterUrl = createHlsUrlSigner(ctx)
     const signProgressUrl = createProgressUrlSigner(ctx)
     const artUrl = createArtUrlSigner(ctx)
@@ -107,10 +103,6 @@ export const module: ApiModule = {
         )
       }
 
-      const subtitles = await listActiveSubtitleTracksByMediaFileId(
-        ctx.db,
-        file.id,
-      )
       await logPlaybackEvent(ctx.db, {
         userId: viewer.userId,
         target,
@@ -135,9 +127,6 @@ export const module: ApiModule = {
       })
       return {
         sources: [hlsPlaybackSourceToWire(source)],
-        subtitles: subtitles.map((track) =>
-          subtitleTrackToWire(track, signMediaUrl(track.objectId)),
-        ),
         resumePositionMs: resumePositionFromProgress(progress),
         durationMs: progress?.durationMs ?? 0n,
         audioTracks: audioTracks.map(audioTrackToWire),

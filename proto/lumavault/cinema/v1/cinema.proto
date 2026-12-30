@@ -769,8 +769,8 @@ message GetPlaybackResponse {
   Episode episode = 6;
   // Next playable episode in the same series, unset for movies and the final episode.
   Episode next_episode = 7;
-  // Active WebVTT subtitle tracks attached to the played media file.
-  repeated SubtitleTrack subtitles = 8;
+  reserved 8;
+  reserved "subtitles";
   repeated AudioTrack audio_tracks = 9;
   // ISO 639-1 code of the movie's or series' original language from TMDB, empty when unknown.
   // Players start in this language when neither the viewer's own pick for the title nor
