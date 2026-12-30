@@ -1,4 +1,4 @@
-import { create, type MessageInitShape } from '@bufbuild/protobuf'
+import { create } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import {
   GetPlaybackFileResponseSchema,
@@ -73,7 +73,6 @@ export function playbackResponse(
     series?: SeriesSummary
     episode?: Episode
     nextEpisode?: Episode
-    subtitles?: Array<MessageInitShape<typeof SubtitleTrackSchema>>
     mediaFileId?: string
     qualityTiers?: QualityTier[]
     progressUrl?: string

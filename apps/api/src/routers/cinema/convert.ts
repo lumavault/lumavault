@@ -87,7 +87,7 @@ export interface SignedMediaUrl {
   expiresAt: Date
 }
 
-export type MediaUrlSigner = (objectId: string) => SignedMediaUrl
+type MediaUrlSigner = (objectId: string) => SignedMediaUrl
 
 const MEDIA_FILE_KIND_TO_WIRE: Record<MediaFileKindValue, MediaFileKind> = {
   original: MediaFileKind.ORIGINAL,
