@@ -22,13 +22,15 @@ public enum PlayerControlsConstants {
     // How long after a skip tap another tap on a side still adds to the run. The running
     // total fades when it passes.
     public static let skipRunWindow: Duration = .milliseconds(800)
-    // How far down, in points, a drag on the picture must go to close the player.
-    public static let closeSwipeDistance: Double = 120
     // How long, in seconds, the lock icon must be held to unlock the screen.
     public static let unlockHoldSeconds: Double = 1
     // How long the lock icon shows right after locking.
     public static let lockIconFirstShowing: Duration = .seconds(1)
-    // The longest an open brightness or volume slider gets, in points. It is shorter when the
-    // screen has less room between the top bar and the bottom controls.
-    public static let edgeSliderMaxLength: Double = 200
+    // How far, in points, a finger must move on the picture before it counts as a swipe.
+    public static let levelSwipeMinimumDistance: Double = 10
+    // The height, in points, of the brightness and volume bars. A swipe this long takes a
+    // level from empty to full, so the top of the fill moves with the finger.
+    public static let levelBarLength: Double = 160
+    // How long a level bar stays after the finger lifts or the volume last changed.
+    public static let levelBarLinger: Duration = .seconds(1)
 }

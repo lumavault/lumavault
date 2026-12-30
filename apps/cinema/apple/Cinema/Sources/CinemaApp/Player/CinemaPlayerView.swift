@@ -105,7 +105,7 @@ public struct CinemaPlayerView: View {
         .onDisappear {
             coordinator.playerScreenDisappeared()
             #if os(iOS)
-            // The screen goes back to the brightness it had before the slider changed it.
+            // The screen goes back to the brightness it had before a swipe changed it.
             host?.brightness.restore()
             #endif
             // However the player screen went away, other than for Picture in Picture, flush
