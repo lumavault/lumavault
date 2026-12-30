@@ -96,6 +96,7 @@ function schema(isTest: boolean, isDevelopment: boolean) {
     LUMAVAULT_PORTAL_URL: z.url(),
     LUMAVAULT_ADMIN_EMAIL: z.email().optional(),
     LUMAVAULT_COOKIE_DOMAIN: optional,
+    LUMAVAULT_COOKIE_PREFIX: optional,
     SMTP_URL: smtpUrl(isDevelopment),
     LUMAVAULT_MAIL_FROM: optional,
     LUMAVAULT_TRUSTED_PROXIES: trustedProxies(isDevelopment),
@@ -132,6 +133,8 @@ export interface Config {
   portalUrl: string
   adminEmail?: string
   cookieDomain?: string
+  /** Better Auth cookie prefix, set per dev stack so stacks on one host keep separate sign-ins. */
+  cookiePrefix?: string
   smtpUrl?: string
   /** Sender for every email, for example "LumaVault <no-reply@example.com>". */
   mailFrom: string
@@ -176,6 +179,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     portalUrl: e.LUMAVAULT_PORTAL_URL,
     adminEmail: e.LUMAVAULT_ADMIN_EMAIL?.toLowerCase(),
     cookieDomain: e.LUMAVAULT_COOKIE_DOMAIN,
+    cookiePrefix: e.LUMAVAULT_COOKIE_PREFIX,
     smtpUrl: e.SMTP_URL,
     mailFrom: e.LUMAVAULT_MAIL_FROM ?? DEFAULT_MAIL_FROM,
     trustProxy: e.LUMAVAULT_TRUSTED_PROXIES,

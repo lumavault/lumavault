@@ -94,6 +94,7 @@ export function createTestContext(
     sendMagicLink: ({ email: to, url }) => email.sendMagicLink(to, { url }),
     sendResetPassword: ({ email: to, url }) =>
       email.sendResetPassword(to, { url }),
+    cookiePrefix: config.cookiePrefix,
   })
   // Tests run no real Gateway, so first-run setup checks its limit against a roomy fake disk.
   const gateway = options.gateway ?? {

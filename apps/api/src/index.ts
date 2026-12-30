@@ -55,6 +55,7 @@ const auth = createAuth({
   sendResetPassword: ({ email: to, url }) =>
     email.sendResetPassword(to, { url }),
   cookieDomain: config.cookieDomain,
+  cookiePrefix: config.cookiePrefix,
 })
 
 const gateway = createStorageGateway({
