@@ -7,12 +7,6 @@ public enum PlayerVideoFit: Equatable, Sendable {
     case fill
 }
 
-// The two sliders that open from a button at a side edge of the player.
-public enum PlayerEdgeSlider: Equatable, Sendable {
-    case brightness
-    case volume
-}
-
 // What the iPhone and iPad player controls show, and the rules for when they show and how
 // scrubbing and skipping behave. The player host feeds it and the controls read it.
 @Observable
@@ -40,15 +34,12 @@ public final class PlayerControlsModel {
     // True while the viewer has locked the screen: the controls stay hidden and touches do
     // nothing until the lock icon is held.
     public private(set) var isLocked = false
-    // The edge slider that is grown out of its button, if any.
-    public private(set) var openSlider: PlayerEdgeSlider?
 
     private var isShownByActivity = true
     private var isLockIconUp = false
     // True from locking until the lock icon's first showing ends or a touch takes it over.
     private var isLockIconFirstShowing = false
     private var isMenuOpen = false
-    private var isSliderTouched = false
     private var isAssistiveTechnologyOn = false
     private var scrubPositionMs: UInt64 = 0
     // Where a seek under way will land, shown until the player gets there.
@@ -88,7 +79,7 @@ public final class PlayerControlsModel {
     }
 
     private var isHeldOpen: Bool {
-        !isPlaying || isScrubbing || isMenuOpen || isSliderTouched || isAssistiveTechnologyOn
+        !isPlaying || isScrubbing || isMenuOpen || isAssistiveTechnologyOn
     }
 
     // MARK: Visibility
@@ -112,7 +103,6 @@ public final class PlayerControlsModel {
     public func hide() {
         guard !isHeldOpen else { return }
         isShownByActivity = false
-        openSlider = nil
     }
 
     // The hide delay that started at this activity passed. Ignored when there was activity
@@ -120,9 +110,6 @@ public final class PlayerControlsModel {
     public func quietDelayElapsed(for activityID: Int) {
         guard activityID == self.activityID else { return }
         isShownByActivity = false
-        if !isVisible {
-            openSlider = nil
-        }
     }
 
     // MARK: Lock
@@ -132,7 +119,6 @@ public final class PlayerControlsModel {
     public func lock() {
         isLocked = true
         isScrubbing = false
-        openSlider = nil
         isLockIconUp = true
         isLockIconFirstShowing = true
     }
@@ -167,28 +153,9 @@ public final class PlayerControlsModel {
         noteActivity()
     }
 
-    // MARK: Edge sliders
+    // MARK: Holds
 
-    // Opens the slider, closing the other one, or closes it when it is the open one.
-    public func toggleSlider(_ slider: PlayerEdgeSlider) {
-        openSlider = openSlider == slider ? nil : slider
-        noteActivity()
-    }
-
-    public func closeSlider() {
-        openSlider = nil
-    }
-
-    // A finger resting on an edge slider keeps the controls up.
-    public func setSliderTouched(_ touched: Bool) {
-        changeHold { isSliderTouched = touched }
-    }
-
-    // An open edge slider shrinks back when a menu opens.
     public func setMenuOpen(_ open: Bool) {
-        if open {
-            openSlider = nil
-        }
         changeHold { isMenuOpen = open }
     }
 
@@ -234,8 +201,6 @@ public final class PlayerControlsModel {
         } else {
             positionMs = startMs
             self.durationMs = durationMs
-            // Another title starts with the edge sliders shrunk back.
-            openSlider = nil
         }
         isLoadingStream = true
         seekTargetMs = nil
@@ -298,7 +263,6 @@ public final class PlayerControlsModel {
         guard canSeek, !isScrubbing else { return }
         scrubPositionMs = shownPositionMs
         isScrubbing = true
-        openSlider = nil
     }
 
     public func scrub(toMs positionMs: UInt64) {

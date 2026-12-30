@@ -73,6 +73,15 @@ struct PlayerLockLayer: View {
                         value: isHolding
                     )
             }
+            // Under the icon, which stays where it was.
+            .overlay(alignment: .bottom) {
+                Text("Hold to unlock")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.6), radius: 6)
+                    .fixedSize()
+                    .alignmentGuide(.bottom) { $0[.top] - 8 }
+            }
             // A little room around the icon for the finger.
             .padding(12)
             .contentShape(Rectangle())

@@ -18,6 +18,12 @@ struct PlayerControlsOverlay: View {
     @FocusState private var hasKeyboardFocus: Bool
     // The taps on the picture that can still make a double tap or add to a skip run.
     @State private var taps = PlayerPictureTaps()
+    // The brightness or volume swipe under way and the level bar it shows.
+    @State private var swipes = PlayerLevelSwipes()
+    @State private var levels = PlayerSystemLevels()
+    // True while a finger drags on the picture. It also falls back when the system takes the
+    // drag away, which sends no end.
+    @GestureState private var isDragging = false
     // The size of the whole screen and how much of its bottom is outside the safe area.
     @State private var screen = ScreenGeometry()
 
@@ -27,8 +33,6 @@ struct PlayerControlsOverlay: View {
     private static let bottomControlsClearance: CGFloat = 76 + PlayerControlsConstants.menuButtonSize
     // How far the centre buttons move aside for the next episode card on a phone on its side.
     private static let centreShiftForCard: CGFloat = 120
-    // The gap kept between an open edge slider and the top bar and bottom controls.
-    private static let edgeSliderGap: CGFloat = 8
     private static let assumedPictureAspect: CGFloat = 16.0 / 9.0
 
     private var controls: PlayerControlsModel {
@@ -63,28 +67,6 @@ struct PlayerControlsOverlay: View {
         verticalSizeClass == .compact && session.nextEpisodePrompt != nil
     }
 
-    // An open edge slider fills the room between the top bar and the bottom controls, up to
-    // its longest.
-    private var edgeSliderLength: CGFloat {
-        let room = screen.safeHeight - Self.topBarClearance - Self.bottomControlsClearance - Self.edgeSliderGap * 2
-        return max(PlayerControlsConstants.menuButtonSize * 2, min(PlayerControlsConstants.edgeSliderMaxLength, room))
-    }
-
-    // The edge buttons sit at mid-height. An open slider moves up to the middle of the room
-    // between the top bar and the bottom controls, which is the taller of the two.
-    private var openEdgeSliderOffset: CGFloat {
-        (Self.topBarClearance - Self.bottomControlsClearance) / 2
-    }
-
-    // The edge buttons line up with the top bar, except on an upright phone, where they move
-    // out to clear the skip buttons.
-    private var edgeSliderInset: CGFloat {
-        if isWide {
-            return 28
-        }
-        return verticalSizeClass == .compact ? 16 : 8
-    }
-
     // The controls leave the screen during a skip run, even ones held open, so the running
     // total has its side to itself.
     private var showsControls: Bool {
@@ -96,6 +78,12 @@ struct PlayerControlsOverlay: View {
             ExternalScreenPanel(player: host.player)
 
             gestureLayer
+
+            SystemLevelsAnchor(levels: levels) { volume in
+                swipes.volumeChanged(to: volume)
+            }
+            .frame(width: 1, height: 1)
+            .accessibilityHidden(true)
 
             if showsControls {
                 scrim
@@ -118,20 +106,6 @@ struct PlayerControlsOverlay: View {
                     .offset(x: cardCrowdsCentre ? -Self.centreShiftForCard : 0)
                     .allowsHitTesting(!taps.isLive)
                     .transition(.opacity)
-            }
-
-            if showsControls {
-                PlayerEdgeSliderRow(
-                    controls: controls,
-                    brightness: host.brightness,
-                    openLength: edgeSliderLength,
-                    openOffset: openEdgeSliderOffset,
-                    // On a phone on its side the next episode card covers the right edge.
-                    showsVolume: !cardCrowdsCentre
-                )
-                .padding(.horizontal, edgeSliderInset)
-                .allowsHitTesting(!taps.isLive)
-                .transition(.opacity)
             }
 
             if showsControls {
@@ -160,7 +134,6 @@ struct PlayerControlsOverlay: View {
                     width: proxy.size.width + insets.leading + insets.trailing,
                     height: proxy.size.height + insets.top + insets.bottom
                 ),
-                safeHeight: proxy.size.height,
                 bottomInset: insets.bottom
             )
         } action: { geometry in
@@ -179,9 +152,18 @@ struct PlayerControlsOverlay: View {
                 .allowsHitTesting(taps.skipRun == nil)
                 .accessibilityHidden(controls.isLocked)
         }
+        // After the next episode card, which would cover the volume bar on a phone on its side.
+        .overlay {
+            if let bar = swipes.bar {
+                PlayerLevelBarView(bar: bar)
+                    .id(bar.kind)
+                    .transition(.opacity)
+            }
+        }
         .animation(.easeInOut(duration: 0.2), value: showsControls)
         .animation(.easeInOut(duration: 0.2), value: cardCrowdsCentre)
         .animation(.easeInOut(duration: 0.2), value: taps.skipRun?.side)
+        .animation(.easeInOut(duration: 0.2), value: swipes.bar?.kind)
         .persistentSystemOverlays(controls.isVisible ? .automatic : .hidden)
         .focusable()
         .focused($hasKeyboardFocus)
@@ -219,6 +201,17 @@ struct PlayerControlsOverlay: View {
             guard !Task.isCancelled else { return }
             taps.quietWindowElapsed(for: tapID)
         }
+        .task(id: swipes.lingerID) {
+            let lingerID = swipes.lingerID
+            try? await Task.sleep(for: PlayerControlsConstants.levelBarLinger)
+            guard !Task.isCancelled else { return }
+            swipes.lingerElapsed(for: lingerID)
+        }
+        .onChange(of: isDragging) { _, isDragging in
+            if !isDragging {
+                swipes.dragEnded()
+            }
+        }
         .onChange(of: isVoiceOverOn || isSwitchControlOn, initial: true) { _, isOn in
             controls.setAssistiveTechnologyOn(isOn)
         }
@@ -237,7 +230,7 @@ struct PlayerControlsOverlay: View {
 
     // Takes the touches that land on the picture: a tap shows or hides the controls, a double
     // tap on a side skips, a double tap in the middle or a pinch switches between fit and fill,
-    // and a swipe down closes the player.
+    // and a swipe up or down sets the brightness on the left half and the volume on the right.
     private var gestureLayer: some View {
         Color.clear
             .contentShape(Rectangle())
@@ -248,16 +241,23 @@ struct PlayerControlsOverlay: View {
                 handleTap(in: PlayerTapZone(x: location.x, width: screen.size.width))
             }
             .gesture(
-                DragGesture(minimumDistance: 30)
-                    .onEnded { value in
-                        let down = value.translation.height
-                        if down > PlayerControlsConstants.closeSwipeDistance, down > abs(value.translation.width) * 2 {
-                            onClose()
-                        }
-                    }
+                DragGesture(
+                    minimumDistance: PlayerControlsConstants.levelSwipeMinimumDistance,
+                    coordinateSpace: .global
+                )
+                .updating($isDragging) { _, isDragging, _ in
+                    isDragging = true
+                }
+                .onChanged(handleDrag)
             )
             .simultaneousGesture(
                 MagnifyGesture()
+                    .onChanged { _ in
+                        // A pinch is not a swipe. A level its first finger moved goes back.
+                        if let bar = swipes.dragCancelled() {
+                            levels.set(bar, brightness: host.brightness)
+                        }
+                    }
                     .onEnded { value in
                         host.setVideoFit(value.magnification > 1 ? .fill : .fit)
                     }
@@ -282,12 +282,6 @@ struct PlayerControlsOverlay: View {
     private func handleTap(in zone: PlayerTapZone) {
         // A skip run takes the scrubber off the screen, which would leave a scrub with no end.
         guard !controls.isScrubbing else { return }
-        // A tap away from an open edge slider only shrinks it back.
-        if controls.openSlider != nil {
-            controls.closeSlider()
-            controls.noteActivity()
-            return
-        }
         switch taps.tap(in: zone, canSkip: controls.canSeek) {
         case .toggleControls:
             controls.toggleVisibility()
@@ -302,6 +296,23 @@ struct PlayerControlsOverlay: View {
         }
     }
 
+    // A swipe sets a level whether the controls show or not, and does not show or hide them.
+    private func handleDrag(_ value: DragGesture.Value) {
+        let bar = swipes.dragChanged(
+            startX: value.startLocation.x,
+            startY: value.startLocation.y,
+            width: screen.size.width,
+            height: screen.size.height,
+            right: value.translation.width,
+            up: -value.translation.height,
+            canSwipe: !controls.isLocked && !controls.isScrubbing,
+            currentLevel: levels.level(of:)
+        )
+        if let bar {
+            levels.set(bar, brightness: host.brightness)
+        }
+    }
+
     private func noteActivityOrLockedTouch() {
         if controls.isLocked {
             controls.noteLockedTouch()
@@ -311,7 +322,6 @@ struct PlayerControlsOverlay: View {
     }
 
     private func togglePlayback() {
-        controls.closeSlider()
         controls.noteActivity()
         if controls.isPlaying {
             host.pause()
@@ -327,7 +337,6 @@ struct PlayerControlsOverlay: View {
             controls.noteLockedTouch()
             return .handled
         }
-        controls.closeSlider()
         controls.noteActivity()
         switch key {
         case .space:
@@ -363,8 +372,6 @@ struct PlayerControlsOverlay: View {
 
 private struct ScreenGeometry: Equatable {
     var size = CGSize.zero
-    // The height inside the safe area.
-    var safeHeight: CGFloat = 0
     var bottomInset: CGFloat = 0
 }
 #endif
