@@ -48,6 +48,17 @@ public final class PlayerControlsModel {
         return seekTargetMs ?? positionMs
     }
 
+    // How much of the title is left after the shown position.
+    public var timeLeftMs: UInt64 {
+        durationMs > shownPositionMs ? durationMs - shownPositionMs : 0
+    }
+
+    // The shown position as a share of the title, from 0 to 1, and 0 while the length is unknown.
+    public var progress: Double {
+        guard durationMs > 0 else { return 0 }
+        return min(1, Double(shownPositionMs) / Double(durationMs))
+    }
+
     private var isHeldOpen: Bool {
         !isPlaying || isScrubbing || isMenuOpen || isAssistiveTechnologyOn
     }
