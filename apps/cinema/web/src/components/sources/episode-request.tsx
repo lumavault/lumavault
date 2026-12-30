@@ -71,6 +71,9 @@ export function EpisodeRequest({
   // The request's own date comes first, since TMDB may have moved it since the catalog read.
   const airsOn =
     statuses.airDateOf(sourceTarget) || (isAfterToday(airDate) ? airDate : '')
+  // The date also shows at Looking for release, which can already be played.
+  const unreleased =
+    progress?.step === ViewerStep.WAITING_FOR_RELEASE || isAfterToday(airDate)
   const [confirming, setConfirming] = React.useState(false)
   const action = pickActionState({
     state: titleState,
@@ -113,7 +116,7 @@ export function EpisodeRequest({
         }
         onRequest={(audioLanguage) => request(target, audioLanguage)}
         onWatch={
-          airsOn
+          unreleased
             ? undefined
             : (audioLanguage) =>
                 watch(

@@ -16,13 +16,13 @@ import type {
   DownloadJobRow,
   DownloadTarget,
 } from '#/data/cinema/download-job/types.js'
-import { setDownloadJobLastChecked } from '#/data/cinema/download-job/update-download-job-check.js'
 import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
 import {
   deferDownloadJobRanking,
   markDownloadJobUnavailable,
   retryDownloadJobRanking,
   setDownloadJobCandidates,
+  setDownloadJobLastChecked,
   setDownloadJobRelease,
 } from '#/data/cinema/download-job/update-unranked-download-job.js'
 import type { SourceRow } from '#/data/cinema/source/types.js'

@@ -263,6 +263,28 @@ describe('Unaired episode', () => {
     expect(row.getByText('Airs Mar 5')).toBeVisible()
   })
 
+  it('keeps Play while looking for a release out on its air date', async () => {
+    const today = new Date().toISOString().slice(0, 10)
+    renderSeries(
+      {
+        getRequestStatuses: (request) =>
+          create(GetRequestStatusesResponseSchema, {
+            titles: request.targets.map((target) => ({
+              target,
+              status: RequestStatus.REQUESTED,
+              step: ViewerStep.LOOKING_FOR_RELEASE,
+              airDate: today,
+            })),
+          }),
+      },
+      { ...unaired, airDate: today },
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Play episode 2' }),
+    ).toBeEnabled()
+  })
+
   it('offers no Play on an auto-queued waiting episode', async () => {
     renderSeries(waitingRequest(true))
 
