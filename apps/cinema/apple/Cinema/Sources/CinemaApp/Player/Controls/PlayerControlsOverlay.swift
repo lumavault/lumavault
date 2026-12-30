@@ -28,6 +28,8 @@ struct PlayerControlsOverlay: View {
     private static let bottomControlsClearance: CGFloat = 76 + PlayerControlsConstants.menuButtonSize
     // How far the centre buttons move aside for the next episode card on a phone on its side.
     private static let centreShiftForCard: CGFloat = 120
+    // The gap kept between an open edge slider and the top bar and bottom controls.
+    private static let edgeSliderGap: CGFloat = 8
     private static let assumedPictureAspect: CGFloat = 16.0 / 9.0
 
     private var controls: PlayerControlsModel {
@@ -62,6 +64,28 @@ struct PlayerControlsOverlay: View {
         verticalSizeClass == .compact && session.nextEpisodePrompt != nil
     }
 
+    // An open edge slider fills the room between the top bar and the bottom controls, up to
+    // its longest.
+    private var edgeSliderLength: CGFloat {
+        let room = screen.safeHeight - Self.topBarClearance - Self.bottomControlsClearance - Self.edgeSliderGap * 2
+        return max(PlayerControlsConstants.menuButtonSize * 2, min(PlayerControlsConstants.edgeSliderMaxLength, room))
+    }
+
+    // The edge buttons sit at mid-height. An open slider moves up to the middle of the room
+    // between the top bar and the bottom controls, which is the taller of the two.
+    private var openEdgeSliderOffset: CGFloat {
+        (Self.topBarClearance - Self.bottomControlsClearance) / 2
+    }
+
+    // The edge buttons line up with the top bar, except on an upright phone, where they move
+    // out to clear the skip buttons.
+    private var edgeSliderInset: CGFloat {
+        if isWide {
+            return 28
+        }
+        return verticalSizeClass == .compact ? 16 : 8
+    }
+
     var body: some View {
         ZStack {
             ExternalScreenPanel(player: host.player)
@@ -83,6 +107,20 @@ struct PlayerControlsOverlay: View {
                     .offset(x: cardCrowdsCentre ? -Self.centreShiftForCard : 0)
                     .allowsHitTesting(!isAwaitingSecondTap)
                     .transition(.opacity)
+            }
+
+            if controls.isVisible {
+                PlayerEdgeSliderRow(
+                    controls: controls,
+                    brightness: host.brightness,
+                    openLength: edgeSliderLength,
+                    openOffset: openEdgeSliderOffset,
+                    // On a phone on its side the next episode card covers the right edge.
+                    showsVolume: !cardCrowdsCentre
+                )
+                .padding(.horizontal, edgeSliderInset)
+                .allowsHitTesting(!isAwaitingSecondTap)
+                .transition(.opacity)
             }
 
             if controls.isVisible {
@@ -111,6 +149,7 @@ struct PlayerControlsOverlay: View {
                     width: proxy.size.width + insets.leading + insets.trailing,
                     height: proxy.size.height + insets.top + insets.bottom
                 ),
+                safeHeight: proxy.size.height,
                 bottomInset: insets.bottom
             )
         } action: { geometry in
@@ -119,11 +158,13 @@ struct PlayerControlsOverlay: View {
         .overlay(alignment: .top) {
             QualityUpgradedNotice(session: session)
                 .padding(.top, controls.isVisible ? Self.topBarClearance : 24)
+                .accessibilityHidden(controls.isLocked)
         }
         .overlay(alignment: .bottomTrailing) {
             NextEpisodeNotice(session: session)
                 .padding(.trailing, 20)
                 .padding(.bottom, controls.isVisible ? Self.bottomControlsClearance : 24)
+                .accessibilityHidden(controls.isLocked)
         }
         .animation(.easeInOut(duration: 0.2), value: controls.isVisible)
         .animation(.easeInOut(duration: 0.2), value: cardCrowdsCentre)
@@ -136,11 +177,19 @@ struct PlayerControlsOverlay: View {
         }
         .onContinuousHover { phase in
             if case .active = phase {
-                controls.noteActivity()
+                noteActivityOrLockedTouch()
             }
         }
-        .accessibilityAction(.escape, onClose)
-        .accessibilityAction(.magicTap, togglePlayback)
+        .accessibilityAction(.escape) {
+            if !controls.isLocked {
+                onClose()
+            }
+        }
+        .accessibilityAction(.magicTap) {
+            if !controls.isLocked {
+                togglePlayback()
+            }
+        }
         .onAppear {
             hasKeyboardFocus = true
         }
@@ -209,6 +258,12 @@ struct PlayerControlsOverlay: View {
     // A tap acts at once, without waiting to see whether a second follows. The second tap of
     // a double tap switches between fit and fill and leaves the controls showing.
     private func handleTap() {
+        // A tap away from an open edge slider only shrinks it back.
+        if controls.openSlider != nil {
+            controls.closeSlider()
+            controls.noteActivity()
+            return
+        }
         secondTapTimer?.cancel()
         if isAwaitingSecondTap {
             isAwaitingSecondTap = false
@@ -225,7 +280,16 @@ struct PlayerControlsOverlay: View {
         }
     }
 
+    private func noteActivityOrLockedTouch() {
+        if controls.isLocked {
+            controls.noteLockedTouch()
+        } else {
+            controls.noteActivity()
+        }
+    }
+
     private func togglePlayback() {
+        controls.closeSlider()
         controls.noteActivity()
         if controls.isPlaying {
             host.pause()
@@ -234,8 +298,14 @@ struct PlayerControlsOverlay: View {
         }
     }
 
-    // Any key shows the controls. Space, the arrows and Escape also act.
+    // Any key shows the controls. Space, the arrows and Escape also act. On a locked screen a
+    // key only shows the lock icon.
     private func handleKey(_ key: KeyEquivalent) -> KeyPress.Result {
+        guard !controls.isLocked else {
+            controls.noteLockedTouch()
+            return .handled
+        }
+        controls.closeSlider()
         controls.noteActivity()
         switch key {
         case .space:
@@ -271,6 +341,8 @@ struct PlayerControlsOverlay: View {
 
 private struct ScreenGeometry: Equatable {
     var size = CGSize.zero
+    // The height inside the safe area.
+    var safeHeight: CGFloat = 0
     var bottomInset: CGFloat = 0
 }
 #endif
