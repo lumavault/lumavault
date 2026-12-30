@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { DEFAULT_STATE_DIR_NAME } from '../fork/constants'
+import { runReplayCommand, type ReplayCliOptions } from '../replay/cli'
 import { runFlowTree } from './execute'
 import type { FlowTree, RunFlowTreeOptions, RunFlowTreeResult } from './types'
 
@@ -17,7 +18,7 @@ export interface ParsedRunArgs {
   readonly stateDir?: string
 }
 
-export interface RunCliOptions {
+export interface RunCliOptions extends ReplayCliOptions {
   readonly runFlowTree?: (
     tree: FlowTree,
     options?: RunFlowTreeOptions,
@@ -30,7 +31,7 @@ const DEFAULT_IO: CliIo = {
 }
 
 const USAGE =
-  'usage: lumaflow <run|ui> <entry-file> [--filter <nodeId>] [--concurrency <n>] [--state-dir <dir>]'
+  'usage: lumaflow <run|replay|ui> <entry-file> [--filter <nodeId>] [--concurrency <n>] [--state-dir <dir>]'
 
 function isFlowTree(value: unknown): value is FlowTree {
   return (
@@ -186,9 +187,19 @@ export async function runCli(
   options: RunCliOptions = {},
 ): Promise<number> {
   const [command, ...rest] = argv
-  if (!command || (command !== 'run' && command !== 'ui')) {
+  if (
+    !command ||
+    (command !== 'run' && command !== 'replay' && command !== 'ui')
+  ) {
     io.stderr(USAGE)
     return 1
+  }
+
+  if (command === 'replay') {
+    return runReplayCommand(rest, io, cwd, {
+      ...options,
+      loadFlowTree: options.loadFlowTree ?? loadFlowTree,
+    })
   }
 
   if (command === 'ui') {
