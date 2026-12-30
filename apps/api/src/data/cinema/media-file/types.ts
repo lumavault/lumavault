@@ -71,6 +71,33 @@ export interface MediaFileDetails {
 export type MediaFileMatchTarget =
   { kind: 'movie'; movieId: string } | { kind: 'episode'; episodeId: string }
 
+/**
+ * One original file and where it goes from the episode it is on: another episode, no episode
+ * (null), or the same episode, which only checks the file is still there.
+ */
+export interface MediaFileEpisodeMove {
+  mediaFileId: string
+  fromEpisodeId: string
+  toEpisodeId: string | null
+}
+
+/** An episode with its original file, if any, as the re-file pass reads a season. */
+export interface RefileEpisodeRow {
+  episode: {
+    id: string
+    seriesId: string
+    seasonNumber: number
+    episodeNumber: number
+    title: string
+  }
+  series: { title: string }
+  file: { id: string; filename: string } | null
+  /** A download job made the file. */
+  fromJob: boolean
+  /** An episode of the same season has a queued or downloading job. */
+  seasonBusy: boolean
+}
+
 /** Outcome of linking a media file to a movie or episode inside a transaction. */
 export type LinkMediaFileResult =
   | { status: 'not_found' }

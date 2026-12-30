@@ -14,6 +14,7 @@ import {
   parseReleaseType,
   parseResolution,
   parseVideoCodec,
+  titleAfterEpisodeMarker,
 } from '#/lib/addons/hints.js'
 import { describe, expect, it } from 'vitest'
 
@@ -374,6 +375,56 @@ describe('matchesTitle', () => {
         'The Matrix',
       ),
     ).toBe(false)
+  })
+})
+
+describe('titleAfterEpisodeMarker', () => {
+  const titles = [
+    '33',
+    'The Incident',
+    'Field Trip',
+    'Field Trip Two',
+    'The Sub',
+  ]
+  it.each([
+    ['Show.S01E02.1080p.WEB-DL.mkv', { kind: 'none' }],
+    ['Show.S01E02.mkv', { kind: 'none' }],
+    [
+      'show.s01e02.The Incident.1080p.mkv',
+      { kind: 'title', indexes: [1], wordCount: 2 },
+    ],
+    // A number or a single word is still read as the title it may be.
+    ['show.s01e02.33.1080p.mkv', { kind: 'title', indexes: [0], wordCount: 1 }],
+    [
+      'Show.S01E03.SUB.1080p.mkv',
+      { kind: 'title', indexes: [4], wordCount: 1 },
+    ],
+    // Words after a title that are not release words make it some other title.
+    ['Show.S01E03.SUB.ITA.mkv', { kind: 'unknown' }],
+    ['show.s01e03.Field.Trip.Part.2.1080p.mkv', { kind: 'unknown' }],
+    // A bare number is not proof of no title.
+    ['Show.S01E02.1000.Days.1080p.mkv', { kind: 'unknown' }],
+    ['Show.S01E02.2019.1080p.mkv', { kind: 'unknown' }],
+    // The longest title wins over one that opens it.
+    [
+      'show.s01e03.Field.Trip.Two.mkv',
+      { kind: 'title', indexes: [3], wordCount: 3 },
+    ],
+    [
+      'show.s01e03.Field.Trip.720p.mkv',
+      { kind: 'title', indexes: [2], wordCount: 2 },
+    ],
+    ['show.s01e02.Der Vorfall.1080p.mkv', { kind: 'unknown' }],
+    ['Show.S01E04E05.1080p.mkv', { kind: 'unknown' }],
+    ['video.mkv', { kind: 'unknown' }],
+  ])('%s', (name, expected) => {
+    expect(titleAfterEpisodeMarker(name, titles)).toEqual(expected)
+  })
+
+  it('lists every episode that shares the title', () => {
+    expect(
+      titleAfterEpisodeMarker('show.s01e09.Finale.mkv', ['Finale', 'Finale']),
+    ).toEqual({ kind: 'title', indexes: [0, 1], wordCount: 1 })
   })
 })
 

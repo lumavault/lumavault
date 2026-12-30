@@ -463,6 +463,66 @@ export function namesOtherEpisode(
   )
 }
 
+/** What follows the episode marker in a file name, read against the titles of a season. */
+export type MarkerTitle =
+  // The titles, by index, that the words start with, keeping only the longest. Several when
+  // episodes share a title. wordCount is how many words of the name the title accounts for,
+  // counting a leading article only when the name has one.
+  | { kind: 'title'; indexes: number[]; wordCount: number }
+  // No title: nothing follows the marker, or a release word such as 1080p.
+  | { kind: 'none' }
+  // Other words, such as a translated title, or a name with no single episode marker.
+  | { kind: 'unknown' }
+
+/**
+ * Reads the words after the episode marker of a file name as one of the season's episode
+ * titles. Every title counts here, a number or a single word too, so a caller can tell a file
+ * with no title from one whose title it should not act on. A title counts only when the name
+ * ends or goes on with a release word right after it.
+ */
+export function titleAfterEpisodeMarker(
+  line: string,
+  titles: string[],
+): MarkerTitle {
+  const all = allWordsAfterEpisodeMarker(line)
+  if (!all) {
+    return { kind: 'unknown' }
+  }
+  const after = withoutLeadingArticle(all)
+  let wordCount = 0
+  let indexes: number[] = []
+  titles.forEach((title, index) => {
+    const wanted = titleWords(title)
+    // The title must end where the release words begin. More words after it mean some other
+    // title, such as the second part of a two-part episode.
+    const next = after[wanted.length]
+    if (
+      wanted.length === 0 ||
+      wanted.length < wordCount ||
+      !wanted.every((word, i) => after[i] === word) ||
+      (next !== undefined && !AFTER_TITLE_RE.test(next))
+    ) {
+      return
+    }
+    indexes = wanted.length > wordCount ? [index] : [...indexes, index]
+    wordCount = wanted.length
+  })
+  if (indexes.length > 0) {
+    return {
+      kind: 'title',
+      indexes,
+      wordCount: wordCount + all.length - after.length,
+    }
+  }
+  // A bare number may open a title this season does not list in the same form, so only a
+  // release word that is not one counts as no title.
+  const first = after[0] ?? ''
+  return after.length === 0 ||
+    (AFTER_TITLE_RE.test(first) && !/^\d+$/.test(first))
+    ? { kind: 'none' }
+    : { kind: 'unknown' }
+}
+
 /**
  * Classifies a torrent stream as a single episode, season pack, or complete series pack
  * from its torrent title line and file index, without treating a single-episode folder
@@ -584,6 +644,12 @@ function titleWords(title: string): string[] {
 // The words after the episode marker in a line's file name, or null when it has no single
 // marker. A file holding a range of episodes carries no one title.
 function wordsAfterEpisodeMarker(line: string): string[] | null {
+  const all = allWordsAfterEpisodeMarker(line)
+  return all && withoutLeadingArticle(all)
+}
+
+// The same words with a leading article kept.
+function allWordsAfterEpisodeMarker(line: string): string[] | null {
   const base = (line.split('/').pop() ?? line).replace(VIDEO_EXTENSION_RE, '')
   if (episodeRangeSpan(base) !== null) {
     return null
@@ -591,9 +657,7 @@ function wordsAfterEpisodeMarker(line: string): string[] | null {
   for (const re of TITLED_EPISODE_MARKER_PATTERNS) {
     const marker = re.exec(base)
     if (marker) {
-      return withoutLeadingArticle(
-        words(base.slice(marker.index + marker[0].length)),
-      )
+      return words(base.slice(marker.index + marker[0].length))
     }
   }
   return null
