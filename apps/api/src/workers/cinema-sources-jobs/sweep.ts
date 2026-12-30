@@ -16,6 +16,7 @@ import type {
   DownloadJobRow,
   DownloadTarget,
 } from '#/data/cinema/download-job/types.js'
+import { setDownloadJobLastChecked } from '#/data/cinema/download-job/update-download-job-check.js'
 import { requeueExpiredDownloadJobs } from '#/data/cinema/download-job/update-expired-download-job.js'
 import {
   deferDownloadJobRanking,
@@ -195,6 +196,7 @@ async function backOffRanking(
  * checked again a day later, and one TMDB no longer lists ends Unavailable. A fresh episode's
  * Download job (see isFreshRelease) that stores nothing is ranked again later instead of ending
  * Unavailable, and for 12 hours from the first offer it stores only copies at 1080p or better.
+ * Each time sources are asked, the job's last-checked time is saved.
  */
 export async function chooseCandidatesForJob(
   ctx: ModuleContext,
@@ -239,6 +241,7 @@ export async function chooseCandidatesForJob(
   if (results.length === 0) {
     return 'waiting'
   }
+  await setDownloadJobLastChecked(ctx.db, job.id, now)
   const answered = results.filter((r) => r.error === null)
   if (answered.length === 0) {
     return 'unanswered'

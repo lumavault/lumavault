@@ -31,6 +31,7 @@ const STEP_LABEL: Record<ViewerStep, string> = {
   [ViewerStep.WAITING_FOR_SPACE]: 'Waiting for space to download',
   [ViewerStep.CANCELLED]: 'Cancelled',
   [ViewerStep.WAITING_FOR_RELEASE]: 'Waiting for release',
+  [ViewerStep.LOOKING_FOR_RELEASE]: 'Looking for release',
 }
 
 export function stepLabel(step: ViewerStep): string {
@@ -57,6 +58,7 @@ const STAGE_INDEX: Record<ViewerStep, number> = {
   [ViewerStep.FINDING_A_COPY]: 0,
   [ViewerStep.WAITING_IN_LINE]: 0,
   [ViewerStep.WAITING_FOR_RELEASE]: 0,
+  [ViewerStep.LOOKING_FOR_RELEASE]: 0,
   [ViewerStep.CONNECTING]: 1,
   [ViewerStep.TRYING_ANOTHER_COPY]: 1,
   [ViewerStep.WAITING_FOR_SPACE]: 1,
@@ -80,8 +82,9 @@ export function loadingSteps(step: ViewerStep): LoadingStepItem[] {
     {
       id: 'finding',
       label:
-        step === ViewerStep.WAITING_IN_LINE
-          ? STEP_LABEL[ViewerStep.WAITING_IN_LINE]
+        step === ViewerStep.WAITING_IN_LINE ||
+        step === ViewerStep.LOOKING_FOR_RELEASE
+          ? STEP_LABEL[step]
           : STEP_LABEL[ViewerStep.FINDING_A_COPY],
     },
     {
@@ -124,6 +127,7 @@ export function overallProgress(step: ViewerStep, percent?: number): number {
     case ViewerStep.WAITING_FOR_RELEASE:
       return 5
     case ViewerStep.FINDING_A_COPY:
+    case ViewerStep.LOOKING_FOR_RELEASE:
       return 10
     case ViewerStep.WAITING_IN_LINE:
       return 15

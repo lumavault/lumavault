@@ -551,6 +551,9 @@ enum ViewerStep {
   // The episode has not aired yet, so no source is asked for it until its release time. It
   // holds no place in line.
   VIEWER_STEP_WAITING_FOR_RELEASE = 14;
+  // A Download job for an episode past its release time, within 14 days of it, with no copy
+  // picked yet. Sources are asked again on a schedule. It holds no place in line.
+  VIEWER_STEP_LOOKING_FOR_RELEASE = 15;
 }
 
 message TitleRequestStatus {
@@ -568,7 +571,8 @@ message TitleRequestStatus {
   // Name of the account that cancelled the download. Empty unless the status is cancelled, or
   // when that account is gone.
   string cancelled_by = 7;
-  // TMDB air date of the episode as YYYY-MM-DD, set only at the Waiting for release step.
+  // TMDB air date of the episode as YYYY-MM-DD, set at the Waiting for release step, and at the
+  // Looking for release step until the air date has passed in UTC.
   string air_date = 8;
   // Original language of the movie or series as an ISO 639-1 code, empty when unknown.
   string original_language = 9;
@@ -579,6 +583,13 @@ message TitleRequestStatus {
   // listed once and without commentary tracks. "und" stands for a track that does not say its
   // language. Empty when no copy is stored or the copy has no audio.
   repeated string stored_audio_languages = 11;
+  // When sources were last asked for the title, set only at the Looking for release step.
+  google.protobuf.Timestamp last_checked_at = 12;
+  // When sources are asked next, set only at the Looking for release step.
+  google.protobuf.Timestamp next_check_at = 13;
+  // True when another viewer's job for the title is at the Waiting for release step and the
+  // caller has no request on it.
+  bool others_waiting = 14;
 }
 
 // One of the caller's own requests.
@@ -611,8 +622,13 @@ message MyRequest {
   // Name of the account that cancelled the download. Empty unless the step is cancelled, or
   // when that account is gone.
   string cancelled_by = 14;
-  // TMDB air date of the episode as YYYY-MM-DD, set only at the Waiting for release step.
+  // TMDB air date of the episode as YYYY-MM-DD, set at the Waiting for release step, and at the
+  // Looking for release step until the air date has passed in UTC.
   string air_date = 15;
+  // When sources were last asked for the title, set only at the Looking for release step.
+  google.protobuf.Timestamp last_checked_at = 16;
+  // When sources are asked next, set only at the Looking for release step.
+  google.protobuf.Timestamp next_check_at = 17;
 }
 
 message ListMyRequestsRequest {}
@@ -782,6 +798,14 @@ message DownloadJob {
   // The quality preset the job's candidates were ranked for. Unset until ranked, and for jobs
   // ranked before it was saved.
   QualityPreset target_preset = 23;
+  // When the candidate sweep last asked sources for the job. Unset until it first does.
+  google.protobuf.Timestamp last_checked_at = 24;
+  // When the candidate sweep asks sources next. Set only while the job is queued with no
+  // candidates chosen and a time is stored.
+  google.protobuf.Timestamp next_check_at = 25;
+  // True while the job is at the viewers' Looking for release step: a Download job for an
+  // episode past its release time, within 14 days of it, with no candidates chosen.
+  bool looking_for_release = 26;
 }
 
 message ListDownloadJobsRequest {

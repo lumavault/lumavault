@@ -1213,6 +1213,44 @@ describe('GetRequestStatuses', () => {
     ])
   })
 
+  it('tells a viewer with no request that someone else waits for the release', async () => {
+    await request(alice, episodeTarget(2, 3))
+    const othersWaiting = async (account: TestUser) => {
+      const res = await sourcesClient(account.headers).getRequestStatuses({
+        targets: [
+          {
+            target: {
+              case: 'episode',
+              value: {
+                tmdbSeriesId: SERIES_TMDB_ID,
+                seasonNumber: 2,
+                episodeNumber: 3,
+              },
+            },
+          },
+        ],
+      })
+      const [title] = res.titles
+      return { status: title!.status, othersWaiting: title!.othersWaiting }
+    }
+    expect(await othersWaiting(bob)).toEqual({
+      status: RequestStatus.NOT_REQUESTED,
+      othersWaiting: true,
+    })
+    expect(await othersWaiting(alice)).toEqual({
+      status: RequestStatus.REQUESTED,
+      othersWaiting: false,
+    })
+
+    await ctx.db
+      .update(cinemaDownloadJobs)
+      .set({ releaseAt: new Date(Date.now() - 60_000) })
+    expect(await othersWaiting(bob)).toEqual({
+      status: RequestStatus.NOT_REQUESTED,
+      othersWaiting: false,
+    })
+  })
+
   it("reports each title's status in order", async () => {
     await request(bob, episodeTarget(1, 1))
     await request(bob, episodeTarget(1, 2))

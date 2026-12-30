@@ -198,6 +198,12 @@ export const cinemaDownloadJobs = cinemaSchema.table(
     // When a source first offered any copy of the title for this job, null until one does. A
     // fresh episode holds out for 1080p for a while from then.
     firstOfferedAt: timestamp('first_offered_at', { withTimezone: true }),
+    // When the candidate sweep last asked sources for the job, null until it first does.
+    lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
+    // When someone last pressed Check now on the job, so presses can be spaced out.
+    checkNowPressedAt: timestamp('check_now_pressed_at', {
+      withTimezone: true,
+    }),
     downloadedBytes: bigint('downloaded_bytes', { mode: 'bigint' })
       .notNull()
       .default(sql`'0'`),

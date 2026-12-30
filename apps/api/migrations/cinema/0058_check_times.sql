@@ -1,0 +1,2 @@
+ALTER TABLE "cinema"."download_jobs" ADD COLUMN "last_checked_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "cinema"."download_jobs" ADD COLUMN "check_now_pressed_at" timestamp with time zone;

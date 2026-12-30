@@ -67,3 +67,32 @@ export function isFreshRelease<
     now.getTime() < job.releaseAt.getTime() + FRESH_RELEASE_DAYS * DAY_MS
   )
 }
+
+/**
+ * True for a queued fresh release (see isFreshRelease) past its release time with no candidates
+ * chosen yet: the viewers' Looking for release step. It holds no place in line.
+ */
+export function isLookingForRelease(
+  job: Pick<DownloadJobRow, 'status' | 'candidates' | 'mode' | 'releaseAt'>,
+  now: Date,
+): boolean {
+  return (
+    job.status === 'queued' &&
+    job.candidates === null &&
+    !isWaitingForRelease(job, now) &&
+    isFreshRelease(job, now)
+  )
+}
+
+/** True until the end of the job's TMDB air date in UTC. False for a job with no release time. */
+export function isBeforeAirDateEnds(
+  job: Pick<DownloadJobRow, 'releaseAt'>,
+  now: Date,
+): boolean {
+  if (job.releaseAt === null) {
+    return false
+  }
+  const airDateEnds =
+    Date.parse(`${airDateForReleaseTime(job.releaseAt)}T00:00:00Z`) + DAY_MS
+  return now.getTime() < airDateEnds
+}

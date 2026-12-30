@@ -1385,6 +1385,7 @@ describe("a fresh episode's Download job", () => {
     expect(await readJob(job.id)).toMatchObject({
       status: 'queued',
       firstOfferedAt: null,
+      lastCheckedAt: start,
     })
     expect(await eventsOf(job.id)).toEqual([
       { kind: 'ranked', details: { mode: 'REQUEST_MODE_WHEN_READY' } },

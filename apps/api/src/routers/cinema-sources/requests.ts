@@ -10,6 +10,7 @@ import { getQueuedDownloadJobPlaces } from '#/data/cinema/download-job/get-downl
 import {
   downloadJobTarget,
   getActiveDownloadJob,
+  getActiveDownloadJobs,
 } from '#/data/cinema/download-job/get-download-job.js'
 import { isRelayMode } from '#/data/cinema/download-job/modes.js'
 import { isWaitingForRelease } from '#/data/cinema/download-job/release.js'
@@ -329,26 +330,36 @@ export const module: ApiModule = {
       async (req, call) => {
         const { viewer } = await requireCinemaAccess(call, ctx)
         const targets = statusTargetsFromWire(req.targets)
-        // Only the caller's own requests count; others' look untouched.
-        const [library, jobs, audio] = await Promise.all([
+        // Only the caller's own requests count, except that the caller learns when someone else
+        // waits for a title's release.
+        const [library, jobs, active, audio] = await Promise.all([
           inLibraryKeys(ctx.db, targets, viewer.userId),
           getMyLatestRequestedJobs(ctx.db, viewer.userId, targets),
+          getActiveDownloadJobs(ctx.db, targets),
           loadTitleAudio(ctx, targets),
         ])
         const byTarget = new Map(
           jobs.map((job) => [targetKey(downloadJobTarget(job)), job]),
         )
+        const activeByTarget = new Map(
+          active.map((job) => [targetKey(downloadJobTarget(job)), job]),
+        )
         const cancelledBy = await getCancellerNames(ctx.db, jobs)
+        const now = new Date()
         return {
           titles: targets.map((target) => {
             const key = targetKey(target)
             const job = byTarget.get(key)
+            const other = activeByTarget.get(key)
             return titleRequestStatusToWire(
               target,
               library.has(key),
               job,
               audio.get(key),
               job && cancelledBy.get(job.id),
+              other !== undefined &&
+                other.id !== job?.id &&
+                isWaitingForRelease(other, now),
             )
           }),
         }
