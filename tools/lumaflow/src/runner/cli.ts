@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { DEV_USAGE, runDevCli } from '../dev/cli'
 import { DEFAULT_STATE_DIR_NAME } from '../fork/constants'
 import { runFlowTree } from './execute'
 import type { FlowTree, RunFlowTreeOptions, RunFlowTreeResult } from './types'
@@ -29,8 +30,10 @@ const DEFAULT_IO: CliIo = {
   stderr: (line) => console.error(line),
 }
 
-const USAGE =
-  'usage: lumaflow <run|ui> <entry-file> [--filter <nodeId>] [--concurrency <n>] [--state-dir <dir>]'
+const USAGE = [
+  'usage: lumaflow <run|ui> <entry-file> [--filter <nodeId>] [--concurrency <n>] [--state-dir <dir>]',
+  DEV_USAGE.replace('usage: ', '       '),
+].join('\n')
 
 function isFlowTree(value: unknown): value is FlowTree {
   return (
@@ -186,6 +189,9 @@ export async function runCli(
   options: RunCliOptions = {},
 ): Promise<number> {
   const [command, ...rest] = argv
+  if (command === 'dev') {
+    return runDevCli(rest, io, cwd)
+  }
   if (!command || (command !== 'run' && command !== 'ui')) {
     io.stderr(USAGE)
     return 1

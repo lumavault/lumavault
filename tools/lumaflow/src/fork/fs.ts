@@ -8,7 +8,12 @@ const execFileAsync = promisify(execFile)
 
 // Copies a directory using copy-on-write on APFS or reflink filesystems when available,
 // falling back to a standard recursive copy if the filesystem does not support reflinks.
-export async function cloneDir(src: string, dest: string): Promise<void> {
+// With cloneOnly, a failed clone throws instead, for trees too large to copy in full.
+export async function cloneDir(
+  src: string,
+  dest: string,
+  options: { cloneOnly?: boolean } = {},
+): Promise<void> {
   await rm(dest, { recursive: true, force: true })
   await mkdir(dest, { recursive: true })
 
@@ -29,18 +34,28 @@ export async function cloneDir(src: string, dest: string): Promise<void> {
     try {
       await execFileAsync('cp', ['-cR', `${src}/.`, dest])
       return
-    } catch {
+    } catch (err) {
+      if (options.cloneOnly) throw err
       // Fall through to standard recursive copy on non-APFS or cross-volume targets.
     }
   } else if (process.platform === 'linux') {
     try {
-      await execFileAsync('cp', ['--reflink=auto', '-R', `${src}/.`, dest])
+      await execFileAsync('cp', [
+        options.cloneOnly ? '--reflink=always' : '--reflink=auto',
+        '-R',
+        `${src}/.`,
+        dest,
+      ])
       return
-    } catch {
+    } catch (err) {
+      if (options.cloneOnly) throw err
       // Fall through to standard recursive copy when GNU cp or reflink is unavailable.
     }
   }
 
+  if (options.cloneOnly) {
+    throw new Error(`cannot clone ${src} on ${process.platform}`)
+  }
   await cp(src, dest, { recursive: true, force: true })
 }
 
