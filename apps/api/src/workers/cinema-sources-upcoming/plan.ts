@@ -55,11 +55,9 @@ export function seasonsToRead(
   const start = Math.min(
     started?.seasonNumber ?? listed[0]!.seasonNumber,
     ...stored.map((e) => e.seasonNumber),
-    ...waiting.map((j) => j.seasonNumber!),
+    ...waiting.flatMap((j) => (j.seasonNumber! > 0 ? [j.seasonNumber!] : [])),
   )
-  return listed
-    .map((s) => s.seasonNumber)
-    .filter((n) => n >= Math.max(start, 1))
+  return listed.map((s) => s.seasonNumber).filter((n) => n >= start)
 }
 
 /**
