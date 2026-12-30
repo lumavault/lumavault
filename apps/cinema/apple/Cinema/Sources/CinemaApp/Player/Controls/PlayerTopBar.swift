@@ -2,7 +2,7 @@
 import CinemaCore
 import SwiftUI
 
-// The top row of the player controls: Close, what is playing, and Picture in Picture.
+// The top row of the player controls: Close, what is playing, AirPlay and Picture in Picture.
 struct PlayerTopBar: View {
     let host: AVPlayerHostController
     let title: String
@@ -29,6 +29,8 @@ struct PlayerTopBar: View {
             .accessibilityAddTraits(.isHeader)
 
             Spacer(minLength: 12)
+
+            AirPlayButton(controls: host.controls)
 
             if host.controls.isPictureInPicturePossible {
                 Button {
