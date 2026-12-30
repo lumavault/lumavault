@@ -357,6 +357,11 @@ public final class CinemaPlayerSessionModel {
         }
     }
 
+    // True while the title playing has an episode after it that can play now.
+    public var hasNextEpisode: Bool {
+        upNextEpisode != nil
+    }
+
     public func tickNextEpisodeCountdown() async -> Bool {
         guard var prompt = nextEpisodePrompt else { return false }
         if prompt.secondsRemaining <= 1 {
