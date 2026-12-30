@@ -102,11 +102,17 @@ public final class PlayerControlsModel {
     // A tap on the video hides controls that are showing, unless something holds them open.
     public func toggleVisibility() {
         if isVisible && !isHeldOpen {
-            isShownByActivity = false
-            openSlider = nil
+            hide()
         } else {
             noteActivity()
         }
+    }
+
+    // Hides the controls, unless something holds them open.
+    public func hide() {
+        guard !isHeldOpen else { return }
+        isShownByActivity = false
+        openSlider = nil
     }
 
     // The hide delay that started at this activity passed. Ignored when there was activity
@@ -283,7 +289,8 @@ public final class PlayerControlsModel {
 
     // MARK: Scrubbing and skipping
 
-    private var canSeek: Bool {
+    // False while a stream loads or the length of the title is unknown.
+    public var canSeek: Bool {
         !isLoadingStream && durationMs > 0
     }
 

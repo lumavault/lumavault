@@ -31,6 +31,17 @@ struct PlayerControlsModelTests {
         #expect(model.activityID != before)
     }
 
+    @Test func hideTakesTheControlsDownUnlessTheyAreHeldOpen() {
+        let model = playingModel()
+        model.hide()
+        #expect(!model.isVisible)
+
+        model.noteActivity()
+        model.playbackChanged(isPlaying: false, isWaitingForData: false)
+        model.hide()
+        #expect(model.isVisible)
+    }
+
     @Test func aDelayFromBeforeTheLatestActivityHidesNothing() {
         let model = playingModel()
         let earlier = model.activityID

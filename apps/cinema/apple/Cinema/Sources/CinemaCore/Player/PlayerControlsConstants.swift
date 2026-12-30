@@ -17,6 +17,11 @@ public enum PlayerControlsConstants {
     public static let liftedCaptionLinePercent = 58
     // Two taps on the picture this close together are a double tap.
     public static let doubleTapWindow: Duration = .milliseconds(300)
+    // The share of the picture's width, at each side, where a double tap skips.
+    public static let skipZoneShare: Double = 1.0 / 3.0
+    // How long after a skip tap another tap on a side still adds to the run. The running
+    // total fades when it passes.
+    public static let skipRunWindow: Duration = .milliseconds(800)
     // How far down, in points, a drag on the picture must go to close the player.
     public static let closeSwipeDistance: Double = 120
     // How long, in seconds, the lock icon must be held to unlock the screen.
