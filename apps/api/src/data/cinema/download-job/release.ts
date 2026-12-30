@@ -70,15 +70,20 @@ export function isFreshRelease<
 
 /**
  * True for a queued fresh release (see isFreshRelease) past its release time with no candidates
- * chosen yet: the viewers' Looking for release step. It holds no place in line.
+ * chosen yet and no wait for storage: the viewers' Looking for release step. It holds no place
+ * in line. A job held for storage stays Low storage and keeps its place.
  */
 export function isLookingForRelease(
-  job: Pick<DownloadJobRow, 'status' | 'candidates' | 'mode' | 'releaseAt'>,
+  job: Pick<
+    DownloadJobRow,
+    'status' | 'candidates' | 'waitReason' | 'mode' | 'releaseAt'
+  >,
   now: Date,
 ): boolean {
   return (
     job.status === 'queued' &&
     job.candidates === null &&
+    job.waitReason === null &&
     !isWaitingForRelease(job, now) &&
     isFreshRelease(job, now)
   )

@@ -144,6 +144,21 @@ describe('getQueuedDownloadJobPlaces', () => {
     })
   })
 
+  it('keeps the place of a released job looking for a copy while it waits for storage', async () => {
+    const held = await queue(10, {
+      withCandidates: false,
+      releaseAt: new Date(Date.now() - 60 * 60_000),
+    })
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set({ waitReason: 'low_storage', waitingSince: new Date() })
+      .where(eq(cinemaDownloadJobs.id, held))
+    const mine = await queue(3)
+
+    const places = await getQueuedDownloadJobPlaces(database.db, [held, mine])
+    expect(Object.fromEntries(places)).toEqual({ [held]: 1, [mine]: 2 })
+  })
+
   it('leaves out jobs that are not queued', async () => {
     const running = await queue(1, { status: 'downloading' })
     expect(await getQueuedDownloadJobPlaces(database.db, [running])).toEqual(

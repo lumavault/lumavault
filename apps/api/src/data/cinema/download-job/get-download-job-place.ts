@@ -34,6 +34,7 @@ function lookingForRelease(now: Date) {
   return and(
     eq(t.mode, 'when_ready'),
     isNull(t.candidates),
+    isNull(t.waitReason),
     isNotNull(t.releaseAt),
     gt(t.releaseAt, new Date(now.getTime() - FRESH_RELEASE_DAYS * DAY_MS)),
   )

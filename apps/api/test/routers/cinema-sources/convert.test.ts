@@ -622,6 +622,18 @@ describe('looking for release', () => {
     expect(viewerStepFor(job)).toBe(ViewerStep.WAITING_IN_LINE)
   })
 
+  it('stays Low storage while a released job waits for storage', () => {
+    const held = {
+      ...looking,
+      waitReason: 'low_storage' as const,
+      waitingSince: now,
+    }
+    expect(viewerStepFor(held)).toBe(ViewerStep.LOW_STORAGE)
+    expect(
+      create(DownloadJobSchema, downloadJobToWire(held)).lookingForRelease,
+    ).toBe(false)
+  })
+
   it("marks the Portal's job and sends both check times", () => {
     const wire = create(DownloadJobSchema, downloadJobToWire(looking))
     expect(wire.lookingForRelease).toBe(true)
