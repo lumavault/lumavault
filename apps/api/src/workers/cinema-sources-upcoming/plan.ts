@@ -35,8 +35,8 @@ export function waitingJobs(
 
 /**
  * The numbered seasons TMDB lists that this read fetches: from the earliest one holding a stored
- * episode, a waiting job, or the latest started season, through the last one. Specials are never
- * read.
+ * episode, a waiting job, or the latest started season (the first season when none has started),
+ * through the last one. Specials are never read.
  */
 export function seasonsToRead(
   series: Pick<TmdbSeriesDetails, 'seasons'>,
@@ -47,15 +47,13 @@ export function seasonsToRead(
   const listed = series.seasons
     .filter((s) => s.seasonNumber > 0)
     .sort((a, b) => a.seasonNumber - b.seasonNumber)
-  const last = listed.at(-1)
-  if (!last) {
+  if (listed.length === 0) {
     return []
   }
   // The latest started season holds any episode released in the last 14 days on a first read.
   const started = listed.filter((s) => isReleased(s.airDate, now)).at(-1)
   const start = Math.min(
-    last.seasonNumber,
-    started?.seasonNumber ?? last.seasonNumber,
+    started?.seasonNumber ?? listed[0]!.seasonNumber,
     ...stored.map((e) => e.seasonNumber),
     ...waiting.map((j) => j.seasonNumber!),
   )

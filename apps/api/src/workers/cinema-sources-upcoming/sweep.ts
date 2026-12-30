@@ -181,6 +181,10 @@ export async function readUpcomingSeries(
   const listed = new Map(
     [...read.values()].flat().map((e) => [episodeKey(e), e]),
   )
+  // Stored episodes of a listed season TMDB did not return are kept until a read answers.
+  const unread = (stored?.episodes ?? []).filter(
+    (e) => seasons.includes(e.seasonNumber) && !read.has(e.seasonNumber),
+  )
 
   let moved = 0
   let dropped = 0
@@ -208,9 +212,12 @@ export async function readUpcomingSeries(
     posterPath: series.posterPath,
     status: series.status,
     dueAt: new Date(now.getTime() + readEvery(series)),
-    episodes: [...listed.values()].filter((e) =>
-      keepsEpisode(e, { inLibrary, latestJob }, now),
-    ),
+    episodes: [...listed.values(), ...unread]
+      .filter((e) => keepsEpisode(e, { inLibrary, latestJob }, now))
+      .sort(
+        (a, b) =>
+          a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber,
+      ),
     seasons: series.seasons
       .map((s) => s.seasonNumber)
       .filter((n) => n > 0)

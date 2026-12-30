@@ -43,6 +43,8 @@ interface FakeSeries {
   seasons: Record<number, (string | null)[]>
   // Season premiere dates; omitted ones use their first episode's date.
   premieres?: Record<number, string | null>
+  // Listed seasons whose season call answers nothing.
+  unanswered?: number[]
 }
 
 function episode(number: number, airDate: string | null): TmdbEpisodeDetails {
@@ -108,8 +110,9 @@ describe('cinema-sources-upcoming worker', () => {
         },
         async getSeason(tmdbId, seasonNumber) {
           track(`season ${tmdbId} ${seasonNumber}`)
-          const dates = tmdbSeries.get(tmdbId)?.seasons[seasonNumber]
-          if (!dates) return null
+          const fake = tmdbSeries.get(tmdbId)
+          const dates = fake?.seasons[seasonNumber]
+          if (!dates || fake?.unanswered?.includes(seasonNumber)) return null
           return {
             tmdbSeriesId: tmdbId,
             seasonNumber,
@@ -351,6 +354,36 @@ describe('cinema-sources-upcoming worker', () => {
 
     failOn = null
     expect((await run()).read).toBe(2)
+  })
+
+  it('reads from the first season when no season has started', async () => {
+    await myListSeries(9100, {
+      status: 'planned',
+      seasons: { 1: [airDateIn(10)], 2: [null] },
+    })
+
+    await run()
+
+    expect((await stored(9100))?.episodes.map((e) => e.seasonNumber)).toEqual([
+      1, 2,
+    ])
+  })
+
+  it('keeps stored episodes of a listed season TMDB did not return', async () => {
+    const show = await librarySeries({
+      status: 'returning',
+      seasons: { 1: [airDateIn(-5)], 2: [airDateIn(8)] },
+    })
+    const job = await waitingJob(show.tmdbId, 2, 1, airDateIn(8))
+    await run()
+
+    tmdbSeries.get(show.tmdbId)!.unanswered = [2]
+    await run(new Date(NOW.getTime() + UPCOMING_READ_EVERY_MS))
+
+    expect(
+      (await stored(show.tmdbId))?.episodes.map((e) => e.seasonNumber),
+    ).toEqual([1, 2])
+    expect((await readJob(job.id)).status).toBe('queued')
   })
 
   it('drops a stored series that left the library and every My List', async () => {
