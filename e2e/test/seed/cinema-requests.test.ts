@@ -1,4 +1,5 @@
 import {
+  RequestStatus,
   ViewerStep,
   type MyRequest,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
@@ -79,12 +80,13 @@ describe('cinema-requests seed scenario', () => {
     )
     const listed = async () =>
       rows((await cinemaSources.listMyRequests({})).requests)
-    const finishingStep = async () =>
-      (
-        await cinemaSources.getRequestStatuses({
-          targets: [mixedShowEpisode(4)],
-        })
-      ).titles[0]?.step
+    // The status says whether the episode has a file, and the step what its job is doing.
+    const finishing = async () => {
+      const { titles } = await cinemaSources.getRequestStatuses({
+        targets: [mixedShowEpisode(4)],
+      })
+      return `${RequestStatus[titles[0]!.status]} ${ViewerStep[titles[0]!.step]}`
+    }
 
     for (let run = 0; run < 2; run++) {
       const stop = new AbortController()
@@ -97,7 +99,7 @@ describe('cinema-requests seed scenario', () => {
         await expect
           .poll(listed, { timeout: 120_000, interval: 1_000 })
           .toEqual(SEEDED)
-        expect(await finishingStep()).toBe(ViewerStep.DOWNLOADING)
+        expect(await finishing()).toBe('PREPARING DOWNLOADING')
         if (run > 0) {
           continue
         }
@@ -122,8 +124,8 @@ describe('cinema-requests seed scenario', () => {
         }
 
         await expect
-          .poll(finishingStep, { timeout: 120_000, interval: 2_000 })
-          .toBe(ViewerStep.READY)
+          .poll(finishing, { timeout: 120_000, interval: 2_000 })
+          .toBe('READY READY')
         expect(await listed()).toContain('Ready in a Minute: READY')
       } finally {
         stop.abort()

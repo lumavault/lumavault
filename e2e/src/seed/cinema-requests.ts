@@ -19,7 +19,6 @@ import type { SeedContext } from './context'
 import { householdMember } from './household-member'
 import { signInSuperAdmin, type SeedSession } from './session'
 
-const DAY_MS = 24 * 60 * 60 * 1000
 const GIB = 1024n ** 3n
 const REPORT_MS = 1_000
 const TOTAL_BYTES = 4n * GIB
@@ -84,10 +83,7 @@ async function addJob(
   const releaseAt =
     job.airsInDays === undefined
       ? null
-      : new Date(
-          Date.parse(`${airDateIn(job.airsInDays)}T00:00:00Z`) -
-            RELEASE_LEAD_DAYS * DAY_MS,
-        )
+      : new Date(`${airDateIn(job.airsInDays - RELEASE_LEAD_DAYS)}T00:00:00Z`)
   // A job's last change is when it ended, and the lease is as long as the one a claim gives.
   const { rows } = await db.query<{ id: string }>(
     `insert into cinema.download_jobs
