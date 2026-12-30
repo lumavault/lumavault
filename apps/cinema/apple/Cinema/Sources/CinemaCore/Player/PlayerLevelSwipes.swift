@@ -24,7 +24,8 @@ public struct PlayerLevelBar: Equatable, Sendable {
 
 // Turns drags on the picture into brightness and volume levels, and says when the level bar
 // shows. A drag that starts out more up or down than sideways sets the level of its half of
-// the picture; any other drag does nothing. The bar shows while such a drag lasts and when
+// the picture; any other drag does nothing, and so does one that starts at the top or bottom
+// edge of the screen. The bar shows while such a drag lasts and when
 // the volume changes some other way, and goes away a moment later.
 public struct PlayerLevelSwipes: Equatable, Sendable {
     public private(set) var bar: PlayerLevelBar?
@@ -44,18 +45,23 @@ public struct PlayerLevelSwipes: Equatable, Sendable {
     public init() {}
 
     // A drag moved. Returns the level to set, or nil when this drag sets none. The first
-    // movement decides which: startX is where the finger went down, right and up are how far
-    // it has moved since, and currentLevel reads the level the drag starts from.
+    // movement decides which: startX and startY are where the finger went down on a screen
+    // of this size, right and up are how far it has moved since, and currentLevel reads the
+    // level the drag starts from.
     public mutating func dragChanged(
         startX: Double,
+        startY: Double,
         width: Double,
+        height: Double,
         right: Double,
         up: Double,
         canSwipe: Bool,
         currentLevel: (PlayerLevelKind) -> Double
     ) -> PlayerLevelBar? {
         if drag == .none {
-            if canSwipe, abs(up) > abs(right) {
+            let margin = PlayerControlsConstants.levelSwipeEdgeMargin
+            let isClearOfEdges = startY >= margin && startY <= height - margin
+            if canSwipe, isClearOfEdges, abs(up) > abs(right) {
                 let kind = PlayerLevelKind(x: startX, width: width)
                 drag = .level(kind, start: currentLevel(kind), startUp: up)
             } else {
@@ -87,9 +93,10 @@ public struct PlayerLevelSwipes: Equatable, Sendable {
     }
 
     // The system volume changed, as it does when a hardware volume button is pressed. Ignored
-    // during a level drag, which shows its own level.
+    // while a finger drags: a level drag shows its own level, and a cancelled one has just
+    // put the volume back, which is reported here too.
     public mutating func volumeChanged(to level: Double) {
-        if case .level = drag { return }
+        guard drag == .none else { return }
         bar = PlayerLevelBar(kind: .volume, level: level)
         lingerID += 1
     }

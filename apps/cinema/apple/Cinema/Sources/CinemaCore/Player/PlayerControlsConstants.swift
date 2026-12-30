@@ -28,6 +28,9 @@ public enum PlayerControlsConstants {
     public static let lockIconFirstShowing: Duration = .seconds(1)
     // How far, in points, a finger must move on the picture before it counts as a swipe.
     public static let levelSwipeMinimumDistance: Double = 10
+    // A swipe that starts this close, in points, to the top or bottom of the screen sets no
+    // level. Those edges belong to the system: the swipe home, notifications, Control Center.
+    public static let levelSwipeEdgeMargin: Double = 32
     // The height, in points, of the brightness and volume bars. A swipe this long takes a
     // level from empty to full, so the top of the fill moves with the finger.
     public static let levelBarLength: Double = 160

@@ -5,16 +5,26 @@ import Testing
 struct PlayerLevelSwipesTests {
     private let length = PlayerControlsConstants.levelBarLength
 
-    // A drag that began at x on a picture 400 points wide and has moved this far.
+    // A drag that began at x and y on a screen 400 points wide and 800 tall and has moved
+    // this far.
     private func drag(
         _ swipes: inout PlayerLevelSwipes,
         fromX x: Double = 300,
+        fromY y: Double = 400,
         right: Double = 0,
         up: Double,
         canSwipe: Bool = true,
         level: Double = 0.5
     ) -> PlayerLevelBar? {
-        swipes.dragChanged(startX: x, width: 400, right: right, up: up, canSwipe: canSwipe) { _ in level }
+        swipes.dragChanged(
+            startX: x,
+            startY: y,
+            width: 400,
+            height: 800,
+            right: right,
+            up: up,
+            canSwipe: canSwipe
+        ) { _ in level }
     }
 
     @Test func theLeftHalfIsBrightnessAndTheRightHalfIsVolume() {
@@ -73,6 +83,18 @@ struct PlayerLevelSwipesTests {
         #expect(swipes.bar == nil)
     }
 
+    @Test func aSwipeFromTheTopOrBottomEdgeBelongsToTheSystem() {
+        let margin = PlayerControlsConstants.levelSwipeEdgeMargin
+        var swipes = PlayerLevelSwipes()
+        #expect(drag(&swipes, fromY: 800 - margin + 1, up: 10) == nil)
+        #expect(drag(&swipes, fromY: 800 - margin + 1, up: 90) == nil)
+        swipes.dragEnded()
+        #expect(drag(&swipes, fromY: margin - 1, up: -10) == nil)
+        swipes.dragEnded()
+        #expect(swipes.bar == nil)
+        #expect(drag(&swipes, fromY: margin, up: -10) != nil)
+    }
+
     @Test func theBarLingersAfterTheFingerLiftsThenGoes() {
         var swipes = PlayerLevelSwipes()
         let before = swipes.lingerID
@@ -119,6 +141,9 @@ struct PlayerLevelSwipesTests {
         _ = drag(&swipes, up: 10, level: 0.3)
         _ = drag(&swipes, up: 50, level: 0.3)
         #expect(swipes.dragCancelled() == PlayerLevelBar(kind: .volume, level: 0.3))
+        #expect(swipes.bar == nil)
+        // The volume going back is reported, and does not bring the bar up again.
+        swipes.volumeChanged(to: 0.3)
         #expect(swipes.bar == nil)
         // The rest of the drag sets nothing.
         #expect(drag(&swipes, up: 90) == nil)

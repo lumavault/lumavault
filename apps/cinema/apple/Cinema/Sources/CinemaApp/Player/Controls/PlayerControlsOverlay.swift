@@ -96,12 +96,6 @@ struct PlayerControlsOverlay: View {
                     .transition(.opacity)
             }
 
-            if let bar = swipes.bar {
-                PlayerLevelBarView(bar: bar)
-                    .id(bar.kind)
-                    .transition(.opacity)
-            }
-
             // The notice takes the centre while a stream refreshes. The second tap of a double
             // tap and the taps of a skip run must reach the picture, not a control that shows
             // under the finger, so the controls take no touches until no more can come.
@@ -157,6 +151,14 @@ struct PlayerControlsOverlay: View {
                 // The taps of a skip run on the card's side go on skipping.
                 .allowsHitTesting(taps.skipRun == nil)
                 .accessibilityHidden(controls.isLocked)
+        }
+        // After the next episode card, which would cover the volume bar on a phone on its side.
+        .overlay {
+            if let bar = swipes.bar {
+                PlayerLevelBarView(bar: bar)
+                    .id(bar.kind)
+                    .transition(.opacity)
+            }
         }
         .animation(.easeInOut(duration: 0.2), value: showsControls)
         .animation(.easeInOut(duration: 0.2), value: cardCrowdsCentre)
@@ -298,7 +300,9 @@ struct PlayerControlsOverlay: View {
     private func handleDrag(_ value: DragGesture.Value) {
         let bar = swipes.dragChanged(
             startX: value.startLocation.x,
+            startY: value.startLocation.y,
             width: screen.size.width,
+            height: screen.size.height,
             right: value.translation.width,
             up: -value.translation.height,
             canSwipe: !controls.isLocked && !controls.isScrubbing,
