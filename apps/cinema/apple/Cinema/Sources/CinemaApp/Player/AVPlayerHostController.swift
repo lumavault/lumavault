@@ -36,6 +36,7 @@ final class AVPlayerHostController {
     // True while the player sits paused by an interruption such as a phone call.
     private var isPausedByInterruption = false
     private var itemStatusObservation: NSKeyValueObservation?
+    private var pictureSizeObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
     private var hasTornDown = false
 
@@ -107,21 +108,7 @@ final class AVPlayerHostController {
         audio.onViewerSwitch = { [weak self] language in
             self?.subtitles.audioLanguageChanged(language)
         }
-        observeQualityCap()
         followStream()
-    }
-
-    // The Account sheet can change the quality while a title plays in Picture in Picture.
-    private func observeQualityCap() {
-        withObservationTracking {
-            _ = model.qualityCap.cap
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, !self.hasTornDown else { return }
-                self.observeQualityCap()
-                await self.model.reloadForQualityCap()
-            }
-        }
     }
 
     // Applies the model's stream now and each time it changes. Nothing else hands a stream to
@@ -436,6 +423,8 @@ final class AVPlayerHostController {
         player.replaceCurrentItem(with: nil)
         itemStatusObservation?.invalidate()
         itemStatusObservation = nil
+        pictureSizeObservation?.invalidate()
+        pictureSizeObservation = nil
         timeControlObservation?.invalidate()
         timeControlObservation = nil
         if let timeObserver {
@@ -547,6 +536,16 @@ final class AVPlayerHostController {
             }
         }
 
+        // The picture size is unknown for a new item, and changes when Auto moves between
+        // qualities, so the Quality menu's Auto row follows it.
+        pictureSizeObservation?.invalidate()
+        pictureSizeObservation = Self.observePictureSize(item) { [weak self] size in
+            Task { @MainActor [weak self] in
+                guard let self, self.loadedGeneration == generation else { return }
+                self.controls.pictureSizeChanged(size)
+            }
+        }
+
         endObserver = Self.addEndObserver(for: item) { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.loadedGeneration == generation else { return }
@@ -585,6 +584,15 @@ final class AVPlayerHostController {
                 PlaybackFailureLog.record(item: observedItem, error: observedItem.error)
             }
             onChange(observedItem.status, observedItem.duration, isDecodeFailure(observedItem.error))
+        }
+    }
+
+    private nonisolated static func observePictureSize(
+        _ item: AVPlayerItem,
+        onChange: @escaping @Sendable (CGSize) -> Void
+    ) -> NSKeyValueObservation {
+        item.observe(\.presentationSize, options: [.initial, .new]) { observedItem, _ in
+            onChange(observedItem.presentationSize)
         }
     }
 

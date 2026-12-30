@@ -20,6 +20,8 @@ public final class PlayerControlsModel {
     public private(set) var videoFit = PlayerVideoFit.fit
     public private(set) var isPictureInPicturePossible = false
     public private(set) var isPictureInPictureActive = false
+    // The size of the picture the player is showing, zero until it is known.
+    public private(set) var pictureSize = CGSize.zero
     // True from when a stream is handed to the player until it is ready at its start position.
     public private(set) var isLoadingStream = false
     public private(set) var isScrubbing = false
@@ -169,6 +171,10 @@ public final class PlayerControlsModel {
     public func pictureInPictureChanged(isPossible: Bool, isActive: Bool) {
         isPictureInPicturePossible = isPossible
         isPictureInPictureActive = isActive
+    }
+
+    public func pictureSizeChanged(_ size: CGSize) {
+        pictureSize = size
     }
 
     // MARK: Scrubbing and skipping
