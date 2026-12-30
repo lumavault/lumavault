@@ -10,6 +10,7 @@ import {
   DEBUG_LOG_TAG,
   HLS_CONTENT_TYPE,
 } from './constants'
+import { describeError, startErrorReports } from './errors'
 import {
   CAST_MESSAGE_NAMESPACE,
   parseSenderMessage,
@@ -32,22 +33,31 @@ export function markAsFmp4(
   return request
 }
 
-// Shows or hides Google's debug overlay, which lists player events over the picture.
+// Shows or hides Google's debug overlay, which lists player events over the picture. Returns why
+// it could not, or nothing when it did.
 function setDebugOverlay(
   cast: CastLibrary,
-  logger: CastDebugLogger,
+  logger: CastDebugLogger | undefined,
   enabled: boolean,
-): void {
-  if (enabled) {
-    logger.loggerLevelByEvents = {
-      [DEBUG_EVENT_CATEGORY]: cast.framework.LoggerLevel.INFO,
+): string | undefined {
+  if (!logger) return "Google's debug script did not load on the TV"
+  try {
+    if (enabled) {
+      logger.loggerLevelByEvents = {
+        [DEBUG_EVENT_CATEGORY]: cast.framework.LoggerLevel.INFO,
+      }
+      logger.setEnabled(true)
+      logger.showDebugLogs(true)
+    } else {
+      logger.showDebugLogs(false)
+      logger.setEnabled(false)
     }
-    logger.setEnabled(true)
-    logger.showDebugLogs(true)
-  } else {
-    logger.showDebugLogs(false)
-    logger.setEnabled(false)
+  } catch (error) {
+    // Google's logger throws while the Cast system gives no device details, as it may just after
+    // the receiver starts. A sender that is told so asks again.
+    return describeError(error) ?? 'unknown error'
   }
+  return undefined
 }
 
 // Sets up the receiver page: plays what a sender loads and answers on the message channel.
@@ -76,6 +86,7 @@ export function startReceiver(cast: CastLibrary): void {
   )
 
   const progress = startProgressReports(cast, context, playerManager, logger)
+  startErrorReports(cast, context, playerManager, logger)
 
   context.addCustomMessageListener(
     CAST_MESSAGE_NAMESPACE,
@@ -91,8 +102,18 @@ export function startReceiver(cast: CastLibrary): void {
         )
         // Shows in the overlay only while it is on.
         logger?.info(DEBUG_LOG_TAG, 'abilities', JSON.stringify(abilities))
-      } else if (message?.type === 'setDebug' && logger) {
-        setDebugOverlay(cast, logger, message.enabled)
+      } else if (message?.type === 'setDebug') {
+        const problem = setDebugOverlay(cast, logger, message.enabled)
+        const answer: ReceiverMessage = {
+          type: 'debug',
+          enabled: message.enabled,
+          ...(problem !== undefined && { problem }),
+        }
+        context.sendCustomMessage(
+          CAST_MESSAGE_NAMESPACE,
+          event.senderId,
+          answer,
+        )
       } else if (message?.type === 'setProgressLink') {
         progress.setLink(event.senderId, message.key, message.url)
       }

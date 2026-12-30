@@ -5,6 +5,7 @@ import { CAST_MESSAGE_NAMESPACE, type SenderMessage } from '#/receiver/messages'
 import { toast } from 'sonner'
 
 import type { PlaybackCapabilitiesInit } from './capabilities'
+import { forgetCastFailure, noteLoadRefused, noteTvError } from './cast-failure'
 import {
   loadOnTv,
   NO_CAST_MEDIA,
@@ -33,6 +34,7 @@ import {
   NO_TV_TRACKS,
   type TvTracks,
 } from './cast-tracks'
+import { CAST_LOG_TAG } from './constants'
 
 // False under the Play now page, whose streams cannot be cast.
 export const CastAllowedContext = React.createContext(true)
@@ -67,6 +69,7 @@ function start(appId: string) {
         notify()
       },
       () => toast.error("Couldn't connect to the TV"),
+      noteTvError,
     )
     remote = watchCastMedia(loaded, (next) => {
       media = next
@@ -226,6 +229,8 @@ export async function castFromServer(
 ): Promise<CastLoadResult> {
   const session = currentCastSession()
   const gone = () => stale() || currentCastSession() !== session
+  // What the TV said of an earlier load of this title says nothing of this one.
+  forgetCastFailure(key)
   const capabilities = state.abilities && tvCapabilities(state.abilities, cap)
   let title: CastTitle | null
   try {
@@ -236,15 +241,36 @@ export async function castFromServer(
     return gone() ? 'stale' : 'failed'
   }
   if (gone()) return 'stale'
-  if (!title || !sender || !session) return 'unplayable'
+  if (!title || !sender || !session) {
+    // The ways to end here, told apart in the console.
+    const why = !state.abilities
+      ? 'the TV has not said what it plays'
+      : !capabilities
+        ? `the TV plays none of the library's video, by what it said: ${JSON.stringify(state.abilities)}`
+        : !title
+          ? `the server has no version for ${JSON.stringify(capabilities)}`
+          : 'no TV is connected'
+    console.warn(`${CAST_LOG_TAG} ${key} was not sent to the TV: ${why}`)
+    return 'unplayable'
+  }
   const before = linked
   // Claimed before the load, so the page's own link is not offered while the TV takes the title.
   linked = { session, key }
+  // A TV that neither plays nor fails leaves this as the last line.
+  console.info(
+    `${CAST_LOG_TAG} asking ${state.deviceName} to load ${key}, from what the server has for ${JSON.stringify(capabilities)}`,
+  )
   try {
     await loadOnTv(sender, session, key, title, start())
-  } catch {
+  } catch (error) {
     linked = before
-    return gone() ? 'stale' : 'unplayable'
+    if (gone()) return 'stale'
+    const code = noteLoadRefused(key, error)
+    console.warn(
+      `${CAST_LOG_TAG} ${state.deviceName} refused to load ${key}: ${code}`,
+      error,
+    )
+    return 'unplayable'
   }
   // Every reply from the server has a new link, and the receiver takes the latest.
   if (currentCastSession() === session && title.progressUrl) {

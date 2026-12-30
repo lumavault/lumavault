@@ -141,10 +141,33 @@ export const CAST_SENDER_SCRIPT_URL =
 // A page address with this query parameter asks the TV for its debug overlay on connect.
 export const CAST_DEBUG_PARAM = 'castDebug'
 
-// A receiver that has only just started may miss the question about what the TV plays, so it is
-// asked this often, this many times in all, until it answers.
-export const CAST_ABILITIES_ASK_INTERVAL_MS = 1_000
+// A receiver that has only just started may miss a message, so one that needs an answer is sent
+// again this often until the answer comes.
+export const CAST_ASK_INTERVAL_MS = 1_000
+// How many times in all the TV is asked what it plays. The viewer waits on the answer.
 export const CAST_ABILITIES_ASKS = 5
+// How many times in all the TV is asked for its debug overlay. Nothing waits on it, so it is
+// asked for longer.
+export const CAST_DEBUG_ASKS = 10
+
+// Starts every line this page writes to the browser console about a cast.
+export const CAST_LOG_TAG = '[cast]'
+
+// One toast for a title the TV cannot play, so a code that arrives after it is added to it.
+export const CAST_FAILURE_TOAST_ID = 'cast-failure'
+
+// Error codes heard this long before a failure are shown with it.
+export const CAST_FAILURE_WINDOW_MS = 10_000
+// The TV's code and the page's word that a title failed travel apart, so a code heard this soon
+// after a failure is added to its message. Kept short, so a later load of the title by another
+// page does not bring the message back.
+export const CAST_FAILURE_LATE_MS = 2_000
+
+// Google's code for a load that another load took the place of, which every quality change
+// causes. It says nothing of why a title failed.
+export const CAST_LOAD_INTERRUPTED_CODE = 904
+// Google's severity for an error the player goes on to recover from.
+export const CAST_RECOVERABLE_SEVERITY = 1
 
 // What a TV that never answers is taken to play: H.264 up to 1080p, which every Chromecast decodes.
 export const CAST_FALLBACK_ABILITIES: ReceiverAbilities = {

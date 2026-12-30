@@ -16,6 +16,7 @@ export type ReceiverTrack = framework.messages.Track
 export type TextTrackStyle = framework.messages.TextTrackStyle
 export type CustomMessage = framework.system.Message
 export type CastDebugLogger = debug.CastDebugLogger
+export type ErrorEvent = framework.events.ErrorEvent
 
 export function castLibrary(): CastLibrary {
   // Not globalThis: the receiver is built for TV browsers older than that name.

@@ -22,18 +22,43 @@ export interface ReceiverAbilities {
 export type SenderMessage =
   // Asks what the TV plays. The receiver answers the asking sender with an abilities message.
   | { type: 'getAbilities' }
-  // Shows or hides the debug overlay on the TV.
+  // Shows or hides the debug overlay on the TV. The receiver answers the asking sender with a
+  // debug message.
   | { type: 'setDebug'; enabled: boolean }
   // Hands over the signed link the receiver saves watch progress to for one title, named by the
   // key the title is loaded under. The link lets its holder save a position for one viewer, so
   // it travels here and never in the media details, which every connected sender can read.
   | { type: 'setProgressLink'; key: string; url: string }
 
+// An error Google's player reported on the TV, in the terms of its error event.
+export interface ReceiverError {
+  // The title the TV was last asked to load, by the key it is loaded under. Empty when the load
+  // named none.
+  key: string
+  // Loading until the TV has read the playlist and is ready to play, playing from then on.
+  phase: 'loading' | 'playing'
+  // Google's detailed error code, such as 905 for a failed load. Left out when the event has none.
+  code?: number
+  // Google's error reason, such as GENERIC_LOAD_ERROR. Left out when the event has none.
+  reason?: string
+  // Google's severity: 1 for an error the player tries to recover from, 2 for one it cannot.
+  severity?: number
+  // Whatever else the event says about the error, as text cut to a fixed length. The player's
+  // own error code shows here when Google's library passes it on.
+  detail?: string
+}
+
 export type ReceiverMessage =
   | { type: 'abilities'; abilities: ReceiverAbilities }
   // Whether the receiver saves watch progress for a title through the link a sender gave it.
   // Only that sender is told, after the first post through its link and on every change after.
   | { type: 'progress'; key: string; saving: boolean }
+  // The player reported an error, or a title ended on one, which comes with no code. Every
+  // connected sender is told.
+  | { type: 'error'; error: ReceiverError }
+  // The answer to setDebug. The problem is why the overlay could not be switched, and is left
+  // out when it was.
+  | { type: 'debug'; enabled: boolean; problem?: string }
 
 // Any sender connected to the TV can write to the channel, so a message is checked before use.
 export function parseSenderMessage(data: unknown): SenderMessage | null {

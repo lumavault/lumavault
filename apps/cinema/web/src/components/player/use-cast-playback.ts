@@ -3,6 +3,7 @@ import type { QualityTier } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_
 import type { StartingTracks } from '#/receiver/messages'
 import { toast } from 'sonner'
 
+import { showCastFailure } from './cast-failure'
 import type { CastSession } from './cast-sender'
 import { CAST_ASLEEP_AFTER_MS } from './constants'
 import {
@@ -112,11 +113,11 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
         watchOnTv(session)
         return
       }
-      toast.error(
-        result === 'failed'
-          ? "Couldn't start playing on the TV"
-          : `${deviceName} can't play this title`,
-      )
+      if (result === 'failed') {
+        toast.error("Couldn't start playing on the TV")
+      } else {
+        showCastFailure(key, deviceName)
+      }
       enter('local')
     }
 
@@ -147,7 +148,7 @@ export function useCastPlayback(options: CastPlaybackOptions): CastPlayback {
       if (!lastRef.current || ours) return
       if (media.failed) {
         // The TV took the title and then gave up on it, so the browser plays on from there.
-        toast.error(`${deviceName} can't play this title`)
+        showCastFailure(castKey, deviceName)
         leave(false)
       } else if (media.key !== '') {
         // Another page put a different title on the TV, so this one goes back to the browser,

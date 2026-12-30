@@ -135,6 +135,44 @@ describe('startReceiver', () => {
     expect(cast.logger.setEnabled).toHaveBeenLastCalledWith(false)
   })
 
+  it('answers the sender that asked for the debug overlay', () => {
+    const cast = startedReceiver()
+
+    cast.send(CAST_MESSAGE_NAMESPACE, 'sender-1', {
+      type: 'setDebug',
+      enabled: true,
+    })
+
+    expect(cast.context.sendCustomMessage).toHaveBeenCalledExactlyOnceWith(
+      CAST_MESSAGE_NAMESPACE,
+      'sender-1',
+      { type: 'debug', enabled: true },
+    )
+  })
+
+  it("says why when Google's logger refuses the debug overlay", () => {
+    const cast = startedReceiver()
+    // As Google's logger does until the Cast system is ready.
+    cast.logger.setEnabled.mockImplementationOnce(() => {
+      throw new TypeError('device capabilities are null')
+    })
+
+    cast.send(CAST_MESSAGE_NAMESPACE, 'sender-1', {
+      type: 'setDebug',
+      enabled: true,
+    })
+
+    expect(cast.context.sendCustomMessage).toHaveBeenCalledExactlyOnceWith(
+      CAST_MESSAGE_NAMESPACE,
+      'sender-1',
+      {
+        type: 'debug',
+        enabled: true,
+        problem: 'TypeError: device capabilities are null',
+      },
+    )
+  })
+
   it('lists the abilities answer in the debug overlay', () => {
     const cast = startedReceiver({ maxHeightByCodec: { avc1: 720 } })
 
@@ -165,7 +203,23 @@ describe('startReceiver', () => {
     })
     cast.send(CAST_MESSAGE_NAMESPACE, 'sender-1', { type: 'getAbilities' })
 
-    expect(cast.context.sendCustomMessage).toHaveBeenCalledOnce()
+    expect(cast.context.sendCustomMessage).toHaveBeenCalledTimes(2)
+    expect(cast.context.sendCustomMessage).toHaveBeenNthCalledWith(
+      1,
+      CAST_MESSAGE_NAMESPACE,
+      'sender-1',
+      {
+        type: 'debug',
+        enabled: true,
+        problem: "Google's debug script did not load on the TV",
+      },
+    )
+    expect(cast.context.sendCustomMessage).toHaveBeenNthCalledWith(
+      2,
+      CAST_MESSAGE_NAMESPACE,
+      'sender-1',
+      expect.objectContaining({ type: 'abilities' }),
+    )
   })
 
   it.each([

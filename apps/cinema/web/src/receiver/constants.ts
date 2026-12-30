@@ -89,3 +89,12 @@ export const PROGRESS_LINK_DEAD_STATUSES = [401, 403, 404]
 
 // A progress link is a web address. Anything else a sender hands over is not posted to.
 export const PROGRESS_LINK_PATTERN = /^https?:\/\//
+
+// The most text of an error's details that is sent to a sender. Google's library gives an
+// object of any size, and a Cast message has a size limit. Long enough that a signed link at
+// the front of the details does not push the player's own code out.
+export const ERROR_DETAIL_MAX_LENGTH = 2000
+
+// The same error reported again within this time is sent to senders once. Later it is sent
+// again, so a sender that only counts recent errors still hears of one the player keeps hitting.
+export const ERROR_REPEAT_AFTER_MS = 5_000
