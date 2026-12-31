@@ -27,6 +27,8 @@ import {
   getMyRequests,
   getRemainingRequests,
 } from '#/data/cinema/request/get-request.js'
+import { createSkippedEpisode } from '#/data/cinema/skipped-episode/create-skipped-episode.js'
+import { deleteMySkippedEpisodes } from '#/data/cinema/skipped-episode/delete-skipped-episode.js'
 import { audioTitleOf } from '#/data/cinema/title-audio/audio-title.js'
 import { createTitleAudioIfNone } from '#/data/cinema/title-audio/create-title-audio.js'
 import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
@@ -53,6 +55,7 @@ import {
 import { getCinemaLibraryStorage } from '#/services/quotas/index.js'
 import { chooseCandidatesForJob } from '#/workers/cinema-sources-jobs/index.js'
 
+import { withoutSkippedEpisodes } from './auto-queue.js'
 import {
   MY_FINISHED_REQUESTS_MS,
   REQUEST_STATS_REFRESH_MS,
@@ -77,7 +80,8 @@ const requestIdSchema = requiredUuidSchema('request_id')
 
 // Withdraws or dismisses one of the viewer's own requests, holding the job's lock throughout.
 // A job left with no request is cancelled unless the relay is serving it; a queued
-// job keeps going with the priority and mode of the requests left on it.
+// job keeps going with the priority and mode of the requests left on it. Auto-queue never
+// queues the episode for this viewer again, unless the job had already ended.
 async function cancelMyRequest(
   tx: DbOrTx,
   userId: string,
@@ -91,6 +95,10 @@ async function cancelMyRequest(
   const deleted = await deleteMyRequest(tx, userId, request.id)
   if (!deleted || !job) {
     return
+  }
+  const target = downloadJobTarget(job)
+  if (target.kind === 'episode') {
+    await createSkippedEpisode(tx, userId, target)
   }
   const remaining = await getRemainingRequests(tx, job.id)
   if (remaining.priority === null) {
@@ -252,7 +260,11 @@ export const module: ApiModule = {
       const target = requestTargetFromWire(req.target)
       const mode = requestModeFromWire(req.mode)
       const audioLanguage = requestAudioFromWire(req.audioLanguage)
-      const jobs = await planRequest(ctx, target, viewer.userId, mode)
+      const jobs = await withoutSkippedEpisodes(
+        ctx.db,
+        viewer.userId,
+        await planRequest(ctx, target, viewer.userId, mode),
+      )
       // Soft cap: a full library refuses the whole request, including any auto-queued next
       // episode. Jobs already queued still run, and the eviction worker frees space.
       const storage = await getCinemaLibraryStorage(ctx)
@@ -290,6 +302,15 @@ export const module: ApiModule = {
             }),
           )
         }
+        // Asking for an episode again takes back the viewer's own cancel of it.
+        await deleteMySkippedEpisodes(
+          tx,
+          viewer.userId,
+          jobs
+            .filter((job) => !job.autoQueued)
+            .map((job) => job.target)
+            .filter((t) => t.kind === 'episode'),
+        )
         return joined
       })
       // A Play now job gets its candidates now rather than on the worker's

@@ -8,8 +8,10 @@ import {
 import { getDownloadJobById } from '#/data/cinema/download-job/get-download-job-by-id.js'
 import { getDownloadJobPage } from '#/data/cinema/download-job/get-download-job-page.js'
 import { getQueuedDownloadJobsInOrder } from '#/data/cinema/download-job/get-download-job-place.js'
+import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import type { DownloadJobRow } from '#/data/cinema/download-job/types.js'
 import { cancelDownloadJob } from '#/data/cinema/download-job/update-download-job-status.js'
+import { createSkippedEpisode } from '#/data/cinema/skipped-episode/create-skipped-episode.js'
 import type { DbOrTx } from '#/db/index.js'
 import { requireSuperAdmin } from '#/guards.js'
 import { paged, pageSize } from '#/lib/paging.js'
@@ -117,6 +119,12 @@ export const module: ApiModule = {
                 userId: admin.userId,
               },
             ])
+            // Sweeps queue upgrades and re-downloads for the library, so cancelling one is not a
+            // cancel of anyone's request.
+            const target = downloadJobTarget(row)
+            if (row.kind === 'request' && target.kind === 'episode') {
+              await createSkippedEpisode(tx, null, target)
+            }
           }
           return row
         })

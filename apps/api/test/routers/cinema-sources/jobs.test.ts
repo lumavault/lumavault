@@ -23,6 +23,7 @@ import {
 import { SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createDownloadJobEvents } from '#/data/cinema/download-job-event/create-download-job-event.js'
 import { user } from '#/db/schemas/auth.js'
+import { cinemaSkippedEpisodes } from '#/db/schemas/cinema/auto-queue.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { RPC_PREFIX } from '#/routes.js'
 import { createApp } from '#/server/app.js'
@@ -88,6 +89,18 @@ async function queueJob(): Promise<string> {
   return row!.id
 }
 
+function episodeJob(episodeNumber: number, kind: 'request' | 'upgrade') {
+  return {
+    tmdbSeriesId: 1396,
+    seasonNumber: 1,
+    episodeNumber,
+    displayTitle: `Breaking Bad S01E0${episodeNumber}`,
+    kind,
+    priority: 'high' as const,
+    mode: 'when_ready' as const,
+  }
+}
+
 beforeAll(async () => {
   database = await createTestDatabase()
   ctx = createTestContext(database)
@@ -107,6 +120,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaSkippedEpisodes)
 })
 
 describe('GetDownloadJobEvents', () => {
@@ -257,6 +271,26 @@ describe('GetDownloadJobEvents', () => {
         sourcesClient(new Headers()).getDownloadJobEvents({ jobId }),
       ),
     ).toBe(Code.Unauthenticated)
+  })
+})
+
+describe('CancelDownloadJob', () => {
+  it('skips an episode for every viewer only when it cancels a request', async () => {
+    const rows = await ctx.db
+      .insert(cinemaDownloadJobs)
+      .values([
+        episodeJob(1, 'request'),
+        episodeJob(2, 'upgrade'),
+        { ...episodeJob(3, 'request'), status: 'unavailable' },
+      ])
+      .returning()
+    const ids = [...rows.map((r) => r.id), await queueJob()]
+    for (const jobId of ids) {
+      await codeOf(sourcesClient(admin.headers).cancelDownloadJob({ jobId }))
+    }
+    expect(await ctx.db.select().from(cinemaSkippedEpisodes)).toMatchObject([
+      { userId: null, tmdbSeriesId: 1396, seasonNumber: 1, episodeNumber: 1 },
+    ])
   })
 })
 

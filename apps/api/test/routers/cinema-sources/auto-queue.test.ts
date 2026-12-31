@@ -12,7 +12,7 @@ import {
   RequestMode,
   RequestStatus,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { HOUSEHOLD_OWNER_ROLE } from '#/auth/constants.js'
+import { HOUSEHOLD_OWNER_ROLE, SUPER_ADMIN_ROLE } from '#/auth/constants.js'
 import { createMember } from '#/data/auth/member/create-member.js'
 import { createOrganization } from '#/data/auth/organization/create-organization.js'
 import { queueOrder } from '#/data/cinema/download-job/get-download-job.js'
@@ -20,6 +20,7 @@ import { createSource } from '#/data/cinema/source/create-source.js'
 import { setSourceEnabled } from '#/data/cinema/source/update-source.js'
 import { createHousehold } from '#/data/iam/household/create-household.js'
 import { setSharedLibraryCapBytes } from '#/data/iam/shared-library-cap/update-shared-library-cap.js'
+import { user } from '#/db/schemas/auth.js'
 import {
   cinemaEpisodes,
   cinemaMediaFiles,
@@ -27,6 +28,7 @@ import {
   cinemaSeries,
   cinemaWatchProgress,
 } from '#/db/schemas/cinema.js'
+import { cinemaSkippedEpisodes } from '#/db/schemas/cinema/auto-queue.js'
 import { cinemaMyList } from '#/db/schemas/cinema/discovery.js'
 import {
   cinemaDownloadJobEvents,
@@ -116,6 +118,7 @@ let ctx: ModuleContext
 let app: Hono
 let alice: TestUser
 let bob: TestUser
+let admin: TestUser
 let sourceId: string
 
 function episodes(
@@ -359,6 +362,11 @@ beforeAll(async () => {
 
   alice = await makeCinemaViewer('alice@example.com')
   bob = await makeCinemaViewer('bob@example.com')
+  admin = await signUp(ctx, 'admin@example.com')
+  await ctx.db
+    .update(user)
+    .set({ role: SUPER_ADMIN_ROLE })
+    .where(eq(user.id, admin.id))
 })
 
 afterEach(async () => {
@@ -373,6 +381,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaSkippedEpisodes)
   await ctx.db.delete(cinemaMyList)
   await ctx.db.delete(cinemaTitleAudio)
   await ctx.db.delete(cinemaMediaFiles)
@@ -576,6 +585,124 @@ describe('queueing the next episodes on playback', () => {
     // S1E5 joined, S2E1 and S2E2 queued new.
     await waitForJobCount(7)
     expect(await statusOf(alice, 1, 5)).toBe(RequestStatus.REQUESTED)
+  })
+})
+
+describe('cancelled episodes', () => {
+  // The episodes auto-queued for the viewer when they play S1E3, as SxEy labels.
+  async function queuedAfterE3(account: TestUser, episodeId: string) {
+    const rows = await queueNextEpisodes(ctx, account.id, episodeId)
+    return rows.map((r) => `S${r.seasonNumber}E${r.episodeNumber}`)
+  }
+
+  async function cancelMine(account: TestUser, episodeNumber: number) {
+    const { requests } = await sourcesClient(account).listMyRequests({})
+    const mine = requests.find((r) =>
+      r.displayTitle.endsWith(`S01E0${episodeNumber}`),
+    )
+    await sourcesClient(account).cancelMyRequest({ requestId: mine!.id })
+  }
+
+  it('stay out of auto-queue for the viewer who cancelled, not for others', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 3)
+    await queuedAfterE3(alice, episodeId)
+    await cancelMine(alice, 4)
+
+    // S1E5 is now her next one, so it is raised to medium. Nothing further takes the free place.
+    expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E5'])
+    expect((await waitForJob(1, 5)).priority).toBe('medium')
+    expect(await queuedAfterE3(bob, episodeId)).toEqual([
+      'S1E4',
+      'S1E5',
+      'S2E1',
+    ])
+    // His job for it is not joined for her either.
+    expect(await queuedAfterE3(alice, episodeId)).toEqual([])
+    expect(await myAutoQueued(alice)).toEqual({ S1E5: true, S2E1: true })
+  })
+
+  it('stay out of auto-queue for everyone after a Super-Admin cancels', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 3)
+    await queuedAfterE3(alice, episodeId)
+    const job = await waitForJob(1, 4)
+    await sourcesClient(admin).cancelDownloadJob({ jobId: job.id })
+
+    expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E5'])
+    expect(await queuedAfterE3(bob, episodeId)).toEqual(['S1E5', 'S2E1'])
+  })
+
+  it('stay out of a My List save', async () => {
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 2) })
+    await cancelMine(alice, 2)
+    await cinemaClient(alice).addToMyList({
+      title: { kind: CatalogKind.SERIES, tmdbId: SERIES_TMDB_ID },
+    })
+    expect(Object.keys(await myAutoQueued(alice))).not.toContain('S1E2')
+    expect(Object.keys(await myAutoQueued(alice))).toContain('S1E1')
+  })
+
+  it('are not queued alongside a request for the episode before', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 3)
+    await queuedAfterE3(alice, episodeId)
+    await cancelMine(alice, 5)
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 4) })
+    expect(await myAutoQueued(alice)).toEqual({ S1E4: false, S2E1: true })
+  })
+
+  it('come back once the viewer requests the episode again', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 3)
+    await queuedAfterE3(alice, episodeId)
+    await cancelMine(alice, 4)
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 4) })
+    expect(await myAutoQueued(alice)).toMatchObject({ S1E4: false })
+
+    // With that job gone, auto-queue may queue it again.
+    await ctx.db.delete(cinemaDownloadJobs)
+    expect(await queuedAfterE3(alice, episodeId)).toContain('S1E4')
+  })
+
+  it("still take a viewer's own request after a Super-Admin's cancel, which stays", async () => {
+    const episodeId = await addEpisodeToLibrary(1, 3)
+    await queuedAfterE3(alice, episodeId)
+    const job = await waitForJob(1, 4)
+    await sourcesClient(admin).cancelDownloadJob({ jobId: job.id })
+
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 4) })
+    expect(await statusOf(alice, 1, 4)).toBe(RequestStatus.REQUESTED)
+    await ctx.db.delete(cinemaDownloadJobs)
+    expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E5', 'S2E1'])
+  })
+
+  // A Super-Admin skips S1E4, then Alice requests season 1, which puts her on S1E4 at low,
+  // behind S1E1 and S1E2.
+  async function requestSeasonAfterSkip() {
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 4) })
+    const job = await waitForJob(1, 4)
+    await sourcesClient(admin).cancelDownloadJob({ jobId: job.id })
+    await ctx.db.delete(cinemaDownloadJobs)
+    await sourcesClient(alice).requestTitle({
+      target: {
+        target: {
+          case: 'season',
+          value: { tmdbSeriesId: SERIES_TMDB_ID, seasonNumber: 1 },
+        },
+      },
+    })
+    expect((await waitForJob(1, 4)).priority).toBe('low')
+  }
+
+  it('stay the next one after playback while the viewer is on their job', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 3)
+    await requestSeasonAfterSkip()
+    expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E4', 'S2E1'])
+    expect((await waitForJob(1, 4)).priority).toBe('medium')
+    expect((await waitForJob(1, 5)).priority).toBe('low')
+  })
+
+  it('stay the next one after a request while the viewer is on their job', async () => {
+    await requestSeasonAfterSkip()
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 3) })
+    expect((await waitForJob(1, 4)).priority).toBe('medium')
   })
 })
 
