@@ -13,6 +13,12 @@ export const DAY_MS = 24 * 60 * 60 * 1000
 // instead of ending Unavailable at once.
 export const FRESH_RELEASE_DAYS = 14
 
+// Check now works on a job at most this often, whoever presses it.
+export const CHECK_NOW_COOLDOWN_MS = 5 * 60 * 1000
+
+// After a Check now press finds nothing, the job is checked again at most this long after it.
+export const CHECK_NOW_RECHECK_MS = 30 * 60 * 1000
+
 // Steps of an upgrade or re-download in the downloader's copy queue. It goes back and forth between
 // them as other work goes ahead of it.
 export const COPY_STEPS: DownloadStepValue[] = ['waiting_for_copies', 'copying']
