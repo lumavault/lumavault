@@ -41,6 +41,7 @@ import {
   cinemaMovies,
   cinemaSeries,
 } from '#/db/schemas/cinema.js'
+import { cinemaSkippedEpisodes } from '#/db/schemas/cinema/auto-queue.js'
 import {
   cinemaDownloadJobEvents,
   cinemaDownloadJobs,
@@ -485,6 +486,7 @@ afterAll(async () => {
 beforeEach(async () => {
   offered = null
   await ctx.db.delete(cinemaDownloadJobs)
+  await ctx.db.delete(cinemaSkippedEpisodes)
   await ctx.db.delete(cinemaTitleAudio)
   await ctx.db.delete(cinemaMediaFiles)
   await ctx.db.delete(cinemaEpisodes)
@@ -1949,6 +1951,37 @@ describe('CancelMyRequest', () => {
     expect(await myRequests(alice)).toEqual([])
     expect((await movieJob()).status).toBe('ready')
     expect(await cancelledEvents()).toEqual([])
+  })
+
+  it('records a skip for a queued or downloading episode only', async () => {
+    const skips = async () =>
+      (await ctx.db.select().from(cinemaSkippedEpisodes)).map((r) => [
+        r.userId,
+        `S${r.seasonNumber}E${r.episodeNumber}`,
+      ])
+    await request(alice, movieTarget)
+    await request(alice, seasonTarget(1))
+    await request(bob, episodeTarget(1, 1))
+    const setStatus = (
+      episodeNumber: number,
+      status: 'downloading' | 'unavailable' | 'ready',
+    ) =>
+      ctx.db
+        .update(cinemaDownloadJobs)
+        .set({ status })
+        .where(eq(cinemaDownloadJobs.episodeNumber, episodeNumber))
+    const mine = await myRequests(alice)
+    await setStatus(2, 'unavailable')
+    await setStatus(3, 'ready')
+    await cancel(alice, mine.find((r) => r.displayTitle === 'The Matrix')!.id)
+    await cancel(alice, requestFor(mine, 'S01E02'))
+    await cancel(alice, requestFor(mine, 'S01E03'))
+    expect(await skips()).toEqual([])
+
+    // Bob is still on the job, so it keeps going; the skip is hers alone.
+    await setStatus(1, 'downloading')
+    await cancel(alice, requestFor(mine, 'S01E01'))
+    expect(await skips()).toEqual([[alice.id, 'S1E1']])
   })
 
   it('never leaves a joining viewer on the job a cancel ended', async () => {
