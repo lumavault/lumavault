@@ -26,7 +26,7 @@ export async function getUnrankedDownloadJobs(
       ),
     )
     .orderBy(
-      sql`(${t.nextRankAt} = ${t.checkNowPressedAt}) is not true`,
+      sql`(${t.nextRankAt} <= ${t.checkNowPressedAt}) is not true`,
       whenReadyLast(),
       asc(t.priority),
       asc(t.createdAt),

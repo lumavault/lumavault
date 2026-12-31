@@ -50,12 +50,16 @@ let otherFollower: TestUser
 let stranger: TestUser
 let admin: TestUser
 
+// Runs while the add-on is asked, to press Check now in the middle of a pass.
+let onAsk: (() => Promise<void>) | null
+
 // Finds no copy of anything.
 const emptyAddons: AddonClient = {
   async getManifest() {
     throw new Error('not used')
   },
   async getStreams() {
+    await onAsk?.()
     return []
   },
   async getSeriesEpisodes() {
@@ -207,6 +211,7 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
+  onAsk = null
   await ctx.db.delete(cinemaDownloadJobs)
 })
 
@@ -253,6 +258,26 @@ describe('CheckDownloadJobNow', () => {
     expect(await press(owner)).toBe('ok')
     await chooseCandidatesForQueuedJobs(ctx, { batchSize: 1 })
     expect((await readJob(id)).lastCheckedAt).not.toBeNull()
+  })
+
+  it('checks again for a press made while a scheduled check was running', async () => {
+    const id = await insertJob({ nextRankAt: null })
+    onAsk = async () => {
+      onAsk = null
+      expect(await press(owner)).toBe('ok')
+    }
+    await chooseCandidatesForQueuedJobs(ctx)
+    const pressed = await readJob(id)
+    expect(pressed.nextRankAt).toEqual(pressed.checkNowPressedAt)
+    // The scheduled check adds its step to the backoff as usual.
+    expect(pressed.rankFailures).toBe(8)
+
+    await chooseCandidatesForQueuedJobs(ctx)
+    const answered = await readJob(id)
+    expect(answered.rankFailures).toBe(8)
+    expect(answered.nextRankAt!.getTime()).toBe(
+      pressed.checkNowPressedAt!.getTime() + CHECK_NOW_RECHECK_MS,
+    )
   })
 
   it('refuses a viewer with no request on the job, and lets a Super-Admin press', async () => {
@@ -313,6 +338,7 @@ describe('CheckDownloadJobNow', () => {
     ['before its release', { releaseAt: new Date(Date.now() + DAY_MS) }],
     ['past its 14 days', { releaseAt: new Date(Date.now() - 15 * DAY_MS) }],
     ['downloading', { status: 'downloading' }],
+    ['asked for as Play now', { mode: 'asap' }],
     [
       'held for storage',
       { waitReason: 'low_storage', waitingSince: new Date() },

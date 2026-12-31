@@ -6,6 +6,7 @@ import {
   deferDownloadJobRanking,
   pressDownloadJobCheckNow,
   retryDownloadJobRanking,
+  setDownloadJobRelease,
 } from '#/data/cinema/download-job/update-unranked-download-job.js'
 import { cinemaDownloadJobs } from '#/db/schemas/cinema/requests.js'
 import { createTestDatabase, type TestDatabase } from '#test/support/db.js'
@@ -77,7 +78,8 @@ describe('saving a pass that stored nothing', () => {
   it('keeps a sooner retry after a press', async () => {
     const job = await insertJob()
     await pressDownloadJobCheckNow(database.db, job.id, pressedAt)
-    const saved = await retryDownloadJobRanking(database.db, job.id, job, {
+    const read = { ...job, checkNowPressedAt: pressedAt }
+    const saved = await retryDownloadJobRanking(database.db, job.id, read, {
       rankFailures: 8,
       nextRankAt: after(10 * MINUTE_MS),
       firstOfferedAt: pressedAt,
@@ -86,6 +88,20 @@ describe('saving a pass that stored nothing', () => {
       rankFailures: 7,
       nextRankAt: after(10 * MINUTE_MS),
       firstOfferedAt: pressedAt,
+    })
+  })
+
+  it('still answers a press when the pass moves the release time', async () => {
+    const job = await insertJob()
+    await pressDownloadJobCheckNow(database.db, job.id, pressedAt)
+    await setDownloadJobRelease(database.db, job.id, after(-DAY_MS))
+    const saved = await deferDownloadJobRanking(database.db, job.id, {
+      rankFailures: 8,
+      nextRankAt: after(120 * MINUTE_MS),
+    })
+    expect(saved).toMatchObject({
+      rankFailures: 7,
+      nextRankAt: after(CHECK_NOW_RECHECK_MS),
     })
   })
 

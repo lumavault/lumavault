@@ -35,14 +35,42 @@ interface RankingRetry {
   firstOfferedAt?: Date | null
 }
 
-// Saves a retry on the job the condition matches. A press of Check now makes the job due at the
-// press itself, so a next check still equal to the press means this pass answered it. That pass
-// is an extra one: it adds no step to the backoff, and the next check comes no later than a set
-// time after the press.
+// When to rank the job next, given the retry its pass worked out. A press of Check now makes the
+// job due at the press itself, and every retry is later, so a next check no later than the press
+// means this pass answered it. It can be earlier when the pass also moved the release time. That
+// pass is an extra one: it adds no step to the backoff, and the next check comes no later than a
+// set time after the press.
+function withCheckNow(
+  job: DownloadJobRow,
+  retry: RankingRetry,
+  pressedWhenRead?: Date | null,
+): RankingRetry {
+  const pressedAt = job.checkNowPressedAt
+  if (!pressedAt || !job.nextRankAt || job.nextRankAt > pressedAt) {
+    return retry
+  }
+  // Pressed after the pass read the job, so sources are still to be asked for this press.
+  if (
+    pressedWhenRead !== undefined &&
+    pressedWhenRead?.getTime() !== pressedAt.getTime()
+  ) {
+    return { ...retry, nextRankAt: pressedAt }
+  }
+  const latest = new Date(pressedAt.getTime() + CHECK_NOW_RECHECK_MS)
+  return {
+    ...retry,
+    rankFailures: job.rankFailures,
+    nextRankAt: retry.nextRankAt < latest ? retry.nextRankAt : latest,
+  }
+}
+
+// Saves a retry on the job the condition matches, allowing for a Check now press. With the
+// press the pass saw when it read the job, a later press keeps the job due.
 async function saveRankingRetry(
   db: DbOrTx,
   condition: SQL | undefined,
   retry: RankingRetry,
+  pressedWhenRead?: Date | null,
 ): Promise<DownloadJobRow | null> {
   const t = cinemaDownloadJobs
   return db.transaction(async (tx) => {
@@ -50,25 +78,9 @@ async function saveRankingRetry(
     if (!job) {
       return null
     }
-    const pressedAt = job.checkNowPressedAt?.getTime()
-    const answersPress =
-      pressedAt !== undefined && job.nextRankAt?.getTime() === pressedAt
     const [row] = await tx
       .update(t)
-      .set(
-        answersPress
-          ? {
-              ...retry,
-              rankFailures: job.rankFailures,
-              nextRankAt: new Date(
-                Math.min(
-                  retry.nextRankAt.getTime(),
-                  pressedAt + CHECK_NOW_RECHECK_MS,
-                ),
-              ),
-            }
-          : retry,
-      )
+      .set(withCheckNow(job, retry, pressedWhenRead))
       .where(eq(t.id, job.id))
       .returning()
     return row ?? null
@@ -110,10 +122,15 @@ export async function setDownloadJobCandidates(
 export async function retryDownloadJobRanking(
   db: DbOrTx,
   jobId: string,
-  rankedFor: RankedFor,
+  rankedFor: RankedFor & Pick<DownloadJobRow, 'checkNowPressedAt'>,
   retry: RankingRetry & { firstOfferedAt: Date | null },
 ): Promise<DownloadJobRow | null> {
-  return saveRankingRetry(db, isUnrankedFor(jobId, rankedFor), retry)
+  return saveRankingRetry(
+    db,
+    isUnrankedFor(jobId, rankedFor),
+    retry,
+    rankedFor.checkNowPressedAt,
+  )
 }
 
 /**
