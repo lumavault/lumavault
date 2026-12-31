@@ -52,20 +52,23 @@ export async function withoutSkippedEpisodes(
 }
 
 // Joins or queues the planned jobs for the viewer in the title's main audio language, leaving
-// out skipped episodes and any job the viewer is already on at that priority or higher.
+// out skipped episodes and any job the viewer is already on at that priority or higher. With
+// firstIsMedium, the first job left after the skips goes medium.
 async function queueAutoJobs(
   ctx: ModuleContext,
   userId: string,
   title: AudioTitle,
   planned: PlannedJob[],
+  { firstIsMedium = false } = {},
 ): Promise<DownloadJobRow[]> {
   const wanted = await withoutSkippedEpisodes(ctx.db, userId, planned)
   if (wanted.length === 0) {
     return []
   }
   const audio = await getTitleAudio(ctx.db, title)
-  const jobs = wanted.map((job) => ({
+  const jobs = wanted.map((job, i) => ({
     ...job,
+    priority: firstIsMedium && i === 0 ? ('medium' as const) : job.priority,
     audioLanguage: audio?.language ?? null,
   }))
   // Replaying an episode must not log another join on a job the viewer already asked for.
@@ -120,11 +123,13 @@ export async function queueNextEpisodes(
     return []
   }
   const planned = await planNextEpisodes(ctx, played, userId)
+  // The first one still missing is the next the viewer needs.
   return queueAutoJobs(
     ctx,
     userId,
     { kind: 'series', tmdbId: played.tmdbSeriesId },
     planned,
+    { firstIsMedium: true },
   )
 }
 

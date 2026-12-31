@@ -72,10 +72,10 @@ async function episodesAfter(
 /**
  * The jobs that keep a series going once a viewer plays an episode: the next aired episodes,
  * auto-queued as Download. When the aired ones run out, the next unaired episode with an air
- * date is queued too, to wait for its release. Episodes already in the library are left out,
- * and the first one left is medium and the rest low. Empty when TMDB does not know the played
- * episode, or none after it has aired or has an air date. Earlier missing episodes are left
- * alone.
+ * date is queued too, to wait for its release. All are low; the caller raises the next one once
+ * it has left out skipped episodes. Episodes already in the library are left out. Empty when
+ * TMDB does not know the played episode, or none after it has aired or has an air date. Earlier
+ * missing episodes are left alone.
  */
 export async function planNextEpisodes(
   ctx: ModuleContext,
@@ -106,10 +106,7 @@ export async function planNextEpisodes(
     jobs.map((j) => j.target),
     userId,
   )
-  // The first one still missing is the next the viewer needs, so it goes medium.
-  return jobs
-    .filter((j) => !library.has(targetKey(j.target)))
-    .map((j, i) => (i === 0 ? { ...j, priority: 'medium' } : j))
+  return jobs.filter((j) => !library.has(targetKey(j.target)))
 }
 
 // The first aired episodes of a series, starting from its first numbered season and crossing

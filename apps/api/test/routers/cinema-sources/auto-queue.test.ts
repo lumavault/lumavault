@@ -608,8 +608,9 @@ describe('cancelled episodes', () => {
     await queuedAfterE3(alice, episodeId)
     await cancelMine(alice, 4)
 
-    // S1E5 and S2E1 are still queued for her, and nothing further takes the free place.
-    expect(await queuedAfterE3(alice, episodeId)).toEqual([])
+    // S1E5 is now her next one, so it is raised to medium. Nothing further takes the free place.
+    expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E5'])
+    expect((await waitForJob(1, 5)).priority).toBe('medium')
     expect(await queuedAfterE3(bob, episodeId)).toEqual([
       'S1E4',
       'S1E5',
@@ -626,7 +627,7 @@ describe('cancelled episodes', () => {
     const job = await waitForJob(1, 4)
     await sourcesClient(admin).cancelDownloadJob({ jobId: job.id })
 
-    expect(await queuedAfterE3(alice, episodeId)).toEqual([])
+    expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E5'])
     expect(await queuedAfterE3(bob, episodeId)).toEqual(['S1E5', 'S2E1'])
   })
 
