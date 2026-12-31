@@ -673,14 +673,13 @@ describe('cancelled episodes', () => {
     expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E5', 'S2E1'])
   })
 
-  it('stay the next one, raised to medium, while the viewer is on their job', async () => {
-    const episodeId = await addEpisodeToLibrary(1, 3)
-    await queuedAfterE3(alice, episodeId)
+  // A Super-Admin skips S1E4, then Alice requests season 1, which puts her on S1E4 at low,
+  // behind S1E1 and S1E2.
+  async function requestSeasonAfterSkip() {
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 4) })
     const job = await waitForJob(1, 4)
     await sourcesClient(admin).cancelDownloadJob({ jobId: job.id })
     await ctx.db.delete(cinemaDownloadJobs)
-
-    // Behind S1E1 and S1E2, the rest of the season is low.
     await sourcesClient(alice).requestTitle({
       target: {
         target: {
@@ -689,9 +688,21 @@ describe('cancelled episodes', () => {
         },
       },
     })
+    expect((await waitForJob(1, 4)).priority).toBe('low')
+  }
+
+  it('stay the next one after playback while the viewer is on their job', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 3)
+    await requestSeasonAfterSkip()
     expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E4', 'S2E1'])
     expect((await waitForJob(1, 4)).priority).toBe('medium')
     expect((await waitForJob(1, 5)).priority).toBe('low')
+  })
+
+  it('stay the next one after a request while the viewer is on their job', async () => {
+    await requestSeasonAfterSkip()
+    await sourcesClient(alice).requestTitle({ target: episodeTarget(1, 3) })
+    expect((await waitForJob(1, 4)).priority).toBe('medium')
   })
 })
 
