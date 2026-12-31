@@ -85,6 +85,14 @@ service CinemaSourcesService {
   // already-removed request succeeds.
   rpc CancelMyRequest(CancelMyRequestRequest) returns (CancelMyRequestResponse);
 
+  // Makes a title's job at the Looking for release step ask sources again on the next worker
+  // pass. The check after that comes at most 30 minutes after the press, or sooner when the
+  // job's schedule says so. Only a viewer with a request on the job, or a Super-Admin, may call
+  // it. Fails with NOT_FOUND when the title has no active job, PERMISSION_DENIED for any other
+  // viewer, FAILED_PRECONDITION when the job is at another step, such as before its release
+  // time, and RESOURCE_EXHAUSTED within 5 minutes of the job's last press by anyone.
+  rpc CheckDownloadJobNow(CheckDownloadJobNowRequest) returns (CheckDownloadJobNowResponse);
+
   // Records what the web player measured while the caller watched a Play now title: time to
   // first frame and each buffering spell.
   rpc ReportPlayNowPlayback(ReportPlayNowPlaybackRequest) returns (ReportPlayNowPlaybackResponse);
@@ -643,6 +651,12 @@ message CancelMyRequestRequest {
 }
 
 message CancelMyRequestResponse {}
+
+message CheckDownloadJobNowRequest {
+  SourceTarget target = 1;
+}
+
+message CheckDownloadJobNowResponse {}
 
 // A stretch of a Play now viewing where playback waited for data.
 message BufferingSpell {

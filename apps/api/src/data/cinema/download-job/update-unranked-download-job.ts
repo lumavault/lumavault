@@ -3,8 +3,9 @@ import {
   cinemaDownloadJobs,
   type StoredCandidate,
 } from '#/db/schemas/cinema/requests.js'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm'
 
+import { CHECK_NOW_RECHECK_MS } from './constants.js'
 import type { DownloadJobRow } from './types.js'
 
 // Only a job still queued without candidates may change, so a job cancelled while its sources
@@ -24,6 +25,54 @@ function isUnrankedFor(jobId: string, rankedFor: RankedFor) {
     eq(t.mode, rankedFor.mode),
     sql`${t.audioLanguage} is not distinct from ${rankedFor.audioLanguage}`,
   )
+}
+
+/** When to rank a job again after a pass that stored nothing, and what else to save with it. */
+interface RankingRetry {
+  rankFailures: number
+  nextRankAt: Date
+  targetPreset?: DownloadJobRow['targetPreset']
+  firstOfferedAt?: Date | null
+}
+
+// Saves a retry on the job the condition matches. A press of Check now makes the job due at the
+// press itself, so a next check still equal to the press means this pass answered it. That pass
+// is an extra one: it adds no step to the backoff, and the next check comes no later than a set
+// time after the press.
+async function saveRankingRetry(
+  db: DbOrTx,
+  condition: SQL | undefined,
+  retry: RankingRetry,
+): Promise<DownloadJobRow | null> {
+  const t = cinemaDownloadJobs
+  return db.transaction(async (tx) => {
+    const [job] = await tx.select().from(t).where(condition).for('update')
+    if (!job) {
+      return null
+    }
+    const pressedAt = job.checkNowPressedAt?.getTime()
+    const answersPress =
+      pressedAt !== undefined && job.nextRankAt?.getTime() === pressedAt
+    const [row] = await tx
+      .update(t)
+      .set(
+        answersPress
+          ? {
+              ...retry,
+              rankFailures: job.rankFailures,
+              nextRankAt: new Date(
+                Math.min(
+                  retry.nextRankAt.getTime(),
+                  pressedAt + CHECK_NOW_RECHECK_MS,
+                ),
+              ),
+            }
+          : retry,
+      )
+      .where(eq(t.id, job.id))
+      .returning()
+    return row ?? null
+  })
 }
 
 /** What a ranking pass that stored candidates saves on the job. */
@@ -62,19 +111,9 @@ export async function retryDownloadJobRanking(
   db: DbOrTx,
   jobId: string,
   rankedFor: RankedFor,
-  retry: {
-    rankFailures: number
-    nextRankAt: Date
-    targetPreset?: DownloadJobRow['targetPreset']
-    firstOfferedAt: Date | null
-  },
+  retry: RankingRetry & { firstOfferedAt: Date | null },
 ): Promise<DownloadJobRow | null> {
-  const [row] = await db
-    .update(cinemaDownloadJobs)
-    .set(retry)
-    .where(isUnrankedFor(jobId, rankedFor))
-    .returning()
-  return row ?? null
+  return saveRankingRetry(db, isUnrankedFor(jobId, rankedFor), retry)
 }
 
 /**
@@ -103,12 +142,7 @@ export async function deferDownloadJobRanking(
   jobId: string,
   retry: { rankFailures: number; nextRankAt: Date },
 ): Promise<DownloadJobRow | null> {
-  const [row] = await db
-    .update(cinemaDownloadJobs)
-    .set(retry)
-    .where(isUnranked(jobId))
-    .returning()
-  return row ?? null
+  return saveRankingRetry(db, isUnranked(jobId), retry)
 }
 
 /**
@@ -137,5 +171,17 @@ export async function setDownloadJobLastChecked(
   await db
     .update(cinemaDownloadJobs)
     .set({ lastCheckedAt: at })
+    .where(isUnranked(jobId))
+}
+
+/** Records a Check now press on a queued job with no candidates and makes the job due at once. */
+export async function pressDownloadJobCheckNow(
+  db: DbOrTx,
+  jobId: string,
+  at: Date,
+): Promise<void> {
+  await db
+    .update(cinemaDownloadJobs)
+    .set({ checkNowPressedAt: at, nextRankAt: at })
     .where(isUnranked(jobId))
 }
