@@ -5,7 +5,7 @@ import {
   type JsonValue,
   type MessageInitShape,
 } from '@bufbuild/protobuf'
-import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { timestampFromDate, type Timestamp } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   CandidateOutcome,
@@ -81,6 +81,8 @@ import type {
 import { downloadJobTarget } from '#/data/cinema/download-job/get-download-job.js'
 import {
   airDateForReleaseTime,
+  isBeforeAirDateEnds,
+  isLookingForRelease,
   isWaitingForRelease,
 } from '#/data/cinema/download-job/release.js'
 import type {
@@ -448,10 +450,10 @@ const DOWNLOAD_STEP_TO_VIEWER: Record<DownloadStepValue, ViewerStep> = {
 
 /**
  * The step a viewer sees for a job. Queued is Waiting for release before its release time,
- * then Finding a copy until candidates are chosen, then Waiting in line, or Low storage while
- * it waits for room to start. A downloading job shows the downloader's step, or Trying
- * another copy after a failed copy until the next one moves bytes, or Low storage while its
- * file waits for space. A job that ended for lack of space is No space rather than Unavailable.
+ * then Looking for release for a fresh release (see isLookingForRelease) or Finding a copy
+ * until candidates are chosen, then Waiting in line, or Low storage while it waits for room to
+ * start. A downloading job shows the downloader's step, or Trying another copy after a failed
+ * copy until the next one moves bytes, or Low storage while its file waits for space. A job that ended for lack of space is No space rather than Unavailable.
  */
 export function viewerStepFor(
   job: DownloadJobRow,
@@ -464,6 +466,9 @@ export function viewerStepFor(
       }
       if (job.waitReason === 'low_storage') {
         return ViewerStep.LOW_STORAGE
+      }
+      if (isLookingForRelease(job, now)) {
+        return ViewerStep.LOOKING_FOR_RELEASE
       }
       return job.candidates
         ? ViewerStep.WAITING_IN_LINE
@@ -492,12 +497,46 @@ export function viewerStepFor(
   }
 }
 
-/** The episode's air date while the viewer sees Waiting for release, otherwise empty. */
+/**
+ * The episode's air date while the viewer sees Waiting for release, and while they see Looking
+ * for release until the air date ends in UTC. Otherwise empty.
+ */
 export function viewerAirDateFor(job: DownloadJobRow, now: Date): string {
-  return viewerStepFor(job, now) === ViewerStep.WAITING_FOR_RELEASE &&
-    job.releaseAt
-    ? airDateForReleaseTime(job.releaseAt)
-    : ''
+  const step = viewerStepFor(job, now)
+  const shown =
+    step === ViewerStep.WAITING_FOR_RELEASE ||
+    (step === ViewerStep.LOOKING_FOR_RELEASE && isBeforeAirDateEnds(job, now))
+  return shown && job.releaseAt ? airDateForReleaseTime(job.releaseAt) : ''
+}
+
+/** When sources were last asked for a job and are asked next, as the wire carries them. */
+interface CheckTimes {
+  lastCheckedAt?: Timestamp
+  nextCheckAt?: Timestamp
+}
+
+// The next check is the next ranking time, which only a queued job without candidates has.
+function checkTimesFor(job: DownloadJobRow): CheckTimes {
+  const searching = job.status === 'queued' && job.candidates === null
+  return {
+    lastCheckedAt: job.lastCheckedAt
+      ? timestampFromDate(job.lastCheckedAt)
+      : undefined,
+    nextCheckAt:
+      searching && job.nextRankAt
+        ? timestampFromDate(job.nextRankAt)
+        : undefined,
+  }
+}
+
+/** A job's check times while the viewer sees Looking for release, otherwise none. */
+export function viewerCheckTimesFor(
+  job: DownloadJobRow,
+  now: Date,
+): CheckTimes {
+  return viewerStepFor(job, now) === ViewerStep.LOOKING_FOR_RELEASE
+    ? checkTimesFor(job)
+    : {}
 }
 
 /** Whole percent downloaded, only while the viewer sees Downloading and the total is known. */
@@ -524,6 +563,7 @@ export interface TitleAudioInfo {
  * A title's status as a viewer sees it, from whether it is playable and the newest job the
  * viewer asked for. The step is left unset when the title counts as not requested. cancelledBy
  * names who cancelled the job, and is sent only while the title shows as cancelled.
+ * othersWaiting says another viewer's job for the title waits for its release.
  */
 export function titleRequestStatusToWire(
   target: DownloadTarget,
@@ -531,6 +571,7 @@ export function titleRequestStatusToWire(
   job: DownloadJobRow | undefined,
   audio?: TitleAudioInfo,
   cancelledBy = '',
+  othersWaiting = false,
 ): MessageInitShape<typeof TitleRequestStatusSchema> {
   const status = requestStatusToWire(inLibrary, job?.status)
   const requested = job && status !== RequestStatus.NOT_REQUESTED
@@ -547,6 +588,8 @@ export function titleRequestStatusToWire(
     storedAudioLanguages: audio?.stored ?? [],
     cancelledBy: status === RequestStatus.CANCELLED ? cancelledBy : '',
     airDate: requested ? viewerAirDateFor(job, now) : '',
+    ...(requested ? viewerCheckTimesFor(job, now) : {}),
+    othersWaiting,
   }
 }
 
@@ -582,6 +625,7 @@ export function myRequestToWire(
     autoQueued: request.autoQueued && !finished,
     cancelledBy: job.status === 'cancelled' ? cancelledBy : '',
     airDate: viewerAirDateFor(job, now),
+    ...viewerCheckTimesFor(job, now),
   }
 }
 
@@ -770,6 +814,8 @@ export function downloadJobToWire(
     targetPreset: row.targetPreset
       ? QUALITY_PRESET_TO_WIRE[row.targetPreset]
       : QualityPreset.QUALITY_PRESET_UNSPECIFIED,
+    ...checkTimesFor(row),
+    lookingForRelease: isLookingForRelease(row, new Date()),
   }
 }
 

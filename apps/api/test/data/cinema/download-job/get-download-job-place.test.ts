@@ -112,6 +112,53 @@ describe('getQueuedDownloadJobPlaces', () => {
     expect(Object.fromEntries(places)).toEqual({ [released]: 1, [mine]: 2 })
   })
 
+  it("leaves out a released Download job still looking for a copy, which counts in no one's place", async () => {
+    const mine = await queue(3, { priority: 'medium' })
+    const looking = await queue(10, {
+      priority: 'high',
+      withCandidates: false,
+      releaseAt: new Date(Date.now() - 60 * 60_000),
+    })
+    const playNow = await queue(9, {
+      priority: 'high',
+      mode: 'asap',
+      withCandidates: false,
+      releaseAt: new Date(Date.now() - 60 * 60_000),
+    })
+    const old = await queue(8, {
+      priority: 'high',
+      withCandidates: false,
+      releaseAt: new Date(Date.now() - 15 * 24 * 60 * 60_000),
+    })
+
+    const places = await getQueuedDownloadJobPlaces(database.db, [
+      mine,
+      looking,
+      playNow,
+      old,
+    ])
+    expect(Object.fromEntries(places)).toEqual({
+      [playNow]: 1,
+      [old]: 2,
+      [mine]: 3,
+    })
+  })
+
+  it('keeps the place of a released job looking for a copy while it waits for storage', async () => {
+    const held = await queue(10, {
+      withCandidates: false,
+      releaseAt: new Date(Date.now() - 60 * 60_000),
+    })
+    await database.db
+      .update(cinemaDownloadJobs)
+      .set({ waitReason: 'low_storage', waitingSince: new Date() })
+      .where(eq(cinemaDownloadJobs.id, held))
+    const mine = await queue(3)
+
+    const places = await getQueuedDownloadJobPlaces(database.db, [held, mine])
+    expect(Object.fromEntries(places)).toEqual({ [held]: 1, [mine]: 2 })
+  })
+
   it('leaves out jobs that are not queued', async () => {
     const running = await queue(1, { status: 'downloading' })
     expect(await getQueuedDownloadJobPlaces(database.db, [running])).toEqual(
@@ -127,6 +174,17 @@ describe('getQueuedDownloadJobsInOrder', () => {
 
     const rows = await getQueuedDownloadJobsInOrder(database.db, 10)
     expect(rows.map((r) => r.id)).toEqual([mine])
+  })
+
+  it('keeps a released Download job still looking for a copy', async () => {
+    const mine = await queue(3)
+    const looking = await queue(10, {
+      withCandidates: false,
+      releaseAt: new Date(Date.now() - 60 * 60_000),
+    })
+
+    const rows = await getQueuedDownloadJobsInOrder(database.db, 10)
+    expect(rows.map((r) => r.id)).toEqual([looking, mine])
   })
 
   it('lists a season queued at once in season and episode order', async () => {

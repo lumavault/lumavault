@@ -86,6 +86,20 @@ export async function getActiveDownloadJob(
   return row ?? null
 }
 
+/** The queued or downloading job of each given title that has one. */
+export async function getActiveDownloadJobs(
+  db: DbOrTx,
+  targets: DownloadTarget[],
+): Promise<DownloadJobRow[]> {
+  if (targets.length === 0) {
+    return []
+  }
+  return db
+    .select()
+    .from(cinemaDownloadJobs)
+    .where(and(or(...targets.map(isJobFor)), isActiveJob()))
+}
+
 /** The newest job of each given title that has one. Titles without jobs are left out. */
 export async function getLatestDownloadJobs(
   db: DbOrTx,

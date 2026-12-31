@@ -1,13 +1,16 @@
 import { create, toJson } from '@bufbuild/protobuf'
+import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
 import {
   ConversionProgressSchema,
   CopyKind,
   CopyProgressSchema,
   DownloaderStatusSchema,
+  DownloadJobSchema,
   DownloadJobStatsSchema,
   DownloadStep,
   MyRequestSchema,
+  RequestStatus,
   TitleDownloadStatsSchema,
   TitleRequestStatusSchema,
   ViewerStep,
@@ -21,6 +24,7 @@ import {
   downloaderStatusFromWire,
   downloadJobEventToWire,
   downloadJobStatsFromWire,
+  downloadJobToWire,
   downloadStatsToWire,
   downloadStepFromWire,
   downloadStepToWire,
@@ -65,6 +69,8 @@ function jobRow(overrides: Partial<DownloadJobRow>): DownloadJobRow {
     nextRankAt: null,
     releaseAt: null,
     firstOfferedAt: null,
+    lastCheckedAt: null,
+    checkNowPressedAt: null,
     downloadedBytes: 250n,
     totalBytes: 1000n,
     copyTicketBytes: 0n,
@@ -477,8 +483,12 @@ describe('waiting for release', () => {
     expect(wire.airDate).toBe(airDate)
   })
 
-  it('leaves the air date empty once the release time passed', () => {
-    const released = { ...waiting, releaseAt: new Date(Date.now() - 60_000) }
+  it('leaves the air date empty once a Play now job is released', () => {
+    const released = {
+      ...waiting,
+      mode: 'asap' as const,
+      releaseAt: new Date(Date.now() - 60_000),
+    }
     const wire = create(
       TitleRequestStatusSchema,
       titleRequestStatusToWire(EPISODE, false, released),
@@ -487,10 +497,158 @@ describe('waiting for release', () => {
     expect(wire.airDate).toBe('')
   })
 
+  it('tells a viewer with no request that someone else waits', () => {
+    const wire = create(
+      TitleRequestStatusSchema,
+      titleRequestStatusToWire(EPISODE, false, undefined, undefined, '', true),
+    )
+    expect(wire.status).toBe(RequestStatus.NOT_REQUESTED)
+    expect(wire.step).toBe(ViewerStep.UNSPECIFIED)
+    expect(wire.othersWaiting).toBe(true)
+  })
+
   it('shows Waiting for release ahead of Low storage', () => {
     expect(viewerStepFor({ ...waiting, waitReason: 'low_storage' })).toBe(
       ViewerStep.WAITING_FOR_RELEASE,
     )
+  })
+})
+
+describe('looking for release', () => {
+  const EPISODE = {
+    kind: 'episode',
+    tmdbSeriesId: 1399,
+    seasonNumber: 8,
+    episodeNumber: 6,
+  } as const
+  const now = new Date()
+  const lastCheckedAt = new Date(now.getTime() - 10 * 60_000)
+  const nextRankAt = new Date(now.getTime() + 20 * 60_000)
+  // Released an hour ago, so the air date is tomorrow in UTC or today.
+  const releaseAt = new Date(now.getTime() - 60 * 60_000)
+  const airDate = new Date(releaseAt.getTime() + 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10)
+  const looking = jobRow({
+    tmdbMovieId: null,
+    tmdbSeriesId: 1399,
+    seasonNumber: 8,
+    episodeNumber: 6,
+    displayTitle: 'Show S08E06',
+    status: 'queued',
+    downloaderStep: null,
+    releaseAt,
+    lastCheckedAt,
+    nextRankAt,
+  })
+
+  it('shows Looking for release, the air date and both check times on the request status', () => {
+    const wire = create(
+      TitleRequestStatusSchema,
+      titleRequestStatusToWire(EPISODE, false, looking),
+    )
+    expect(wire.step).toBe(ViewerStep.LOOKING_FOR_RELEASE)
+    expect(wire.airDate).toBe(airDate)
+    expect(timestampDate(wire.lastCheckedAt!)).toEqual(lastCheckedAt)
+    expect(timestampDate(wire.nextCheckAt!)).toEqual(nextRankAt)
+  })
+
+  it("shows both check times on the viewer's own request", () => {
+    const item: MyRequestItem = {
+      request: {
+        id: 'req-1',
+        userId: 'user-1',
+        jobId: looking.id,
+        priority: 'high',
+        mode: 'when_ready',
+        autoQueued: false,
+        createdAt: NEWEST_AT,
+      },
+      job: looking,
+      libraryId: null,
+      finished: false,
+    }
+    const wire = create(
+      MyRequestSchema,
+      myRequestToWire(item, () => ''),
+    )
+    expect(wire.step).toBe(ViewerStep.LOOKING_FOR_RELEASE)
+    expect(wire.airDate).toBe(airDate)
+    expect(timestampDate(wire.lastCheckedAt!)).toEqual(lastCheckedAt)
+    expect(timestampDate(wire.nextCheckAt!)).toEqual(nextRankAt)
+  })
+
+  it('drops the air date once it has passed in UTC', () => {
+    const job = {
+      ...looking,
+      releaseAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+    }
+    const wire = create(
+      TitleRequestStatusSchema,
+      titleRequestStatusToWire(EPISODE, false, job),
+    )
+    expect(wire.step).toBe(ViewerStep.LOOKING_FOR_RELEASE)
+    expect(wire.airDate).toBe('')
+  })
+
+  it('is Finding a copy without check times after the 14 days', () => {
+    const job = {
+      ...looking,
+      releaseAt: new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000),
+    }
+    const wire = create(
+      TitleRequestStatusSchema,
+      titleRequestStatusToWire(EPISODE, false, job),
+    )
+    expect(wire.step).toBe(ViewerStep.FINDING_A_COPY)
+    expect(wire.lastCheckedAt).toBeUndefined()
+    expect(wire.nextCheckAt).toBeUndefined()
+  })
+
+  it('is Waiting in line once candidates are chosen', () => {
+    const job = {
+      ...looking,
+      nextRankAt: null,
+      candidates: [
+        {
+          sourceId: 's',
+          sourceName: 'Good',
+          streamTitle: 'Show S08E06 1080p',
+          transport: 'https' as const,
+          httpsUrl: 'https://cdn.example/e.mp4',
+        },
+      ],
+    }
+    expect(viewerStepFor(job)).toBe(ViewerStep.WAITING_IN_LINE)
+  })
+
+  it('stays Low storage while a released job waits for storage', () => {
+    const held = {
+      ...looking,
+      waitReason: 'low_storage' as const,
+      waitingSince: now,
+    }
+    expect(viewerStepFor(held)).toBe(ViewerStep.LOW_STORAGE)
+    expect(
+      create(DownloadJobSchema, downloadJobToWire(held)).lookingForRelease,
+    ).toBe(false)
+  })
+
+  it("marks the Portal's job and sends both check times", () => {
+    const wire = create(DownloadJobSchema, downloadJobToWire(looking))
+    expect(wire.lookingForRelease).toBe(true)
+    expect(timestampDate(wire.lastCheckedAt!)).toEqual(lastCheckedAt)
+    expect(timestampDate(wire.nextCheckAt!)).toEqual(nextRankAt)
+  })
+
+  it('sends the Portal only the last check once a job has candidates', () => {
+    const wire = create(
+      DownloadJobSchema,
+      downloadJobToWire({ ...looking, status: 'downloading' }),
+    )
+    expect(wire.lookingForRelease).toBe(false)
+    expect(timestampDate(wire.lastCheckedAt!)).toEqual(lastCheckedAt)
+    expect(wire.nextCheckAt).toBeUndefined()
   })
 })
 

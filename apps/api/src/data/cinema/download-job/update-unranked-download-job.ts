@@ -127,3 +127,15 @@ export async function setDownloadJobRelease(
     .returning()
   return row ?? null
 }
+
+/** Records that the candidate sweep asked sources for a queued job with no candidates. */
+export async function setDownloadJobLastChecked(
+  db: DbOrTx,
+  jobId: string,
+  at: Date,
+): Promise<void> {
+  await db
+    .update(cinemaDownloadJobs)
+    .set({ lastCheckedAt: at })
+    .where(isUnranked(jobId))
+}
