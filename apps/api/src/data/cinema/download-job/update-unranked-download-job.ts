@@ -35,20 +35,29 @@ interface RankingRetry {
   firstOfferedAt?: Date | null
 }
 
-// When to rank the job next, given the retry its pass worked out. A press of Check now makes the
-// job due at the press itself, and every retry is later, so a next check no later than the press
-// means this pass answered it. It can be earlier when the pass also moved the release time. That
-// pass is an extra one: it adds no step to the backoff, and the next check comes no later than a
+// True while no pass has answered the job's last Check now press: the press makes the job due at
+// the press itself, and every pass then moves the next check later.
+function isDueFromPress(
+  job: DownloadJobRow,
+): job is DownloadJobRow & { checkNowPressedAt: Date } {
+  return (
+    job.checkNowPressedAt !== null &&
+    job.nextRankAt?.getTime() === job.checkNowPressedAt.getTime()
+  )
+}
+
+// When to rank the job next, given the retry its pass worked out. A pass that answers a Check now
+// press is an extra one: it adds no step to the backoff, and the next check comes no later than a
 // set time after the press.
 function withCheckNow(
   job: DownloadJobRow,
   retry: RankingRetry,
   pressedWhenRead?: Date | null,
 ): RankingRetry {
-  const pressedAt = job.checkNowPressedAt
-  if (!pressedAt || !job.nextRankAt || job.nextRankAt > pressedAt) {
+  if (!isDueFromPress(job)) {
     return retry
   }
+  const pressedAt = job.checkNowPressedAt
   // Pressed after the pass read the job, so sources are still to be asked for this press.
   if (
     pressedWhenRead !== undefined &&
@@ -163,20 +172,36 @@ export async function deferDownloadJobRanking(
 }
 
 /**
- * Saves an episode's release time read again from TMDB, and ranks the job no sooner than that.
- * Null if the job moved on.
+ * Saves an episode's release time read again from TMDB, and ranks the job no sooner than that. A
+ * Check now press not answered yet keeps the job due at the press, unless the new release time is
+ * later. Null if the job moved on.
  */
 export async function setDownloadJobRelease(
   db: DbOrTx,
   jobId: string,
   releaseAt: Date,
 ): Promise<DownloadJobRow | null> {
-  const [row] = await db
-    .update(cinemaDownloadJobs)
-    .set({ releaseAt, nextRankAt: releaseAt })
-    .where(isUnranked(jobId))
-    .returning()
-  return row ?? null
+  const t = cinemaDownloadJobs
+  return db.transaction(async (tx) => {
+    const [job] = await tx
+      .select()
+      .from(t)
+      .where(isUnranked(jobId))
+      .for('update')
+    if (!job) {
+      return null
+    }
+    const keepsPress = isDueFromPress(job) && releaseAt <= job.checkNowPressedAt
+    const [row] = await tx
+      .update(t)
+      .set({
+        releaseAt,
+        nextRankAt: keepsPress ? job.checkNowPressedAt : releaseAt,
+      })
+      .where(eq(t.id, job.id))
+      .returning()
+    return row ?? null
+  })
 }
 
 /** Records that the candidate sweep asked sources for a queued job with no candidates. */

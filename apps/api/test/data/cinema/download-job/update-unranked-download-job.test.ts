@@ -105,6 +105,28 @@ describe('saving a pass that stored nothing', () => {
     })
   })
 
+  it('waits for a release time moved past the press', async () => {
+    const job = await insertJob()
+    await pressDownloadJobCheckNow(database.db, job.id, pressedAt)
+    const moved = await setDownloadJobRelease(
+      database.db,
+      job.id,
+      after(DAY_MS),
+    )
+    expect(moved?.nextRankAt).toEqual(after(DAY_MS))
+  })
+
+  it('does not answer an old press again when the job is made due at its release', async () => {
+    const job = await insertJob()
+    await pressDownloadJobCheckNow(database.db, job.id, pressedAt)
+    const retry = { rankFailures: 1, nextRankAt: after(2 * DAY_MS) }
+    await deferDownloadJobRanking(database.db, job.id, retry)
+
+    await setDownloadJobRelease(database.db, job.id, after(-DAY_MS))
+    const saved = await deferDownloadJobRanking(database.db, job.id, retry)
+    expect(saved).toMatchObject(retry)
+  })
+
   it('saves nothing on a job that was cancelled', async () => {
     const job = await insertJob()
     await database.db.update(cinemaDownloadJobs).set({ status: 'cancelled' })
