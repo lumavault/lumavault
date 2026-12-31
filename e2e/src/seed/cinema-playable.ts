@@ -1,31 +1,17 @@
-import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
-import { LumaVaultClient } from '@lumavault/sdk'
-import { Namespace } from '@lumavault/sdk/gen/lumavault/v1/storage_pb'
 import pg from 'pg'
 
-import { LOOPBACK_HOSTS } from './constants'
+import {
+  addPlayableFile,
+  requireLocalStack,
+  storePlayableMedia,
+  type PlayableMedia,
+} from './cinema-video'
 import type { SeedContext } from './context'
 
-const run = promisify(execFile)
-
-interface PlayableMovie {
+interface PlayableMovie extends PlayableMedia {
   // Apart from the IDs the cinema-copies scenario uses, and far above real ones.
   readonly tmdbId: number
   readonly title: string
-  // The original first, then its copies. Each has its own tint, so a switch shows on screen.
-  readonly videos: ReadonlyArray<{
-    readonly size: string
-    readonly hue: number
-  }>
-  // The file's default track first. Each is one steady tone, so a switch can be heard.
-  readonly audio: ReadonlyArray<{
-    readonly language: string
-    readonly hertz: number
-  }>
   readonly originalLanguage?: string
   readonly mainAudioLanguage?: string
 }
@@ -53,41 +39,6 @@ const MAIN_AUDIO: PlayableMovie = {
   mainAudioLanguage: 'hi',
 }
 
-const SECONDS = 180
-
-const FRAGMENTED = '+frag_keyframe+empty_moov+default_base_moof'
-
-async function ffmpeg(args: string[]): Promise<void> {
-  try {
-    await run('ffmpeg', ['-v', 'error', '-y', ...args])
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new Error('this scenario makes its video with ffmpeg; install it')
-    }
-    throw err
-  }
-}
-
-async function makeVideo(
-  path: string,
-  { size, hue }: PlayableMovie['videos'][number],
-): Promise<void> {
-  await ffmpeg([
-    ...['-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=24`],
-    ...['-t', String(SECONDS), '-vf', `hue=h=${hue},format=yuv420p`],
-    ...['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '48'],
-    ...['-movflags', FRAGMENTED, path],
-  ])
-}
-
-async function makeAudio(path: string, hertz: number): Promise<void> {
-  await ffmpeg([
-    ...['-f', 'lavfi', '-i', `sine=frequency=${hertz}`, '-t', String(SECONDS)],
-    ...['-c:a', 'aac', '-ac', '2', '-frag_duration', '2000000'],
-    ...['-movflags', '+empty_moov+default_base_moof', path],
-  ])
-}
-
 /**
  * Adds one movie that plays. The video is a test pattern made with ffmpeg and stored in the
  * Gateway. The stack must be set up already.
@@ -96,14 +47,10 @@ async function addPlayableMovie(
   ctx: SeedContext,
   movie: PlayableMovie,
 ): Promise<void> {
-  const urls = [ctx.databaseUrl, ctx.gatewayUrl]
-  if (!urls.every((url) => LOOPBACK_HOSTS.has(new URL(url).hostname))) {
-    throw new Error('this scenario only writes to a stack on this machine')
-  }
+  requireLocalStack(ctx)
 
   const db = new pg.Client({ connectionString: ctx.databaseUrl })
   await db.connect()
-  const dir = await mkdtemp(join(tmpdir(), 'lumavault-seed-video-'))
   try {
     const { rowCount } = await db.query(
       'select 1 from cinema.movies where tmdb_id = $1',
@@ -115,39 +62,9 @@ async function addPlayableMovie(
     }
 
     ctx.log('Making the test video')
-    const videoPaths = movie.videos.map(({ size }) => join(dir, `${size}.mp4`))
-    const audioPaths = movie.audio.map(({ language }) =>
-      join(dir, `${language}.mp4`),
-    )
-    await Promise.all([
-      ...movie.videos.map((video, i) => makeVideo(videoPaths[i]!, video)),
-      ...movie.audio.map(({ hertz }, i) => makeAudio(audioPaths[i]!, hertz)),
-    ])
-
-    const gateway = new LumaVaultClient({
-      baseUrl: ctx.gatewayUrl,
-      serviceKey: ctx.serviceKey,
-    })
-    const store = async (path: string) => {
-      const prepared = await gateway.prepareUpload(await readFile(path))
-      const { id } = await gateway.upload(prepared, {
-        namespace: Namespace.CINEMA,
-        filename: 'seed-playable.mp4',
-        mimeType: 'video/mp4',
-      })
-      return { id, bytes: prepared.sizeBytes }
-    }
-    const videos = await Promise.all(videoPaths.map(store))
-    const audio = await Promise.all(audioPaths.map(store))
+    const media = await storePlayableMedia(ctx, movie)
 
     await db.query('begin')
-    for (const { id, bytes } of [...videos, ...audio]) {
-      await db.query(
-        `insert into iam.object_claims (object_id, app, bytes)
-         values ($1, 'cinema', $2)`,
-        [id, bytes],
-      )
-    }
     const row = await db.query<{ id: string }>(
       `insert into cinema.movies (tmdb_id, title, release_year, original_language)
        values ($1, $2, 2024, $3) returning id`,
@@ -162,34 +79,16 @@ async function addPlayableMovie(
         [movie.tmdbId, movie.mainAudioLanguage],
       )
     }
-    const file = await db.query<{ id: string }>(
-      `insert into cinema.media_files
-         (filename, container, movie_id, failed_copy_kinds, pending_copy_kinds)
-       values ($1, 'mp4', $2, '{}', '{}') returning id`,
-      [`${movie.title.replaceAll(' ', '.')}.2024.mkv`, movieId],
+    await addPlayableFile(
+      db,
+      { movieId },
+      `${movie.title.replaceAll(' ', '.')}.2024.mkv`,
+      media,
     )
-    const fileId = file.rows[0]!.id
-    for (const [rank, { id }] of videos.entries()) {
-      // The oldest variant is the original, so each copy is a second newer.
-      await db.query(
-        `insert into cinema.video_variants (media_file_id, object_id, created_at)
-         values ($1, $2, now() + make_interval(secs => $3))`,
-        [fileId, id, rank],
-      )
-    }
-    for (const [index, { language }] of movie.audio.entries()) {
-      await db.query(
-        `insert into cinema.audio_tracks
-           (media_file_id, stream_index, language, label, codec, channels, is_default, object_id)
-         values ($1, $2, $3, '', 'aac', 2, $4, $5)`,
-        [fileId, index + 1, language, index === 0, audio[index]!.id],
-      )
-    }
     await db.query('commit')
     ctx.log(`Added ${movie.title}. In Cinema, open /watch/movie/${movieId}`)
   } finally {
     await db.end()
-    await rm(dir, { recursive: true, force: true })
   }
 }
 
