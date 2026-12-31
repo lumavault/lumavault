@@ -672,6 +672,27 @@ describe('cancelled episodes', () => {
     await ctx.db.delete(cinemaDownloadJobs)
     expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E5', 'S2E1'])
   })
+
+  it('stay the next one, raised to medium, while the viewer is on their job', async () => {
+    const episodeId = await addEpisodeToLibrary(1, 3)
+    await queuedAfterE3(alice, episodeId)
+    const job = await waitForJob(1, 4)
+    await sourcesClient(admin).cancelDownloadJob({ jobId: job.id })
+    await ctx.db.delete(cinemaDownloadJobs)
+
+    // Behind S1E1 and S1E2, the rest of the season is low.
+    await sourcesClient(alice).requestTitle({
+      target: {
+        target: {
+          case: 'season',
+          value: { tmdbSeriesId: SERIES_TMDB_ID, seasonNumber: 1 },
+        },
+      },
+    })
+    expect(await queuedAfterE3(alice, episodeId)).toEqual(['S1E4', 'S2E1'])
+    expect((await waitForJob(1, 4)).priority).toBe('medium')
+    expect((await waitForJob(1, 5)).priority).toBe('low')
+  })
 })
 
 describe('auto-queued requests', () => {

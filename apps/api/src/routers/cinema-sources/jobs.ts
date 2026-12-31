@@ -119,7 +119,8 @@ export const module: ApiModule = {
                 userId: admin.userId,
               },
             ])
-            // Upgrades and re-downloads are not auto-queued, so cancelling one skips nothing.
+            // Sweeps queue upgrades and re-downloads for the library, so cancelling one is not a
+            // cancel of anyone's request.
             const target = downloadJobTarget(row)
             if (row.kind === 'request' && target.kind === 'episode') {
               await createSkippedEpisode(tx, null, target)
