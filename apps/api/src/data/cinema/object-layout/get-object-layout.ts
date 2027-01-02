@@ -48,8 +48,9 @@ export async function listObjectLayouts(
 }
 
 /**
- * Up to limit actively claimed video variant, audio track and AAC fallback objects that have
- * no saved layout yet, newest first, so objects that keep failing never hold back a new finish.
+ * Up to limit actively claimed video variant, audio track, AAC fallback and stereo fallback
+ * objects that have no saved layout yet, newest first, so objects that keep failing never hold
+ * back a new finish.
  */
 export async function listObjectsWithoutLayout(
   db: DbOrTx,
@@ -69,6 +70,12 @@ export async function listObjectsWithoutLayout(
       })
       .from(cinemaAudioTracks)
       .where(isNotNull(cinemaAudioTracks.aacFallbackObjectId)),
+    db
+      .select({
+        objectId: sql<string>`${cinemaAudioTracks.stereoFallbackObjectId}`,
+      })
+      .from(cinemaAudioTracks)
+      .where(isNotNull(cinemaAudioTracks.stereoFallbackObjectId)),
   ).as('objects')
   const rows = await db
     .select({ objectId: objects.objectId })

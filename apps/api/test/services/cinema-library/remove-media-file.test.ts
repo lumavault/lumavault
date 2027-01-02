@@ -156,7 +156,7 @@ describe('removeMediaFile', () => {
     const owned = (await ctx.db.select().from(iamObjectClaims))
       .map((c) => c.objectId)
       .filter((id) => !before.has(id))
-    expect(owned).toHaveLength(5)
+    expect(owned).toHaveLength(6)
 
     deleted.length = 0
     expect(await removeMediaFile(ctx, mediaFileId)).toBe(true)

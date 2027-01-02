@@ -1274,16 +1274,18 @@ describe('MatchMediaFile', () => {
     ).toBe(Code.NotFound)
   })
 
-  it('releases HLS video, audio rendition and AAC fallback objects and cascades audio_tracks when replacing an existing file', async () => {
+  it('releases HLS video, audio rendition and fallback objects and cascades audio_tracks when replacing an existing file', async () => {
     const oldFile = await seedUnmatchedFile('Dune.Old.mp4', 2_000_000n)
     const newFile = await seedUnmatchedFile('Dune.New.mp4', 4_000_000n)
 
     const hlsVideoId = randomUUID()
     const renditionId = randomUUID()
     const fallbackId = randomUUID()
+    const stereoFallbackId = randomUUID()
     gateway.seed(hlsVideoId, 'dune-old.video.mp4', 1_500_000n)
     gateway.seed(renditionId, 'dune-fr.m4a', 120_000n)
     gateway.seed(fallbackId, 'dune-fr.aac.m4a', 60_000n)
+    gateway.seed(stereoFallbackId, 'dune-fr.stereo.m4a', 30_000n)
     await database.db.insert(iamObjectClaims).values([
       {
         objectId: hlsVideoId,
@@ -1306,6 +1308,13 @@ describe('MatchMediaFile', () => {
         app: 'cinema',
         bytes: 60_000n,
       },
+      {
+        objectId: stereoFallbackId,
+        householdId: null,
+        uploadedBy: superAdmin.id,
+        app: 'cinema',
+        bytes: 30_000n,
+      },
     ])
     await database.db
       .insert(cinemaVideoVariants)
@@ -1325,11 +1334,12 @@ describe('MatchMediaFile', () => {
         streamIndex: 1,
         language: 'fr',
         label: 'French',
-        codec: 'aac',
-        channels: 2,
+        codec: 'eac3',
+        channels: 6,
         isDefault: false,
         objectId: renditionId,
         aacFallbackObjectId: fallbackId,
+        stereoFallbackObjectId: stereoFallbackId,
       },
     ])
 
@@ -1349,6 +1359,7 @@ describe('MatchMediaFile', () => {
     expect(gateway.deleted).toContain(hlsVideoId)
     expect(gateway.deleted).toContain(renditionId)
     expect(gateway.deleted).toContain(fallbackId)
+    expect(gateway.deleted).toContain(stereoFallbackId)
     expect(gateway.objects.has(hlsVideoId)).toBe(false)
     expect(gateway.objects.has(renditionId)).toBe(false)
 

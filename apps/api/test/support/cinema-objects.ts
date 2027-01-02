@@ -46,11 +46,12 @@ export interface FileObjects {
   mediaFileId: string
   hls: string
   fallback: string
+  stereoFallback: string
 }
 
-// A file that owns a video variant of 2000 bytes, two audio objects of 300 and 400, an AAC
-// fallback of 100, and a subtitle of 50, 2850 bytes in all.
-export const OBJECTS_TOTAL_BYTES = 2850n
+// A file that owns a video variant of 2000 bytes, a surround track of 300 with an AAC fallback of
+// 100 and a stereo fallback of 25, a stereo track of 400, and a subtitle of 50, 2875 bytes in all.
+export const OBJECTS_TOTAL_BYTES = 2875n
 
 export async function addFileWithObjects(
   database: TestDatabase,
@@ -63,12 +64,15 @@ export async function addFileWithObjects(
   const mediaFileId = file!.id
   const hls = await addHlsVideo(database, mediaFileId, 2000n)
   const fallback = await claimObject(database, 100n)
+  const stereoFallback = await claimObject(database, 25n)
   await database.db.insert(cinemaAudioTracks).values([
     {
       mediaFileId,
       streamIndex: 0,
+      channels: 6,
       objectId: await claimObject(database, 300n),
       aacFallbackObjectId: fallback,
+      stereoFallbackObjectId: stereoFallback,
     },
     {
       mediaFileId,
@@ -80,7 +84,7 @@ export async function addFileWithObjects(
     mediaFileId,
     objectId: await claimObject(database, 50n),
   })
-  return { mediaFileId, hls, fallback }
+  return { mediaFileId, hls, fallback, stereoFallback }
 }
 
 export async function addMovie(database: TestDatabase, tmdbId: number) {

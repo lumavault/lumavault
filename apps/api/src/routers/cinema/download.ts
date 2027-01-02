@@ -167,12 +167,12 @@ export const module: ApiModule = {
         target,
         req.capabilities,
       )
-      // The app takes every audio track as stored and every subtitle, never the AAC fallbacks.
+      // The app takes every audio track as stored and every subtitle, never a fallback.
       const objects = await listStoredMediaFileObjects(ctx.db, mediaFileId)
       const sharedBytes = objects
         .filter(
-          ({ audio, isAacFallback, subtitle }) =>
-            (audio && !isAacFallback) || subtitle,
+          ({ audio, isAacFallback, isStereoFallback, subtitle }) =>
+            (audio && !isAacFallback && !isStereoFallback) || subtitle,
         )
         .reduce((sum, { sizeBytes }) => sum + (sizeBytes ?? 0n), 0n)
       return {

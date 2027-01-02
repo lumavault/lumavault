@@ -51,7 +51,7 @@ async function claim(
   return objectId
 }
 
-// A media file with a video variant and one audio track that has an AAC fallback.
+// A media file with a video variant and one surround track that has an AAC and a stereo fallback.
 async function insertFile(options: { releasedVideo?: boolean } = {}) {
   const video = await claim(
     'video',
@@ -60,6 +60,7 @@ async function insertFile(options: { releasedVideo?: boolean } = {}) {
   )
   const audio = await claim('audio', aacFmp4())
   const fallback = await claim('fallback', aacFmp4())
+  const stereoFallback = await claim('stereo-fallback', aacFmp4())
   const [file] = await database.db
     .insert(cinemaMediaFiles)
     .values({ filename: 'movie.mp4' })
@@ -75,8 +76,9 @@ async function insertFile(options: { releasedVideo?: boolean } = {}) {
     channels: 6,
     objectId: audio,
     aacFallbackObjectId: fallback,
+    stereoFallbackObjectId: stereoFallback,
   })
-  return { video, audio, fallback }
+  return { video, audio, fallback, stereoFallback }
 }
 
 beforeAll(async () => {
@@ -113,13 +115,14 @@ beforeEach(async () => {
 })
 
 describe('saveMissingObjectLayouts', () => {
-  it('saves the layout of every video variant, audio track and AAC fallback', async () => {
-    const { video, audio, fallback } = await insertFile()
+  it('saves the layout of every video variant, audio track and fallback', async () => {
+    const { video, audio, fallback, stereoFallback } = await insertFile()
 
     const summary = await saveMissingObjectLayouts(ctx, readRange)
-    expect(summary).toEqual({ saved: 3, failed: 0, pruned: 0 })
-    const layouts = await listObjectLayouts(ctx.db, [video, audio, fallback])
-    expect([...layouts.keys()].sort()).toEqual([audio, fallback, video].sort())
+    expect(summary).toEqual({ saved: 4, failed: 0, pruned: 0 })
+    const ids = [video, audio, fallback, stereoFallback]
+    const layouts = await listObjectLayouts(ctx.db, ids)
+    expect([...layouts.keys()].sort()).toEqual(ids.sort())
     expect(layouts.get(video)).toMatchObject({
       codec: 'avc1.64001F',
       width: 1280,
@@ -129,6 +132,7 @@ describe('saveMissingObjectLayouts', () => {
       fragments: objects.get(video)!.fragments,
     })
     expect(layouts.get(fallback)?.codec).toBe('mp4a.40.2')
+    expect(layouts.get(stereoFallback)?.codec).toBe('mp4a.40.2')
 
     // Saved objects are not parsed again.
     expect(await saveMissingObjectLayouts(ctx, readRange)).toEqual({
@@ -141,10 +145,10 @@ describe('saveMissingObjectLayouts', () => {
   it('parses at most one batch a pass', async () => {
     await insertFile()
     expect(
-      (await saveMissingObjectLayouts(ctx, readRange, { batchSize: 2 })).saved,
-    ).toBe(2)
+      (await saveMissingObjectLayouts(ctx, readRange, { batchSize: 3 })).saved,
+    ).toBe(3)
     expect(
-      (await saveMissingObjectLayouts(ctx, readRange, { batchSize: 2 })).saved,
+      (await saveMissingObjectLayouts(ctx, readRange, { batchSize: 3 })).saved,
     ).toBe(1)
   })
 
@@ -155,7 +159,7 @@ describe('saveMissingObjectLayouts', () => {
     const summary = await saveMissingObjectLayouts(ctx, readRange, {
       onError: (err) => errors.push(err),
     })
-    expect(summary).toEqual({ saved: 2, failed: 1, pruned: 0 })
+    expect(summary).toEqual({ saved: 3, failed: 1, pruned: 0 })
     expect(errors).toHaveLength(1)
 
     failReads.clear()
@@ -164,7 +168,7 @@ describe('saveMissingObjectLayouts', () => {
 
   it('sweeps the newest objects first, so one that keeps failing never holds back a new finish', async () => {
     const old = await insertFile()
-    for (const id of [old.video, old.audio, old.fallback]) {
+    for (const id of Object.values(old)) {
       failReads.add(id)
     }
     await ctx.db
@@ -173,14 +177,10 @@ describe('saveMissingObjectLayouts', () => {
     const fresh = await insertFile()
 
     expect(
-      await saveMissingObjectLayouts(ctx, readRange, { batchSize: 3 }),
-    ).toEqual({ saved: 3, failed: 0, pruned: 0 })
-    const saved = await listObjectLayouts(ctx.db, [
-      fresh.video,
-      fresh.audio,
-      fresh.fallback,
-    ])
-    expect(saved.size).toBe(3)
+      await saveMissingObjectLayouts(ctx, readRange, { batchSize: 4 }),
+    ).toEqual({ saved: 4, failed: 0, pruned: 0 })
+    const saved = await listObjectLayouts(ctx.db, Object.values(fresh))
+    expect(saved.size).toBe(4)
   })
 
   it('counts an object whose layout insert fails as failed and saves it next pass', async () => {
@@ -191,7 +191,7 @@ describe('saveMissingObjectLayouts', () => {
       await saveMissingObjectLayouts(ctx, readRange, {
         onError: (err) => errors.push(err),
       }),
-    ).toEqual({ saved: 2, failed: 1, pruned: 0 })
+    ).toEqual({ saved: 3, failed: 1, pruned: 0 })
     expect(errors).toHaveLength(1)
     expect((await listObjectLayouts(ctx.db, [video])).size).toBe(0)
 
@@ -202,7 +202,7 @@ describe('saveMissingObjectLayouts', () => {
   it('skips released objects and deletes the layouts of objects released since', async () => {
     const { video } = await insertFile({ releasedVideo: true })
     const { audio } = await insertFile()
-    expect((await saveMissingObjectLayouts(ctx, readRange)).saved).toBe(5)
+    expect((await saveMissingObjectLayouts(ctx, readRange)).saved).toBe(7)
     expect((await listObjectLayouts(ctx.db, [video])).size).toBe(0)
 
     // A layout saved before its object was released is deleted.

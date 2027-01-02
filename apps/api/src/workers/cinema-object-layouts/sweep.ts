@@ -14,7 +14,7 @@ export interface LayoutSweepSummary {
 }
 
 /**
- * Saves the layout of up to one batch of video variant, audio and AAC fallback objects that
+ * Saves the layout of up to one batch of video variant, audio and fallback objects that
  * have none, then deletes the layouts of released objects. A failed object is tried again on
  * the next pass.
  */
