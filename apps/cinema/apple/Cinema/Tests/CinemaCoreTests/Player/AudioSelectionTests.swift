@@ -61,12 +61,26 @@ struct AudioSelectionTests {
     }
 
     @Test func aReloadKeepsThePlayingLanguage() {
-        #expect(AudioSelection.titleChoice(saved: nil, playing: "te") == "te")
-        #expect(AudioSelection.titleChoice(saved: "hi", playing: "te") == "te")
-        // Nothing playing yet, or an untagged track: the saved pick stands.
-        #expect(AudioSelection.titleChoice(saved: "hi", playing: "") == "hi")
-        #expect(AudioSelection.titleChoice(saved: "hi", playing: "und") == "hi")
-        #expect(AudioSelection.titleChoice(saved: nil, playing: "") == nil)
+        func reload(_ languages: [String], playing: String, choice: String? = nil) -> String? {
+            AudioSelection.preferredIndex(
+                in: languages.map { AudioChoice(language: $0, isDefault: false) },
+                playing: playing,
+                titleChoice: choice,
+                mainAudioLanguage: "hi",
+                originalLanguage: "te"
+            ).map { languages[$0] }
+        }
+
+        #expect(reload(["hi", "te"], playing: "te") == "te")
+        #expect(reload(["fr", "hi", "te"], playing: "te", choice: "fr") == "te")
+        // The new copy lacks the playing language, so the viewer's pick is next.
+        #expect(reload(["hi", "fr"], playing: "te", choice: "fr") == "fr")
+        // Nothing known to be playing leaves the order as it was.
+        #expect(reload(["te", "hi"], playing: "") == "hi")
+        #expect(reload(["te", "hi"], playing: "und") == "hi")
+
+        let recorded = [track(language: "hi", isDefault: true), track(language: "te", isDefault: false)]
+        #expect(AudioSelection.expectedLanguage(recorded: recorded, playing: "te", titleChoice: nil, mainAudioLanguage: "hi", originalLanguage: "te") == "te")
     }
 
     @Test func borrowsRecordedMetadataForUntaggedOptions() {
