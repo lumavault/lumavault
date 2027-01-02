@@ -10,6 +10,7 @@ struct LumaVaultSessionTests {
     @Test @MainActor func connectDiscoversPortalAndSurfacesNeedsSetup() async throws {
         let needsSetup = LockedFlag(true)
         let stub = StubURLProtocol.makeSessionConfiguration { request, _ in
+            guard request.url?.path != "/healthz" else { return StubResponse(status: 404) }
             #expect(request.url?.path == "/api/rpc/lumavault.iam.v1.IamService/GetSetupStatus")
             var res = Lumavault_Iam_V1_GetSetupStatusResponse()
             res.needsSetup = needsSetup.get()
@@ -337,10 +338,10 @@ struct LumaVaultSessionTests {
 
             case "/healthz":
                 let n = healthCalls.increment()
-                // Call 1 fails transiently, call 2 succeeds (no outage).
-                // Calls 3 and 4 both return a Cloudflare 530 HTML page (confirmed outage).
-                // Call 5+ returns 200 ok (auto-recovery).
-                if n == 1 || n == 3 || n == 4 {
+                // Call 1 is the launch check. Call 2 fails transiently, call 3 succeeds (no outage).
+                // Calls 4 and 5 both return a Cloudflare 530 HTML page (confirmed outage).
+                // Call 6+ returns 200 ok (auto-recovery).
+                if n == 2 || n == 4 || n == 5 {
                     return StubResponse(
                         status: 530,
                         headers: ["Content-Type": "text/html"],
@@ -386,7 +387,7 @@ struct LumaVaultSessionTests {
         }
         defer { monitorTask.cancel() }
 
-        // Wait for the confirmed outage on calls 3 & 4.
+        // Wait for the confirmed outage on calls 4 & 5.
         var sawConnectionError = false
         for _ in 0..<40 {
             if case .connectionError(_, let message) = session.state {
@@ -399,7 +400,7 @@ struct LumaVaultSessionTests {
         }
         #expect(sawConnectionError == true)
 
-        // Wait for call 5+ to auto-recover back to .signedIn.
+        // Wait for call 6+ to auto-recover back to .signedIn.
         var recovered = false
         for _ in 0..<40 {
             if case .signedIn = session.state {

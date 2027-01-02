@@ -101,6 +101,35 @@ struct OfflineGateTests {
         #expect(gate.offlineUserID(for: Self.offline) == nil)
     }
 
+    private static func watching(_ userID: String, hasCinema: Bool = true) -> AuthState {
+        var user = Lumavault_Iam_V1_User()
+        user.id = userID
+        var household = Lumavault_Iam_V1_Household()
+        household.allowance.enabledApps = hasCinema ? [.cinema] : []
+        return .signedIn(stored, ViewerInfo(user: user, household: household, role: .member))
+    }
+
+    @Test func theUpdateScreenShowsTheSignedInPersonsDownloads() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Self.save([Self.entry("m1")], for: "user-1", home: home)
+
+        let gate = OfflineGate(homeDirectory: home)
+        #expect(gate.offlineUserID(for: Self.watching("user-1"), isUpdateShown: false) == nil)
+        #expect(gate.offlineUserID(for: Self.watching("user-1"), isUpdateShown: true) == "user-1")
+        #expect(gate.offlineUserID(for: Self.offline, isUpdateShown: true) == "user-1")
+    }
+
+    @Test func theUpdateScreenHidesDownloadsThePersonMayNotWatch() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Self.save([Self.entry("m1")], for: "user-1", home: home)
+
+        let gate = OfflineGate(homeDirectory: home)
+        #expect(gate.offlineUserID(for: Self.watching("user-2"), isUpdateShown: true) == nil)
+        #expect(gate.offlineUserID(for: Self.watching("user-1", hasCinema: false), isUpdateShown: true) == nil)
+    }
+
     @Test func signedOutStatesNeverShowDownloads() throws {
         let home = Self.makeHome()
         defer { try? FileManager.default.removeItem(at: home) }

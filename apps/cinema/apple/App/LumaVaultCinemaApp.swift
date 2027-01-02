@@ -28,7 +28,7 @@ struct LumaVaultCinemaApp: App {
                             await session.handleSceneActive()
                             #if os(iOS)
                             // Downloads waiting after a passing failure retry once the server answers.
-                            if case .signedIn = session.state {
+                            if !session.needsUpdate, case .signedIn = session.state {
                                 await DownloadEngine.shared.retryWaiting()
                             }
                             #endif

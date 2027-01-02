@@ -1,13 +1,15 @@
 import Foundation
 
 public enum ServerHealthStatus: Equatable, Sendable {
-    case healthy
+    // oldestAppVersion is the oldest app version the server supports, when it says one.
+    case healthy(oldestAppVersion: String?)
     case unhealthy(String)
 }
 
 public enum AppleHTTP {
     private struct HealthPayload: Decodable {
         let status: String
+        let oldestAppVersion: String?
     }
 
     // Disables HTTP cookie storage so Better Auth never receives a Cookie header without a trusted Origin.
@@ -50,7 +52,7 @@ public enum AppleHTTP {
                   payload.status.lowercased() == "ok" else {
                 return .unhealthy(fallback)
             }
-            return .healthy
+            return .healthy(oldestAppVersion: payload.oldestAppVersion)
         } catch {
             return .unhealthy(UserFacingError.message(for: error, fallback: fallback))
         }

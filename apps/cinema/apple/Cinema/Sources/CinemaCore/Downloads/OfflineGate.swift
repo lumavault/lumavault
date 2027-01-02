@@ -3,8 +3,8 @@
 import Foundation
 import LumaVaultApple
 
-// Decides when the app shows the offline Downloads view in place of the connection error
-// screen. The saved sign-in holds no user ID, so the downloads are found by their folder.
+// Decides when the app shows the offline Downloads view in place of the connection error or
+// update screen. The saved sign-in holds no user ID, so the downloads are found by their folder.
 @MainActor
 public final class OfflineGate {
     // How long the launch viewer check waits when the device holds downloads.
@@ -24,10 +24,16 @@ public final class OfflineGate {
     }
 
     // The user ID whose downloads to show for this state, or nil to follow the state as usual.
-    // The answer is kept until the state leaves the connection error, so deleting the last
-    // download offline keeps the offline view.
-    public func offlineUserID(for state: AuthState) -> String? {
-        guard case .connectionError = state else {
+    // The answer is kept until the state leaves the connection error or the update screen, so
+    // deleting the last download there keeps the offline view.
+    public func offlineUserID(for state: AuthState, isUpdateShown: Bool = false) -> String? {
+        let viewerID: String?
+        switch state {
+        case .connectionError:
+            viewerID = nil
+        case .signedIn(_, let viewer) where isUpdateShown && CinemaAccess.canWatch(viewer):
+            viewerID = viewer.user.id
+        default:
             hasDecided = false
             offlineUserID = nil
             return nil
@@ -35,6 +41,10 @@ public final class OfflineGate {
         if !hasDecided {
             hasDecided = true
             offlineUserID = downloadsOwner()
+        }
+        // A known viewer never sees someone else's downloads.
+        guard viewerID == nil || viewerID == offlineUserID else {
+            return nil
         }
         return offlineUserID
     }

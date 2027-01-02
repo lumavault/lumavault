@@ -91,6 +91,9 @@ public final class LumaVaultSession {
     public private(set) var state: AuthState = .loading
     public private(set) var errorMessage: String?
     public private(set) var isWorking = false
+    // True once the server says it no longer supports this version of the app. Stays true while
+    // the server is unreachable, since only an answer can change it.
+    public private(set) var needsUpdate = false
     public private(set) var pendingPairingPollInterval: TimeInterval = 5
 
     // Runs at Sign out and Switch server while the token still works, so an app can send
@@ -101,6 +104,7 @@ public final class LumaVaultSession {
     @ObservationIgnored public var onSessionRejected: (@MainActor () -> Void)?
 
     private let app: AppleAppDescriptor
+    private let appVersion: AppVersion?
     private let store: any SessionStore
     private let clientFactory: APIClientFactory
     private let webAuthPresenter: any PortalWebAuthPresenter
@@ -111,6 +115,7 @@ public final class LumaVaultSession {
 
     public init(
         app: AppleAppDescriptor,
+        appVersion: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
         store: any SessionStore = KeychainSessionStore(),
         reinstallGuard: ReinstallGuard = ReinstallGuard(),
         defaults: UserDefaults = .standard,
@@ -120,6 +125,7 @@ public final class LumaVaultSession {
     ) {
         reinstallGuard.clearIfFreshInstall(store: store, defaults: defaults)
         self.app = app
+        self.appVersion = appVersion.flatMap { AppVersion($0) }
         self.store = store
         self.sessionConfiguration = sessionConfiguration
         self.clientFactory = APIClientFactory(sessionConfiguration: sessionConfiguration)
@@ -223,11 +229,15 @@ public final class LumaVaultSession {
 
         do {
             let apiURL = try ServerAddress.normalizeAPIURL(rawAddress)
+            async let health = checkHealth(apiURL: apiURL)
             let iam = clientFactory.makeIamClient(apiURL: apiURL)
-            let status = try await iam.getSetupStatus(
+            let response = await iam.getSetupStatus(
                 request: Lumavault_Iam_V1_GetSetupStatusRequest(),
                 headers: [:]
-            ).result.get()
+            )
+            // Read even when the call failed, since an old app may not understand the reply.
+            updateNeedsUpdate(from: await health)
+            let status = try response.result.get()
             let portalURL = try ServerAddress.validatePortalURL(status.portalURL)
             let endpoint = ServerEndpoint(
                 apiURL: apiURL,
@@ -354,6 +364,44 @@ public final class LumaVaultSession {
     }
 
     public func handleSceneActive() async {
+        async let versionCheck: Void = checkAppVersion()
+        await resumePendingPairing()
+        await versionCheck
+    }
+
+    private func checkAppVersion() async {
+        guard let apiURL = currentServer?.apiURL else {
+            return
+        }
+        let health = await checkHealth(apiURL: apiURL)
+        // A server switch while this call waited makes its answer stale.
+        guard currentServer?.apiURL == apiURL else {
+            return
+        }
+        updateNeedsUpdate(from: health)
+    }
+
+    private func checkHealth(apiURL: URL, timeout: TimeInterval = 4.0) async -> ServerHealthStatus {
+        await AppleHTTP.checkHealth(
+            apiURL: apiURL,
+            sessionConfiguration: sessionConfiguration,
+            timeout: timeout
+        )
+    }
+
+    private func updateNeedsUpdate(from health: ServerHealthStatus) {
+        guard case .healthy(let oldest) = health else {
+            return
+        }
+        // A missing or unreadable version on either side counts as supported.
+        guard let appVersion, let oldest = oldest.flatMap({ AppVersion($0) }) else {
+            needsUpdate = false
+            return
+        }
+        needsUpdate = appVersion < oldest
+    }
+
+    private func resumePendingPairing() async {
         guard let pending = try? store.loadPendingPairing() else {
             return
         }
@@ -407,7 +455,8 @@ public final class LumaVaultSession {
     }
 
     // Polls GET /healthz while foregrounded so the app moves to the connectionError screen when
-    // the server goes offline and recovers automatically once it comes back.
+    // the server goes offline and recovers automatically once it comes back. The same reply says
+    // whether this version of the app is still supported.
     public func monitorServerHealth(
         interval: Duration = .seconds(5),
         retryDelay: Duration = .milliseconds(1500),
@@ -419,12 +468,11 @@ public final class LumaVaultSession {
                 return
             }
 
-            let status = await AppleHTTP.checkHealth(
-                apiURL: session.apiURL,
-                sessionConfiguration: sessionConfiguration,
-                timeout: timeout
-            )
+            let status = await checkHealth(apiURL: session.apiURL, timeout: timeout)
             guard !Task.isCancelled else { return }
+            if currentSession == session {
+                updateNeedsUpdate(from: status)
+            }
 
             switch (state, status) {
             case (.signedIn(let activeSession, _), .unhealthy):
@@ -432,11 +480,7 @@ public final class LumaVaultSession {
                 // Re-verify once before interrupting playback or browsing on a momentary blip.
                 try? await Task.sleep(for: retryDelay)
                 guard !Task.isCancelled else { return }
-                let confirmed = await AppleHTTP.checkHealth(
-                    apiURL: activeSession.apiURL,
-                    sessionConfiguration: sessionConfiguration,
-                    timeout: timeout
-                )
+                let confirmed = await checkHealth(apiURL: activeSession.apiURL, timeout: timeout)
                 guard !Task.isCancelled else { return }
                 if case .unhealthy(let message) = confirmed,
                    case .signedIn(let stillActive, _) = state,
@@ -505,6 +549,8 @@ public final class LumaVaultSession {
             )
         }
 
+        // Last, so the full app never shows while the old session is being revoked.
+        needsUpdate = false
         state = .needsServer
     }
 
@@ -527,6 +573,11 @@ public final class LumaVaultSession {
         "Could not reach the server. Make sure it is running and check the address."
 
     private func loadViewer(for session: StoredSession, timeout: Duration? = nil) async {
+        // Asked alongside the viewer, so an unsupported app shows the update screen first.
+        async let health = checkHealth(
+            apiURL: session.apiURL,
+            timeout: timeout.map { min($0 / .seconds(1), 4.0) } ?? 4.0
+        )
         let iam = makeIamClient(for: session.apiURL)
         let response: ResponseMessage<Lumavault_Iam_V1_GetViewerResponse>?
         if let timeout {
@@ -534,10 +585,12 @@ public final class LumaVaultSession {
         } else {
             response = await iam.getViewer(request: Lumavault_Iam_V1_GetViewerRequest(), headers: [:])
         }
-        // A sign-out or server switch while this call waited makes its answer stale.
+        let healthStatus = await health
+        // A sign-out or server switch while these calls waited makes their answers stale.
         guard tokenBox.current() == session.sessionToken else {
             return
         }
+        updateNeedsUpdate(from: healthStatus)
         guard let response else {
             // No answer is no proof of failure, so a sign-in the health monitor made meanwhile stays.
             if case .signedIn(let current, _) = state, current == session {
