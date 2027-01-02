@@ -1027,6 +1027,12 @@ struct LocalPlaybackTests {
         await model.handleTimeTick(positionMs: 22_000, durationMs: 100_000, isPlaying: false)
         await model.handlePause()
         #expect(local.queued.last?.positionMs == 22_000)
+
+        // A newer server may have dropped this call, so the report waits for the updated app.
+        client.enqueueReportError(ConnectError(code: .unimplemented, message: "unknown method"))
+        await model.handleTimeTick(positionMs: 23_000, durationMs: 100_000, isPlaying: false)
+        await model.handlePause()
+        #expect(local.queued.last?.positionMs == 23_000)
     }
 
     @Test @MainActor func aStreamsFailedReportIsNotQueued() async {

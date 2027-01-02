@@ -37,7 +37,12 @@ struct UpdateRequiredView: View {
                 }
 
                 Button("Switch server") {
-                    isSwitchServerConfirmPresented = true
+                    // Before sign-in there is nothing to be signed out of, so nothing to confirm.
+                    if session.currentSession == nil {
+                        Task { await session.switchServer() }
+                    } else {
+                        isSwitchServerConfirmPresented = true
+                    }
                 }
                 .cinemaTertiaryButton()
                 .padding(.top, 4)

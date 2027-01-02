@@ -491,8 +491,8 @@ public final class CinemaPlayerSessionModel {
                 durationMs: duration,
                 watchedAt: nil
             )
-        } catch where isLocal && Self.isNetworkFailure(error) {
-            // The server dropped out before the app counted it as offline: keep the report.
+        } catch where isLocal && Self.canSendLater(error) {
+            // The server dropped out, or was upgraded past this app, before the app noticed: keep the report.
             localSource?.queueProgress(
                 target: reportTarget,
                 positionMs: position,
@@ -506,9 +506,11 @@ public final class CinemaPlayerSessionModel {
 
     // Connect reports some lost connections, such as a failed DNS lookup, as unknown, with the
     // URL error kept beside it.
-    private static func isNetworkFailure(_ error: Error) -> Bool {
+    private static func canSendLater(_ error: Error) -> Bool {
         if let error = error as? ConnectError {
-            return error.code == .unavailable || error.code == .deadlineExceeded || error.exception is URLError
+            // A server too new for this app may no longer have the call. The updated app sends the report.
+            return [.unavailable, .deadlineExceeded, .unimplemented].contains(error.code)
+                || error.exception is URLError
         }
         return error is URLError
     }
