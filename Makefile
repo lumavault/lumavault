@@ -20,7 +20,7 @@ SDK_SRCS := $(shell find sdk/web/src -name '*.ts' 2>/dev/null)
 
 .PHONY: proto build test lint ci notices check-api-dist run dev seed prod prod-build flows flows-ui clean \
 	backup backup-init backup-check restore \
-	lint-go lint-js lint-swift test-go test-js test-swift
+	lint-go lint-js lint-swift test-go test-js test-swift test-shell
 
 proto:
 	$(BUF) lint
@@ -66,7 +66,7 @@ lint-swift: $(PROTO_STAMP)
 	swift build --package-path packages/apple
 	swift build --package-path apps/cinema/apple/Cinema
 
-test: test-go test-js test-swift
+test: test-go test-js test-swift test-shell
 
 test-go: $(PROTO_STAMP)
 	go test -race ./core/... ./services/downloader/...
@@ -78,6 +78,10 @@ test-swift: $(PROTO_STAMP)
 	swift test
 	swift test --package-path packages/apple
 	swift test --package-path apps/cinema/apple/Cinema
+
+# The release and NAS scripts, run against fake docker, gh and curl.
+test-shell:
+	@set -e; for t in $(wildcard scripts/test/*.test.sh deploy/nas/test/*.test.sh); do echo "$$t"; bash "$$t"; done
 
 # Verifies the compiled API loads every module under plain Node ESM (same loader as the API image).
 check-api-dist: $(SDK_BUILD)
