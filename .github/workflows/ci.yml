@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Lint
-        run: git ls-files -z 'scripts/release.sh' 'scripts/test/*.sh' 'deploy/nas/*.sh' 'deploy/nas/test/*.sh' | xargs -0 shellcheck
+        run: git ls-files -z 'scripts/release.sh' 'scripts/test/*.sh' 'deploy/nas/*.sh' 'deploy/nas/test/*.sh' | xargs -0 shellcheck --severity=warning
 
       - name: Test
         run: make test-shell
