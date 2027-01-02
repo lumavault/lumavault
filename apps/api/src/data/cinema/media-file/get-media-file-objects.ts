@@ -15,10 +15,10 @@ import type { StoredMediaFileObject } from './types.js'
 
 /**
  * Every Storage Gateway object a media file owns, one row each: every video variant, every
- * audio rendition and its AAC fallback, and every subtitle. Columns are mediaFileId, objectId,
- * and isVideo, true for the video variants. Join it to object claims to size a file, so sizes
- * and eviction count the same objects. Column aliases are unique because Drizzle writes them
- * unqualified, so a name shared with a joined table would be ambiguous.
+ * audio rendition with its AAC and stereo fallbacks, and every subtitle. Columns are
+ * mediaFileId, objectId, and isVideo, true for the video variants. Join it to object claims to
+ * size a file, so sizes and eviction count the same objects. Column aliases are unique because
+ * Drizzle writes them unqualified, so a name shared with a joined table would be ambiguous.
  */
 export function mediaFileObjects(db: DbOrTx) {
   const a = cinemaAudioTracks
@@ -50,6 +50,10 @@ export function mediaFileObjects(db: DbOrTx) {
       .from(a)
       .where(isNotNull(a.aacFallbackObjectId)),
     db
+      .select(objects(a.mediaFileId, a.stereoFallbackObjectId, false))
+      .from(a)
+      .where(isNotNull(a.stereoFallbackObjectId)),
+    db
       .select(
         objects(
           cinemaSubtitleTracks.mediaFileId,
@@ -78,7 +82,8 @@ export async function listMediaFileObjectIds(
 /**
  * Every object one media file owns with its claimed size, which eviction sizes the file by, or
  * null once released. Video variants come first, oldest first, so the original leads, then each
- * audio track followed by its fallback, then subtitles. Empty for a missing file or a bad ID.
+ * audio track followed by its AAC and then its stereo fallback, then subtitles. Empty for a
+ * missing file or a bad ID.
  */
 export async function listStoredMediaFileObjects(
   db: DbOrTx,
@@ -89,6 +94,7 @@ export async function listStoredMediaFileObjects(
   const a = cinemaAudioTracks
   const s = cinemaSubtitleTracks
   const isAacFallback = sql<boolean>`${a.aacFallbackObjectId} is not distinct from ${objects.objectId}`
+  const isStereoFallback = sql<boolean>`${a.stereoFallbackObjectId} is not distinct from ${objects.objectId}`
   return db
     .select({
       sizeBytes: iamObjectClaims.bytes,
@@ -102,6 +108,7 @@ export async function listStoredMediaFileObjects(
         channels: a.channels,
       },
       isAacFallback,
+      isStereoFallback,
       subtitle: {
         id: s.id,
         language: s.language,
@@ -128,6 +135,7 @@ export async function listStoredMediaFileObjects(
       or(
         eq(a.objectId, objects.objectId),
         eq(a.aacFallbackObjectId, objects.objectId),
+        eq(a.stereoFallbackObjectId, objects.objectId),
       ),
     )
     .leftJoin(s, eq(s.objectId, objects.objectId))
@@ -141,6 +149,7 @@ export async function listStoredMediaFileObjects(
       asc(v.createdAt),
       asc(v.id),
       asc(a.streamIndex),
+      asc(isStereoFallback),
       asc(isAacFallback),
       asc(s.addedAt),
       asc(s.id),

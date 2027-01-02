@@ -290,7 +290,7 @@ const SHARED_BYTES = AUDIO_BYTES + SUBTITLE_BYTES
 
 /**
  * A movie whose videos have the given sizes in bytes, the original first. It also has a surround
- * track with an AAC fallback, one active subtitle and one released subtitle.
+ * track with an AAC and a stereo fallback, one active subtitle and one released subtitle.
  */
 async function insertCopies(
   ...videos: Array<[name: keyof typeof VIDEOS, sizeBytes: number]>
@@ -319,8 +319,10 @@ async function insertCopies(
   }
   const audioId = await stored('audio', AUDIO_BYTES)
   const fallbackId = await stored('fallback', 100)
+  const stereoFallbackId = await stored('stereo-fallback', 70)
   await saveLayout(audioId, eac3Fmp4())
   await saveLayout(fallbackId, aacFmp4())
+  await saveLayout(stereoFallbackId, aacFmp4())
   await database.db.insert(cinemaAudioTracks).values({
     mediaFileId: file!.id,
     streamIndex: 1,
@@ -331,6 +333,7 @@ async function insertCopies(
     isDefault: true,
     objectId: audioId,
     aacFallbackObjectId: fallbackId,
+    stereoFallbackObjectId: stereoFallbackId,
   })
   const releasedId = await stored('released-subtitle', 9000)
   for (const objectId of [
@@ -779,7 +782,7 @@ describe('download quality', () => {
       ['h264_720p', 5000],
       ['h264_480p', 3000],
     )
-    // The size counts the stored surround track and the active subtitle, not the AAC fallback.
+    // The size counts the stored surround track and the active subtitle, not its fallbacks.
     const { options } = await cinemaClient(alice.headers).getDownloadOptions({
       target,
       capabilities: IPHONE,

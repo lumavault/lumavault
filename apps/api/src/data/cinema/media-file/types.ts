@@ -178,8 +178,8 @@ export interface CopyPlanMediaFile {
 }
 
 /**
- * One object a media file owns: exactly one of variant, audio and subtitle is set. An AAC
- * fallback carries the audio track it stands in for.
+ * One object a media file owns: exactly one of variant, audio and subtitle is set. An AAC or
+ * stereo fallback carries the audio track it stands in for.
  */
 export interface StoredMediaFileObject {
   /** Null once released, as after a delete that stopped half way. */
@@ -190,6 +190,7 @@ export interface StoredMediaFileObject {
     'id' | 'language' | 'label' | 'codec' | 'channels'
   > | null
   isAacFallback: boolean
+  isStereoFallback: boolean
   subtitle: Pick<
     typeof cinemaSubtitleTracks.$inferSelect,
     'id' | 'language' | 'label' | 'isForced'

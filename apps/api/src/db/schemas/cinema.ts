@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -581,16 +582,40 @@ export const cinemaAudioTracks = cinemaSchema.table(
     aacFallbackObjectId: text('aac_fallback_object_id')
       .unique()
       .references(() => iamObjectClaims.objectId, { onDelete: 'restrict' }),
+    // A two-channel AAC copy of a surround track, for players limited to stereo.
+    stereoFallbackObjectId: text('stereo_fallback_object_id').unique(),
+    // Set when no stereo fallback can be made, so the track is not tried again.
+    stereoFallbackFailed: boolean('stereo_fallback_failed')
+      .notNull()
+      .default(false),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (t) => [
+    // Named by hand: the generated name is over the 63 characters Postgres keeps.
+    foreignKey({
+      name: 'audio_tracks_stereo_fallback_object_id_fk',
+      columns: [t.stereoFallbackObjectId],
+      foreignColumns: [iamObjectClaims.objectId],
+    }).onDelete('restrict'),
     check('audio_tracks_stream_index_nonnegative', sql`${t.streamIndex} >= 0`),
     check('audio_tracks_channels_positive', sql`${t.channels} > 0`),
     check(
       'audio_tracks_fallback_needs_object',
       sql`${t.aacFallbackObjectId} is null or ${t.objectId} is not null`,
+    ),
+    check(
+      'audio_tracks_stereo_fallback_needs_object',
+      sql`${t.stereoFallbackObjectId} is null or ${t.objectId} is not null`,
+    ),
+    check(
+      'audio_tracks_stereo_fallback_surround_only',
+      sql`${t.channels} > 2 or (${t.stereoFallbackObjectId} is null and not ${t.stereoFallbackFailed})`,
+    ),
+    check(
+      'audio_tracks_stereo_fallback_not_failed',
+      sql`${t.stereoFallbackObjectId} is null or not ${t.stereoFallbackFailed}`,
     ),
     uniqueIndex('audio_tracks_media_file_stream_index_unique').on(
       t.mediaFileId,

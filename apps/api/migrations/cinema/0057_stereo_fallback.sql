@@ -1,0 +1,7 @@
+ALTER TABLE "cinema"."audio_tracks" ADD COLUMN "stereo_fallback_object_id" text;--> statement-breakpoint
+ALTER TABLE "cinema"."audio_tracks" ADD COLUMN "stereo_fallback_failed" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "cinema"."audio_tracks" ADD CONSTRAINT "audio_tracks_stereo_fallback_object_id_fk" FOREIGN KEY ("stereo_fallback_object_id") REFERENCES "iam"."object_claims"("object_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cinema"."audio_tracks" ADD CONSTRAINT "audio_tracks_stereo_fallback_object_id_unique" UNIQUE("stereo_fallback_object_id");--> statement-breakpoint
+ALTER TABLE "cinema"."audio_tracks" ADD CONSTRAINT "audio_tracks_stereo_fallback_needs_object" CHECK ("cinema"."audio_tracks"."stereo_fallback_object_id" is null or "cinema"."audio_tracks"."object_id" is not null);--> statement-breakpoint
+ALTER TABLE "cinema"."audio_tracks" ADD CONSTRAINT "audio_tracks_stereo_fallback_surround_only" CHECK ("cinema"."audio_tracks"."channels" > 2 or ("cinema"."audio_tracks"."stereo_fallback_object_id" is null and not "cinema"."audio_tracks"."stereo_fallback_failed"));--> statement-breakpoint
+ALTER TABLE "cinema"."audio_tracks" ADD CONSTRAINT "audio_tracks_stereo_fallback_not_failed" CHECK ("cinema"."audio_tracks"."stereo_fallback_object_id" is null or not "cinema"."audio_tracks"."stereo_fallback_failed");

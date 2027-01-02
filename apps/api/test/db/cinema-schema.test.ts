@@ -538,6 +538,78 @@ describe('audio tracks', () => {
     )
   })
 
+  it('allows a stereo fallback, or a mark that none can be made, only on a surround track', async () => {
+    const [file] = await database.db
+      .insert(cinemaMediaFiles)
+      .values({ filename: 'Stereo fallback.mp4' })
+      .returning()
+    const track = (streamIndex: number, channels: number) => ({
+      mediaFileId: file!.id,
+      streamIndex,
+      channels,
+    })
+    const stereoFallbackObjectId = await claimCinemaObject()
+
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        ...track(0, 2),
+        objectId: await claimCinemaObject(),
+        stereoFallbackObjectId,
+      }),
+      'audio_tracks_stereo_fallback_surround_only',
+    )
+    await expectConstraint(
+      database.db
+        .insert(cinemaAudioTracks)
+        .values({ ...track(0, 2), stereoFallbackFailed: true }),
+      'audio_tracks_stereo_fallback_surround_only',
+    )
+    await expectConstraint(
+      database.db
+        .insert(cinemaAudioTracks)
+        .values({ ...track(0, 6), stereoFallbackObjectId }),
+      'audio_tracks_stereo_fallback_needs_object',
+    )
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        ...track(0, 6),
+        objectId: await claimCinemaObject(),
+        stereoFallbackObjectId,
+        stereoFallbackFailed: true,
+      }),
+      'audio_tracks_stereo_fallback_not_failed',
+    )
+
+    // A surround track takes either one, with or without an AAC fallback beside it.
+    await database.db.insert(cinemaAudioTracks).values([
+      {
+        ...track(0, 6),
+        objectId: await claimCinemaObject(),
+        stereoFallbackObjectId,
+      },
+      {
+        ...track(1, 3),
+        objectId: await claimCinemaObject(),
+        aacFallbackObjectId: await claimCinemaObject(),
+        stereoFallbackFailed: true,
+      },
+    ])
+    await expectConstraint(
+      database.db.insert(cinemaAudioTracks).values({
+        ...track(2, 6),
+        objectId: await claimCinemaObject(),
+        stereoFallbackObjectId,
+      }),
+      'audio_tracks_stereo_fallback_object_id_unique',
+    )
+    await expectConstraint(
+      database.db
+        .delete(iamObjectClaims)
+        .where(eq(iamObjectClaims.objectId, stereoFallbackObjectId)),
+      'audio_tracks_stereo_fallback_object_id_fk',
+    )
+  })
+
   it('rejects negative stream_index and non-positive channels', async () => {
     const [file] = await database.db
       .insert(cinemaMediaFiles)

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { listStoredMediaFileObjects } from '#/data/cinema/media-file/get-media-file-objects.js'
 import {
   getMediaFileById,
   getMediaFilePage,
@@ -63,6 +64,26 @@ describe('media file sizes', () => {
 
     expect(byId?.sizeBytes).toBe(OBJECTS_TOTAL_BYTES)
     expect(page.map((row) => row.sizeBytes)).toEqual([OBJECTS_TOTAL_BYTES])
+  })
+
+  it('lists each track before its AAC and then its stereo fallback', async () => {
+    const movie = await addMovie(database, 1)
+    const { mediaFileId } = await addFileWithObjects(database, {
+      movieId: movie.id,
+    })
+
+    const objects = await listStoredMediaFileObjects(database.db, mediaFileId)
+
+    expect(
+      objects
+        .filter(({ audio }) => audio)
+        .map((o) => [o.sizeBytes, o.isAacFallback, o.isStereoFallback]),
+    ).toEqual([
+      [300n, false, false],
+      [100n, true, false],
+      [25n, false, true],
+      [400n, false, false],
+    ])
   })
 
   it('sizes a series at every object of its episodes', async () => {
