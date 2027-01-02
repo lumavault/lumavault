@@ -100,23 +100,23 @@ is not covered here.
 
 ## 3. Get the stack files
 
-Pick the version to run. Each image is tagged with the full git commit it was built from, and
-all four images share one tag. Use a commit on `main` whose "Publish images" and "CI" runs both
-passed, from the repository's Actions tab.
+Pick the version to run from the repository's
+[releases](https://github.com/lumavault/lumavault/releases), such as `v0.1.0`. To run something
+that is not released yet, use the full hash of a commit on `main` whose "Publish images" and "CI"
+runs both passed.
 
-Make a folder for the stack and download the compose file and the settings template from that
-commit:
+Make a folder for the stack and download its files from that version:
 
 ```bash
 mkdir -p ~/lumavault && cd ~/lumavault
 ```
 
 ```bash
-SHA=<full commit hash>
-curl -fsSLo compose.yaml "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/compose.yaml"
-curl -fsSLo .env "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/.env.example"
-curl -fsSLo upgrade.sh "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/upgrade.sh"
-curl -fsSLo restart.sh "https://raw.githubusercontent.com/lumavault/lumavault/$SHA/deploy/nas/restart.sh"
+VERSION=<version>
+curl -fsSLo compose.yaml "https://raw.githubusercontent.com/lumavault/lumavault/$VERSION/deploy/nas/compose.yaml"
+curl -fsSLo .env "https://raw.githubusercontent.com/lumavault/lumavault/$VERSION/deploy/nas/.env.example"
+curl -fsSLo upgrade.sh "https://raw.githubusercontent.com/lumavault/lumavault/$VERSION/deploy/nas/upgrade.sh"
+curl -fsSLo restart.sh "https://raw.githubusercontent.com/lumavault/lumavault/$VERSION/deploy/nas/restart.sh"
 chmod 600 .env
 chmod +x upgrade.sh restart.sh
 ```
@@ -161,7 +161,7 @@ Anyone with the token can run your tunnel, so treat it like a password.
 
 Open `.env` and fill in every line the comments do not mark as optional:
 
-- `LUMAVAULT_IMAGE_TAG` is the commit hash from step 3.
+- `LUMAVAULT_IMAGE_TAG` is the version from step 3, or the full commit hash.
 - `LUMAVAULT_DOMAIN` is your domain, such as `example.com`.
 - `LUMAVAULT_POSTGRES_DIR`, `LUMAVAULT_GATEWAY_DIR`, `LUMAVAULT_DOWNLOADER_DIR` and
   `LUMAVAULT_DUMPS_DIR` are the folders from step 2.
@@ -681,32 +681,42 @@ sudo docker compose exec -T postgres psql -U lumavault -d lumavault -c 'DROP OWN
 
 ## Upgrade
 
-Sign in to the NAS over SSH and run the upgrade script in the stack folder:
+Sign in to the NAS over SSH and run the upgrade script in the stack folder. It installs the newest
+[release](RELEASES.md):
 
 ```bash
 cd ~/lumavault && ./upgrade.sh
 ```
 
-It upgrades to the newest commit on `main` whose images are published and whose CI run on
-`main` passed. To pick the version yourself, add its commit hash, full or short:
+It shows what would change, such as database changes and new settings, and asks before it starts.
+To see that without upgrading:
 
 ```bash
-./upgrade.sh 28335bd
+./upgrade.sh --dry-run
 ```
 
-A commit gets its images about two minutes after it lands, while CI is still testing it. Naming
-a commit takes it as soon as its images exist, without waiting for CI, and warns when CI has not
-passed for it. To take the newest commit on `main` that way, name `main`:
+You can also name what to install:
+
+- `./upgrade.sh v0.1.0` installs that release.
+- `./upgrade.sh main` installs the newest commit on `main` that passed CI.
+- `./upgrade.sh 28335bd` installs that commit. Add `--skip-ci` if its CI failed or is still
+  running.
+
+`--yes` skips the question, and `--help` lists everything. The script never goes to an older
+version.
+
+### The first time, from the older script
+
+The older script has no `--dry-run`. If `grep -c -- --dry-run upgrade.sh` prints 0, yours is that
+one. Run it once more the way you always have. It upgrades to the newest commit on `main` and
+replaces itself and `restart.sh`, so the next run is the new script:
 
 ```bash
-./upgrade.sh main
+./upgrade.sh
 ```
 
-It says what it is doing as it goes. It starts with the version the stack is on and whether your
-copy of the script matches that version's.
-
-A copy from before the script updated itself stays old. If `grep -c 'mv -f' upgrade.sh` prints 0,
-yours is one of those, so replace both scripts once, by hand:
+If it says it is already on the newest commit, it has still replaced the scripts. If the older
+script fails, download both by hand and use the new one:
 
 ```bash
 curl -fsSLo upgrade.sh https://raw.githubusercontent.com/lumavault/lumavault/main/deploy/nas/upgrade.sh
@@ -716,46 +726,62 @@ curl -fsSLo upgrade.sh https://raw.githubusercontent.com/lumavault/lumavault/mai
 curl -fsSLo restart.sh https://raw.githubusercontent.com/lumavault/lumavault/main/deploy/nas/restart.sh
 ```
 
-The script does the risky checks while the old version is still serving:
+### What it does
 
-- It downloads that commit's `compose.yaml` and lists any settings its `.env.example` has that
-  your `.env` does not.
-- It pulls the new images and checks that the new `compose.yaml` accepts your `.env`. If either
-  fails, it puts the old files back and the stack keeps running, untouched.
-- It replaces `upgrade.sh` and `restart.sh` with that commit's copies, so the next run uses them.
-  A change you made to either by hand is overwritten.
-- Only then does it stop the downloader, so it hands its running jobs back while the API still
-  answers. Then it stops the API, so nothing writes to the database while it is copied and
-  upgraded, and starts the stack again. It waits until every container is healthy.
-- Downloads that were running start again from the beginning once the stack is back.
+First it gets everything ready while the old version keeps serving. You can press Ctrl-C at any
+point here, and nothing has changed:
 
-When the stack is already on that commit, it leaves the stack alone and only replaces the two
-scripts.
+- It checks that the version is newer, passed CI and has all its images.
+- It checks that the new `compose.yaml` accepts your `.env`, and that the disks have room for the
+  images and the database copy.
+- It asks, then pulls the images.
 
-It ends by listing the newer commits on `main` it skipped, and why: no images yet, or tests
-still running or failed. Run the script again later to pick those up. The script reads CI
-results from GitHub with `jq`, which UGOS Pro includes.
+Then it switches. This part runs in the background, so closing the terminal or losing the SSH
+connection does not stop it:
 
-To upgrade by hand instead, set `LUMAVAULT_IMAGE_TAG` in `.env` to the newer commit, download
-that commit's `compose.yaml` as in step 3, run `docker compose stop downloader`, then
-`docker compose stop api`, then `docker compose up -d`.
+- It stops the downloader, so it hands its running jobs back while the API still answers. Those
+  downloads start again from the beginning afterwards.
+- It stops the API, so nothing writes to the database while it is copied and upgraded.
+- It starts the new version and waits until every container is healthy.
+- It replaces `upgrade.sh` and `restart.sh` with the new version's copies. A change you made to
+  either by hand is overwritten.
+- It removes old LumaVault images, and keeps the running version and the one before it.
+
+Each run is saved in `.upgrade/logs`, the newest 10.
+
+### When an upgrade fails
+
+- If the new version does not start and the database was not changed, the old version comes back by
+  itself. The output shows the logs of the container that failed.
+- If the database was changed, the script stops there, because the old version may not work with
+  the changed database. It prints the commands that go back by restoring the copy. They lose
+  everything written since the upgrade started, so it never runs them for you. Otherwise, wait for
+  a release that fixes the problem and run `./upgrade.sh` then.
+- If the upgrade was cut off, for example by a power cut, run `./upgrade.sh` again. It finishes
+  what it started.
+- If only the VPN, the downloader or the home-network services fail to start, the new version
+  stays, because the site works without them.
+
+Do not edit `LUMAVAULT_IMAGE_TAG` in `.env` to upgrade. Changing it by hand skips every check above.
+
+### The database copy
 
 When the new version changes the database, `migrate` first saves a copy of Postgres in the
 dumps folder, named by the time it was taken, such as `lumavault-2026-12-10T06-43-43Z.dump`.
 `docker compose logs migrate` shows which file it wrote, or that nothing needed changing.
 
-If a migration fails, `docker compose up -d` stops with `service "migrate" didn't complete
-successfully`, and the API stays down. `docker compose logs migrate` says what failed and which
-dump holds the database as it was before. There is no going back to an older version: wait for
-a release that fixes the migration, then restore that dump as below before you upgrade to it.
+If a migration fails, the API stays down. `docker compose logs migrate` says what failed and which
+dump holds the database as it was before.
 
 ### Restore the pre-migration dump
 
 A failed migration can leave some tables changed. This puts the whole database back the way the
-dump saved it. Anything written after the dump is lost, which is nothing when you stopped the
-API first.
+dump saved it. Anything written after the dump is lost. `upgrade.sh` prints these steps with the
+right names filled in when an upgrade fails, including the ones that go back to the version before.
+To move to a release that fixes the migration instead:
 
-1. Set `LUMAVAULT_IMAGE_TAG` in `.env` to the release that fixes the migration.
+1. Set `LUMAVAULT_IMAGE_TAG` in `.env` to that release, and download its `compose.yaml` as in
+   step 3 of the setup.
 2. Stop the API, if it is running:
 
    ```bash
@@ -782,6 +808,12 @@ API first.
 
    ```bash
    docker compose up -d
+   ```
+
+6. Tell `upgrade.sh` that the failed upgrade is over:
+
+   ```bash
+   rm -f .upgrade/state
    ```
 
 ## What happens when something breaks

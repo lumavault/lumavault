@@ -76,6 +76,18 @@ jobs:
       - name: Build
         run: go build -o bin/lumavault ./core/cmd/lumavault
 
+  shell:
+    name: Release & NAS scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint
+        run: git ls-files -z 'scripts/release.sh' 'scripts/test/*.sh' 'deploy/nas/*.sh' 'deploy/nas/test/*.sh' | xargs -0 shellcheck --severity=warning
+
+      - name: Test
+        run: make test-shell
+
   js-lint:
     name: JavaScript typecheck & build
     runs-on: ubuntu-latest
