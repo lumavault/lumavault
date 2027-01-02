@@ -1,0 +1,59 @@
+# Makes a release by hand: Actions, Release, Run workflow. It names the images already built and
+# tested for a commit on main, then creates the git tag and the GitHub release. Nothing is built
+# again. See docs/RELEASES.md.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, such as v0.1.0
+        required: true
+        type: string
+      commit:
+        description: Full commit hash on main. Empty takes the newest.
+        required: false
+        type: string
+      intro:
+        description: A few words shown above the list of changes. Optional.
+        required: false
+        type: string
+
+# Two releases at once could both pass the version check.
+concurrency:
+  group: release
+
+permissions:
+  actions: read
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    name: Release ${{ inputs.version }}
+    # Only main's copy of this workflow, and never a fork's.
+    if: github.repository == 'lumavault/lumavault' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The script compares commits and versions, so it needs the history and every tag.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Inputs go through the environment, never into the command, so their text cannot run.
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          INTRO: ${{ inputs.intro }}
+        run: scripts/release.sh "$VERSION" "$COMMIT"
