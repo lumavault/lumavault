@@ -634,6 +634,8 @@ describe('quality copies', () => {
       copyBytes: 0n,
       failed: [],
       dolbyVision5Titles: [],
+      stereoFallbackWaitingTracks: 0,
+      stereoFallbackFailedTracks: 0,
     })
   })
 
@@ -676,6 +678,35 @@ describe('quality copies', () => {
       { displayTitle: 'Series 700 S01E02', kinds: [CopyKind.H264_480P] },
     ])
     expect(stats.dolbyVision5Titles).toEqual(['Dolby (2022)'])
+  })
+
+  it('counts the tracks waiting for a stereo fallback apart from those that cannot get one', async () => {
+    const surround = async (mediaFileId: string, streamIndex: number) => ({
+      mediaFileId,
+      streamIndex,
+      codec: 'eac3',
+      channels: 6,
+      objectId: await claimObject(database, 300n),
+    })
+    const matched = await addFile(await movie('Surround'), [])
+    const unmatched = await addFile(null, [])
+    await ctx.db.insert(cinemaAudioTracks).values([
+      // Waiting. The downloader is handed tracks of unmatched files too.
+      await surround(matched, 1),
+      await surround(unmatched, 1),
+      { ...(await surround(matched, 2)), stereoFallbackFailed: true },
+      // Neither: one has its fallback, one is stereo, one is not stored.
+      {
+        ...(await surround(matched, 3)),
+        stereoFallbackObjectId: await claimObject(database, 50n),
+      },
+      { ...(await surround(matched, 4)), channels: 2 },
+      { ...(await surround(matched, 5)), objectId: null },
+    ])
+
+    const stats = await sourcesClient(superAdmin.headers).getCopyStats({})
+    expect(stats.stereoFallbackWaitingTracks).toBe(2)
+    expect(stats.stereoFallbackFailedTracks).toBe(1)
   })
 
   it('breaks a file down to the size eviction and the library list use', async () => {

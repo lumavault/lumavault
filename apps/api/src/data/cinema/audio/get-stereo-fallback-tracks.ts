@@ -9,10 +9,11 @@ import {
   inArray,
   isNotNull,
   isNull,
+  sql,
   type SQL,
 } from 'drizzle-orm'
 
-import type { WaitingAudioTrack } from './types.js'
+import type { StereoFallbackCounts, WaitingAudioTrack } from './types.js'
 
 /** True for a stored surround track with no stereo fallback and no mark that none can be made. */
 export function waitsForStereoFallback(): SQL | undefined {
@@ -57,6 +58,19 @@ export async function getNextStereoFallbackTracks(
   return rows.flatMap(({ id, objectId }) =>
     objectId ? [{ id, objectId }] : [],
   )
+}
+
+/** Counts the library's surround tracks that wait for a stereo fallback or can never get one. */
+export async function getStereoFallbackCounts(
+  db: DbOrTx,
+): Promise<StereoFallbackCounts> {
+  const [counts] = await db
+    .select({
+      waiting: sql<number>`count(*) filter (where ${waitsForStereoFallback()})::int`,
+      failed: sql<number>`count(*) filter (where ${cinemaAudioTracks.stereoFallbackFailed})::int`,
+    })
+    .from(cinemaAudioTracks)
+  return counts!
 }
 
 /** Whether a track exists and waits for a stereo fallback. */
