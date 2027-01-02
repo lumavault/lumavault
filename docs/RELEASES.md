@@ -8,8 +8,16 @@ Use the next middle number for a milestone (v0.1.0, then v0.2.0) and the next la
 fixes in between (v0.1.1).
 
 The Apple app shares the first two numbers but counts its own fixes, so app 0.2.3 and server
-v0.2.1 belong together. A fix release of the server needs no new app. A milestone release does:
-set the app's version to the new number, such as 0.2.0, and upload it to TestFlight as well.
+v0.2.1 belong together. A fix release of the server needs no new app. A milestone release does.
+Before you make one, such as v0.2.0:
+
+- Merge a pull request that sets `MARKETING_VERSION` in the Cinema Xcode project to the new
+  milestone, such as 0.2.0, and `OLDEST_APP_VERSION` in `apps/api/src/constants.ts` to the one
+  before it, such as 0.1.0. An API test fails when they do not fit together. For v0.1.0 both
+  already say 0.1.0.
+- Upload that app to TestFlight.
+
+Then make the release:
 
 1. On GitHub, open Actions, then Release, then Run workflow. Leave the branch on `main`.
 2. Type the version, such as `v0.1.0`.
