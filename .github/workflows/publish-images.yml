@@ -1,8 +1,9 @@
 # Publishes the Gateway, API, web and downloader images to GitHub Container Registry for every
 # push to main, right away and in parallel with CI, so a merge reaches the registry in minutes.
-# Each image is built for amd64, the NAS's architecture, and tagged only with its full git SHA,
-# for example ghcr.io/lumavault/api:<sha>. An image existing does not mean its commit passed CI:
-# deploy/nas/upgrade.sh checks the CI run on main before it picks a commit on its own.
+# Each image is built for amd64, the NAS's architecture, and tagged with its full git SHA, for
+# example ghcr.io/lumavault/api:<sha>. The Release workflow later adds a version name to the images
+# of a commit it releases. An image existing does not mean its commit passed CI: the Release
+# workflow and deploy/nas/upgrade.sh check the CI run on main first.
 #
 # One-time setup: GitHub creates each package as private on its first publish. After the first
 # run, open each of the four packages (github.com/orgs/lumavault/packages), go to Package
