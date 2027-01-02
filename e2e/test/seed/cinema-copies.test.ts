@@ -35,6 +35,8 @@ describe('cinema-copies seed scenario', () => {
       { displayTitle: 'Seed Series S01E02', kinds: [CopyKind.H264_480P] },
     ])
     expect(stats.dolbyVision5Titles).toEqual(['Seed Dolby Vision 5 (2022)'])
+    expect(stats.stereoFallbackWaitingTracks).toBe(2)
+    expect(stats.stereoFallbackFailedTracks).toBe(1)
 
     const { files } = await cinema.listMediaFiles({})
     const audioKinds = async (filename: string) => {

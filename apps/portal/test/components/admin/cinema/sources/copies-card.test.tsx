@@ -86,6 +86,31 @@ describe('CopiesCard', () => {
     expect(card.queryByText(/not checked yet/)).not.toBeInTheDocument()
   })
 
+  it('shows the tracks waiting for a stereo fallback apart from those that cannot get one', async () => {
+    const card = await renderCopies({
+      waitingTitles: 3,
+      stereoFallbackWaitingTracks: 2,
+      stereoFallbackFailedTracks: 1,
+    })
+    expect(
+      await card.findByRole('region', { name: 'Stereo fallbacks' }),
+    ).toBeInTheDocument()
+    expect(statValue(card, 'Titles waiting')).toBe('3')
+    expect(statValue(card, 'Tracks waiting')).toBe('2')
+    expect(statValue(card, 'Cannot be made')).toBe('1')
+  })
+
+  it.each([
+    { stereoFallbackWaitingTracks: 2 },
+    { stereoFallbackFailedTracks: 1 },
+  ])('shows the stereo counts when there are no copies: %o', async (counts) => {
+    const card = await renderCopies(counts)
+    expect(
+      await card.findByRole('region', { name: 'Stereo fallbacks' }),
+    ).toBeInTheDocument()
+    expect(card.queryByText('No copies yet')).not.toBeInTheDocument()
+  })
+
   it('shows an empty state for a library with nothing to copy', async () => {
     const card = await renderCopies({})
     expect(await card.findByText('No copies yet')).toBeInTheDocument()

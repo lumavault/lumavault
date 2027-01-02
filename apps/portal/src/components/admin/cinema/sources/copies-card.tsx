@@ -22,7 +22,10 @@ interface CopiesCardProps {
   errorMessage: string | undefined
 }
 
-/** The quality copies the library still wants, the ones that failed, and what they cost. */
+/**
+ * The quality copies the library still wants, the ones that failed, and what they cost, with how
+ * far its stereo fallbacks are.
+ */
 export function CopiesCard({
   stats,
   isPending,
@@ -52,12 +55,16 @@ export function CopiesCard({
 function CopyStats({ stats }: { stats: GetCopyStatsResponse }) {
   const { waitingTitles, uncheckedTitles, copyBytes, failed } = stats
   const heldBack = stats.dolbyVision5Titles
+  const stereoWaiting = stats.stereoFallbackWaitingTracks
+  const stereoFailed = stats.stereoFallbackFailedTracks
+  const hasStereoCounts = stereoWaiting > 0 || stereoFailed > 0
   if (
     waitingTitles === 0 &&
     uncheckedTitles === 0 &&
     copyBytes === 0n &&
     failed.length === 0 &&
-    heldBack.length === 0
+    heldBack.length === 0 &&
+    !hasStereoCounts
   ) {
     return (
       <EmptyState
@@ -116,19 +123,34 @@ function CopyStats({ stats }: { stats: GetCopyStatsResponse }) {
           ))}
         </TitleList>
       ) : null}
+      {hasStereoCounts ? (
+        <CardSection
+          title="Stereo fallbacks"
+          description="Stereo versions of surround audio tracks, for TVs that cannot play surround sound."
+        >
+          <StatStrip
+            items={[
+              { label: 'Tracks waiting', value: stereoWaiting },
+              {
+                label: 'Cannot be made',
+                value: stereoFailed,
+                tone: stereoFailed > 0 ? 'danger' : 'default',
+              },
+            ]}
+          />
+        </CardSection>
+      ) : null}
     </div>
   )
 }
 
-function TitleList({
-  title,
-  description,
-  children,
-}: {
+interface CardSectionProps {
   title: string
   description?: string
   children: React.ReactNode
-}) {
+}
+
+function CardSection({ title, description, children }: CardSectionProps) {
   return (
     <section aria-label={title} className="flex flex-col gap-2">
       <div>
@@ -137,9 +159,17 @@ function TitleList({
           <p className="text-xs text-muted-foreground">{description}</p>
         ) : null}
       </div>
+      {children}
+    </section>
+  )
+}
+
+function TitleList({ children, ...section }: CardSectionProps) {
+  return (
+    <CardSection {...section}>
       <ul className="max-h-64 divide-y overflow-y-auto rounded-md border text-sm">
         {children}
       </ul>
-    </section>
+    </CardSection>
   )
 }

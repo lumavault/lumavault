@@ -16,6 +16,12 @@ export interface WaitingAudioTrack {
   objectId: string
 }
 
+/** How many surround tracks still wait for a stereo fallback, and how many can never get one. */
+export interface StereoFallbackCounts {
+  waiting: number
+  failed: number
+}
+
 /** What it takes to record an audio track belonging to a media file. */
 export type NewAudioTrack = Pick<
   typeof cinemaAudioTracks.$inferInsert,

@@ -1016,6 +1016,8 @@ export function copyStatsToWire(
       kinds: file.failedCopyKinds.map(copyKindToWire),
     })),
     dolbyVision5Titles: stats.dolbyVision5.map(copyTitle),
+    stereoFallbackWaitingTracks: stats.stereoFallbacks.waiting,
+    stereoFallbackFailedTracks: stats.stereoFallbacks.failed,
   }
 }
 

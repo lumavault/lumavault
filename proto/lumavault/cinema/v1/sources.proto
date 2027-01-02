@@ -143,7 +143,8 @@ service CinemaSourcesService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Counts the quality copies the library still wants, has, and could not make.
+  // Counts the quality copies and the stereo fallbacks the library still wants and could not
+  // make, and the space the copies use.
   rpc GetCopyStats(GetCopyStatsRequest) returns (GetCopyStatsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -1158,7 +1159,8 @@ message ListEvictionsResponse {
 
 message GetCopyStatsRequest {}
 
-// Quality copies across the library. A title is one movie or episode with a stored file.
+// Quality copies and stereo fallbacks across the library. A title is one movie or episode with a
+// stored file.
 message GetCopyStatsResponse {
   // Titles with at least one copy still to make.
   uint32 waiting_titles = 1;
@@ -1170,6 +1172,11 @@ message GetCopyStatsResponse {
   repeated FailedCopies failed = 4;
   // Dolby Vision profile 5 titles, which get no copies, newest file first.
   repeated string dolby_vision_5_titles = 5;
+  // Surround audio tracks whose stereo fallback is still to be made, files matched to no title
+  // included.
+  uint32 stereo_fallback_waiting_tracks = 6;
+  // Surround audio tracks no stereo fallback can be made for, counted the same way.
+  uint32 stereo_fallback_failed_tracks = 7;
 }
 
 // The copies that failed for one title.
