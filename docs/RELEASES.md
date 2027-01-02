@@ -7,6 +7,10 @@ images are not built again, so testers get exactly what was tested.
 Use the next middle number for a milestone (v0.1.0, then v0.2.0) and the next last number for
 fixes in between (v0.1.1).
 
+The Apple app shares the first two numbers but counts its own fixes, so app 0.2.3 and server
+v0.2.1 belong together. A fix release of the server needs no new app. A milestone release does:
+set the app's version to the new number, such as 0.2.0, and upload it to TestFlight as well.
+
 1. On GitHub, open Actions, then Release, then Run workflow. Leave the branch on `main`.
 2. Type the version, such as `v0.1.0`.
 3. Leave the commit empty to release the newest commit on `main`, or paste a full commit hash.
