@@ -93,7 +93,9 @@ case "$*" in
   *pull)
     [ -z "${INTERRUPT_PULL:-}" ] || { kill -INT "$PPID"; trap - INT; kill -INT $$; }
     [ -z "${PULL_FAILS:-}" ] ;;
-  *'up -d vpn'*) rm -f "$FAKE/downloader-down"; [ -z "${VPN_FAILS:-}" ] ;;
+  *'up -d vpn'*)
+    [ -z "${KILLED_LATE:-}" ] || { kill -9 "$PPID"; exit 1; }
+    rm -f "$FAKE/downloader-down"; [ -z "${VPN_FAILS:-}" ] ;;
   *'stop downloader') : >"$FAKE/downloader-down" ;;
   *'stop api') [ -z "${STOP_FAILS:-}" ] ;;
   *down) [ -z "${DOWN_FAILS:-}" ] ;;
@@ -180,7 +182,7 @@ failed() { [ "$status" != 0 ]; }
 finished() { [ ! -e .upgrade/state ] && [ ! -e .upgrade/lock ]; }
 # The stack was never touched: same files, and no service stopped or started.
 untouched() { cmp -s .env "$FAKE/.env" && cmp -s compose.yaml "$FAKE/compose.yaml" && [ ! -e .upgrade/state ] && ! called 'compose (stop|up|down)'; }
-both() { $1 && $2; }
+both() { eval "$1" && eval "$2"; }
 
 echo '# a normal upgrade'
 fresh
@@ -325,6 +327,34 @@ NEWEST=v0.2.1 run ./upgrade.sh --yes
 check 'a newer release replaces the broken one' is_on v0.2.1
 check 'and finishes the upgrade' both succeeded finished
 check 'and drops the protected copy' test ! -e "$FAKE/dumps/before-upgrade.dump"
+fresh
+SUDO_USER=someone BROKEN=v0.2.0 UP_FAILS=1 MIGRATES=1 run ./upgrade.sh --yes
+check 'the commands use sudo throughout after a run with sudo' test "$(grep -cE '^  (docker|cp|sed|rm) ' "$FAKE/out")" = 0
+fresh
+BROKEN=$TIP UP_FAILS=1 MIGRATES=1 run ./upgrade.sh --yes --skip-ci 3333333
+NO_IMAGES=$TIP run ./upgrade.sh --yes main
+check 'a site left down is not called up to date' both failed "says 'did not finish'"
+
+echo '# a failed upgrade that came up later and served for weeks'
+served_since() {
+  fresh
+  BROKEN=v0.2.0 UP_FAILS=1 MIGRATES=1 run ./upgrade.sh --yes
+  rm "$FAKE/api-down"
+  mv "$FAKE"/dumps/lumavault-2099-*.dump "$FAKE/dumps/lumavault-2026-06-01T00-00-00Z.dump"
+  echo weeks-later >"$FAKE/migrations"
+}
+served_since
+NEWEST=v0.2.1 BROKEN=v0.2.1 UP_FAILS=1 MIGRATES=1 run ./upgrade.sh --yes
+check 'the next failure offers the new copy, not the old one' grep -qx weeks-later "$FAKE/dumps/before-upgrade.dump"
+check 'and goes back to the version that served' says 'To go back to v0.2.0'
+served_since
+NEWEST=v0.2.1 BROKEN=v0.2.1 UP_FAILS=1 run ./upgrade.sh --yes
+check 'and goes back by itself when the database is unchanged' is_on v0.2.0
+fresh
+mkdir .upgrade
+printf 'target=v0.2.0\nprevious=%s\nstarted=2026-06-01T00-00-00Z\n' "$OLD" >.upgrade/state
+run ./restart.sh
+check 'a restart that brings the old version up ends the failed upgrade' both succeeded finished
 
 echo '# an interrupted second half'
 fresh
@@ -339,6 +369,20 @@ run ./upgrade.sh --yes
 check 'the next run says so' says 'did not finish'
 check 'and finishes it' both succeeded finished
 check 'on the new version' is_on v0.2.0
+fresh
+KILLED_LATE=1 run ./upgrade.sh --yes
+check 'killed before the downloader is back: remembered' both failed 'test -e .upgrade/state'
+run ./upgrade.sh --yes
+check 'the next run brings the downloader back' both finished 'test ! -e '"$FAKE/downloader-down"
+fresh
+BROKEN=v0.2.0 SLOW_START=1 ./upgrade.sh --yes >"$FAKE/out" 2>&1 </dev/null &
+front=$!
+until grep -q 'up -d api' "$FAKE/calls"; do PATH=$REAL_PATH sleep 0.1; done
+kill -TERM "$(cat .upgrade/lock)"
+status=0; wait "$front" || status=$?
+check 'a second half told to stop does not report success' both failed "says 'stopped unexpectedly'"
+run ./upgrade.sh --yes
+check 'and the next run finishes it' both finished 'is_on v0.2.0'
 printf 'target=v0.2.0\nprevious=%s\n' "$OLD" >.upgrade/state
 : >"$FAKE/calls"
 run ./upgrade.sh --yes

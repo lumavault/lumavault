@@ -367,6 +367,8 @@ run_background() {
   echo $$ >"$WORK/lock"
   explained=no
   trap 'end_background $?' EXIT
+  # Without this, bash runs the trap above with a status of 0 when it is told to stop.
+  trap 'exit 143' TERM
   find_docker
   case $kind in
     upgrade_stack) upgrade_stack "$tag" ;;
@@ -433,8 +435,10 @@ keep_first_dump() {
 }
 
 upgrade_stack() {
-  local tag=$1 current previous started before dump now='' try
+  local tag=$1 current previous started before dump now='' try optional_up=yes
   current=$(env_tag)
+  # The site has served since the last attempt, so that one's database copy is out of date.
+  [ ! -f "$WORK/state" ] || ! stack_matches || clear_state
   previous=$(state previous)
   started=$(state started)
   before=$(state migrations)
@@ -485,11 +489,13 @@ upgrade_stack() {
   compose --ansi never logs --no-log-prefix --tail 2 migrate || true
   [ "$dump" != /dumps/before-upgrade.dump ] ||
     compose run --rm -T --no-deps migrate rm -f "$dump" || true
-  clear_state
   replace_scripts "$WORK/staged" "$tag"
   # Not known after finishing what an older script left, and then nothing is safe to remove.
   [ -z "$previous" ] || remove_old_images "$tag" "$previous"
-  if ! start_optional; then
+  start_optional || optional_up=no
+  # Only now, so a run cut off before this point is finished by the next one.
+  clear_state
+  if [ "$optional_up" = no ]; then
     say "now running $(short "$tag"), and the site is up, but not all of ${optional[*]} started. See above."
     give_up
   fi
@@ -511,8 +517,8 @@ go_back() {
 
 # Restoring loses data, so it is always left to the person.
 explain_restore() {
-  local run=docker
-  [ -z "${SUDO_USER:-}" ] || run='sudo docker'
+  local sudo=''
+  [ -z "${SUDO_USER:-}" ] || sudo='sudo '
   if [ -z "$now" ]; then
     say "$(short "$tag") did not start, and the database does not answer, so there is no telling whether it was changed."
   else
@@ -527,19 +533,19 @@ explain_restore() {
     say "The database from before this upgrade is saved as $dump. See docs/NAS.md, Restore the pre-migration dump."
     return
   fi
-  say "To go back to $(short "$previous") now, restore the copy of the database. This loses everything written since the upgrade started. Run these one at a time. The first only checks the copy: stop if it does not say ok."
+  say "To go back to $(short "$previous") now, restore the copy of the database. This loses everything written since $started (UTC), when the upgrade was first tried. Run these one at a time. The first only checks the copy: stop if it does not say ok."
   cat <<COMMANDS
 
   cd $PWD
-  $run compose run --rm --no-deps migrate sh -c 'pg_restore --list $dump >/dev/null && echo ok'
-  $run compose stop api
-  $run compose exec postgres dropdb -U lumavault --force lumavault
-  $run compose exec postgres createdb -U lumavault lumavault
-  $run compose run --rm --no-deps migrate sh -c 'pg_restore --no-owner --no-acl --exit-on-error --single-transaction --dbname="\$DATABASE_URL" $dump'
-  cp $WORK/compose.yaml.previous compose.yaml
-  sed -i 's/^LUMAVAULT_IMAGE_TAG=.*/LUMAVAULT_IMAGE_TAG=$previous/' .env
-  rm -f $WORK/state
-  $run compose up -d
+  ${sudo}docker compose run --rm --no-deps migrate sh -c 'pg_restore --list $dump >/dev/null && echo ok'
+  ${sudo}docker compose stop api
+  ${sudo}docker compose exec postgres dropdb -U lumavault --force lumavault
+  ${sudo}docker compose exec postgres createdb -U lumavault lumavault
+  ${sudo}docker compose run --rm --no-deps migrate sh -c 'pg_restore --no-owner --no-acl --exit-on-error --single-transaction --dbname="\$DATABASE_URL" $dump'
+  ${sudo}cp $WORK/compose.yaml.previous compose.yaml
+  ${sudo}sed -i 's/^LUMAVAULT_IMAGE_TAG=.*/LUMAVAULT_IMAGE_TAG=$previous/' .env
+  ${sudo}rm -f $WORK/state
+  ${sudo}docker compose up -d
 
 COMMANDS
 }
@@ -564,8 +570,8 @@ restart_stack() {
   say "taking the stack down"
   compose down || say "could not take everything down, going on"
   start_core || give_up
-  # Restarting after a fix in .env can be what finishes a failed upgrade.
-  [ "$(state target)" != "$(env_tag)" ] || clear_state
+  # The site serves again, so a failed upgrade is over and its database copy goes out of date.
+  clear_state
   start_optional || { say "the site is up, but not all of ${optional[*]} started. See above."; give_up; }
   say "done"
 }
@@ -684,6 +690,7 @@ upgrade() {
       # Named outright it is a mistake worth an error. Otherwise there is just nothing new.
       case $wanted in
         '' | main)
+          [ -z "$unfinished" ] || fail "the upgrade to $(short "$unfinished") did not finish. Run ./upgrade.sh without a version to finish it."
           say "$(short "$target") is the newest to install, and the stack is already past it. Nothing to do."
           exit 0
           ;;

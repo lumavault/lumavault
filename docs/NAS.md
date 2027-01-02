@@ -799,8 +799,8 @@ To move to a release that fixes the migration instead:
    docker compose exec postgres createdb -U lumavault lumavault
    ```
 
-4. Load the dump, swapping in its file name from the dumps folder. After a failed upgrade that is
-   `before-upgrade.dump`:
+4. Load the dump, swapping in its file name from the dumps folder. After a failed upgrade, use the
+   file `upgrade.sh` named:
 
    ```bash
    docker compose run --rm --no-deps migrate sh -c 'pg_restore --no-owner --no-acl --exit-on-error --single-transaction --dbname="$DATABASE_URL" /dumps/lumavault-2026-12-10T06-43-43Z.dump'
