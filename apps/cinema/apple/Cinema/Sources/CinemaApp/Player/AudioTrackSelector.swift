@@ -15,6 +15,8 @@ final class AudioTrackSelector {
     private var choices: [AudioChoice] = []
     private var titleKey = ""
     private var currentLanguage = ""
+    // The movie or episode currentLanguage belongs to.
+    private var target: PlaybackTarget?
     private nonisolated(unsafe) var changeObserver: NSObjectProtocol?
 
     deinit {
@@ -28,10 +30,10 @@ final class AudioTrackSelector {
     }
 
     // The language the stream should start in, before its audio options have loaded.
-    private func expectedLanguage(for stream: ActivePlaybackStream) -> String {
+    private func expectedLanguage(for stream: ActivePlaybackStream, titleChoice: String?) -> String {
         AudioSelection.expectedLanguage(
             recorded: stream.audioTracks,
-            titleChoice: preference.language(forTitle: stream.titleKey),
+            titleChoice: titleChoice,
             mainAudioLanguage: stream.mainAudioLanguage,
             originalLanguage: stream.originalLanguage
         )
@@ -40,8 +42,13 @@ final class AudioTrackSelector {
     // Selects the starting audio option and returns the language now playing.
     func applyPreferred(to item: AVPlayerItem, stream: ActivePlaybackStream) async -> String {
         reset()
+        let titleChoice = AudioSelection.titleChoice(
+            saved: preference.language(forTitle: stream.titleKey),
+            playing: target == stream.target ? currentLanguage : ""
+        )
+        target = stream.target
         titleKey = stream.titleKey
-        currentLanguage = expectedLanguage(for: stream)
+        currentLanguage = expectedLanguage(for: stream, titleChoice: titleChoice)
         guard let loaded = try? await item.asset.loadMediaSelectionGroup(for: .audible),
               !loaded.options.isEmpty else {
             return currentLanguage
@@ -53,7 +60,7 @@ final class AudioTrackSelector {
         )
         if let index = AudioSelection.preferredIndex(
             in: choices,
-            titleChoice: preference.language(forTitle: stream.titleKey),
+            titleChoice: titleChoice,
             mainAudioLanguage: stream.mainAudioLanguage,
             originalLanguage: stream.originalLanguage
         ) {

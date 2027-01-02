@@ -49,6 +49,12 @@ public struct AudioChoice: Equatable, Sendable {
 }
 
 public enum AudioSelection {
+    // The language to try first. A reload keeps the one that is playing (empty when nothing is), so
+    // a main audio changed since never switches it mid-title.
+    public static func titleChoice(saved: String?, playing: String) -> String? {
+        CinemaLanguage.base(playing).isEmpty ? saved : playing
+    }
+
     // The viewer's pick for this title, then its main audio, then the original language, then
     // English, then the option the file marks as default, then the first option.
     public static func preferredIndex(

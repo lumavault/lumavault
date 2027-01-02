@@ -60,6 +60,15 @@ struct AudioSelectionTests {
         #expect(start(["hi", "te"], main: "") == "te")
     }
 
+    @Test func aReloadKeepsThePlayingLanguage() {
+        #expect(AudioSelection.titleChoice(saved: nil, playing: "te") == "te")
+        #expect(AudioSelection.titleChoice(saved: "hi", playing: "te") == "te")
+        // Nothing playing yet, or an untagged track: the saved pick stands.
+        #expect(AudioSelection.titleChoice(saved: "hi", playing: "") == "hi")
+        #expect(AudioSelection.titleChoice(saved: "hi", playing: "und") == "hi")
+        #expect(AudioSelection.titleChoice(saved: nil, playing: "") == nil)
+    }
+
     @Test func borrowsRecordedMetadataForUntaggedOptions() {
         let recorded = [track(language: "ja", isDefault: false), track(language: "en", isDefault: true)]
         let choices = AudioSelection.choices(playerLanguages: ["", "en"], recorded: recorded)
