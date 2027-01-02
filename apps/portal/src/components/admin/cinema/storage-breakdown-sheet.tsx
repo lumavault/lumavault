@@ -4,6 +4,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   CinemaSourcesService,
+  StoredAudioKind,
   VideoCodec,
   type StoredAudio,
   type StoredObject,
@@ -55,6 +56,11 @@ const CHANNEL_LABELS: Record<number, string> = {
   8: '7.1',
 }
 
+const FALLBACK_LABELS: Partial<Record<StoredAudioKind, string>> = {
+  [StoredAudioKind.AAC_FALLBACK]: 'AAC fallback',
+  [StoredAudioKind.STEREO_FALLBACK]: 'Stereo fallback',
+}
+
 type SectionTitle = 'Video' | 'Audio' | 'Subtitles'
 
 const SECTIONS: readonly SectionTitle[] = ['Video', 'Audio', 'Subtitles']
@@ -99,10 +105,12 @@ function breakdownRow({ object }: StoredObject): BreakdownRow {
   switch (object.case) {
     case 'video':
       return { section: 'Video', label: videoLabel(object.value) }
-    case 'audio':
-      return object.value.isAacFallback
-        ? { section: 'Audio', label: 'AAC fallback', nested: true }
+    case 'audio': {
+      const fallback = FALLBACK_LABELS[object.value.kind]
+      return fallback
+        ? { section: 'Audio', label: fallback, nested: true }
         : { section: 'Audio', label: audioLabel(object.value) }
+    }
     case 'subtitle': {
       const name = trackName(object.value) || 'Unknown language'
       return {

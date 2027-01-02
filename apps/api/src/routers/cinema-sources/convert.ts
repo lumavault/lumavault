@@ -23,6 +23,7 @@ import {
   RequestStatus,
   SavingPhase,
   SourceTransport,
+  StoredAudioKind,
   ToneMap,
   VideoCodec,
   VideoRange,
@@ -1014,6 +1015,7 @@ function storedObjectToWire(
     variant,
     audio,
     isAacFallback,
+    isStereoFallback,
     subtitle,
     layout,
   }: Omit<StoredMediaFileObject, 'sizeBytes'>,
@@ -1039,7 +1041,11 @@ function storedObjectToWire(
         label: audio.label,
         codec: audio.codec,
         channels: audio.channels,
-        isAacFallback,
+        kind: isStereoFallback
+          ? StoredAudioKind.STEREO_FALLBACK
+          : isAacFallback
+            ? StoredAudioKind.AAC_FALLBACK
+            : StoredAudioKind.TRACK,
       },
     }
   }
