@@ -503,7 +503,7 @@ export const cinemaVideoVariants = cinemaSchema.table(
 
 // Object layouts
 
-// The parsed layout of one stored fMP4 (video variant, audio track or AAC fallback), saved once
+// The parsed layout of one stored fMP4 (video variant, audio track or fallback), saved once
 // because objects never change, so playlists build without Gateway reads. Codec is the
 // RFC 6381 string; picture size and video range are null for audio.
 export const cinemaObjectLayouts = cinemaSchema.table('object_layouts', {
