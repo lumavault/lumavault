@@ -68,6 +68,10 @@ export const FINISH_RETRY_CODES: ReadonlySet<Code> = new Set([
   Code.ResourceExhausted,
 ])
 
+// Leading bytes read to check a stereo fallback's codec and channels. The header of an audio
+// object is under 1 KiB, plus any tags copied from its source.
+export const STEREO_FALLBACK_HEAD_BYTES = 64 * 1024
+
 // The viewer stats stream rereads its jobs and their places in line once its copy is this old,
 // so with the 1 second push a change reaches the viewer within 5 seconds.
 export const REQUEST_STATS_REFRESH_MS = 4_000

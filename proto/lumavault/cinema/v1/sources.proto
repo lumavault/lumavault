@@ -166,7 +166,8 @@ service CinemaSourcesService {
   rpc SetQualityPresets(SetQualityPresetsRequest) returns (SetQualityPresetsResponse);
 
   // Downloader. Accepts any Super-Admin session or API key. Every call after a claim names
-  // the job and its lease token; a stale token means the downloader must stop that job.
+  // the job and its lease token; a stale token means the downloader must stop that job. The
+  // stereo fallback calls at the end have no job.
 
   // Claims the highest-priority queued job with a lease and returns the candidate to try, or
   // for a Play now job the candidates to race. A Download job waits while another job is
@@ -235,6 +236,30 @@ service CinemaSourcesService {
   // Returns the quality copies to make from the leased job's converted video, in the order to
   // make them, from what the downloader probed. Empty when the video gets no copies.
   rpc PlanCopies(PlanCopiesRequest) returns (PlanCopiesResponse);
+
+  // Stereo fallbacks. Any stored surround track can need one, so this work has no job and no
+  // lease: the calls name the audio track, whose ID goes away when its file is removed or
+  // replaced. A track waits for a fallback when it has more than two channels and a stored
+  // object, and neither a fallback nor a mark that none can be made.
+
+  // Returns the waiting tracks of one file, the most recently added file first. Returns no
+  // tracks when none waits. Nothing is held: the same tracks come back until each has a
+  // fallback or a mark.
+  rpc ClaimStereoFallback(ClaimStereoFallbackRequest) returns (ClaimStereoFallbackResponse);
+
+  // Returns a Gateway upload ticket for one finished stereo fallback. Fails with
+  // FailedPrecondition when the track is gone or no longer waits, and with ResourceExhausted
+  // when the fallback does not fit in the library or would make eviction start.
+  rpc PrepareStereoFallbackUpload(PrepareStereoFallbackUploadRequest) returns (PrepareStereoFallbackUploadResponse);
+
+  // Attaches an uploaded stereo fallback to its track. Fails with FailedPrecondition when the
+  // track is gone or no longer waits, and then deletes the upload. A repeat with the same
+  // object succeeds.
+  rpc AddStereoFallback(AddStereoFallbackRequest) returns (AddStereoFallbackResponse);
+
+  // Marks a waiting track as one no stereo fallback can be made for, so it is not handed out
+  // again. Does nothing when the track is gone or no longer waits.
+  rpc SkipStereoFallback(SkipStereoFallbackRequest) returns (SkipStereoFallbackResponse);
 }
 
 // A movie or episode identified by its catalog IDs, as SearchCatalog returns them.
@@ -1808,3 +1833,49 @@ message SkipCopyRequest {
 }
 
 message SkipCopyResponse {}
+
+message ClaimStereoFallbackRequest {}
+
+message ClaimStereoFallbackResponse {
+  // All from one file, default tracks first, then in stream order.
+  repeated StereoFallbackTrack tracks = 1;
+}
+
+// A stored surround track that waits for a stereo fallback.
+message StereoFallbackTrack {
+  string audio_track_id = 1;
+  // Object ID of the track as stored, an audio-only fragmented MP4. Never its AAC fallback.
+  string object_id = 2;
+  // Storage ticket that reads the object on the Gateway, for 6 hours.
+  string read_ticket = 3;
+}
+
+message PrepareStereoFallbackUploadRequest {
+  string audio_track_id = 1;
+  uint64 size_bytes = 2;
+  // Lowercase hex SHA-256 of the one manifest the ticket may commit, computed the same way as
+  // IamService PrepareUpload's manifest_hash. Required.
+  string manifest_hash = 3;
+}
+
+message PrepareStereoFallbackUploadResponse {
+  // Storage ticket for HasChunks, chunk uploads, and CommitObject on the Gateway.
+  string upload_ticket = 1;
+}
+
+message AddStereoFallbackRequest {
+  string audio_track_id = 1;
+  // Object ID of the fallback, an audio-only fragmented MP4 with two-channel AAC-LC, from
+  // StorageService.CommitObject.
+  string object_id = 2;
+}
+
+message AddStereoFallbackResponse {}
+
+message SkipStereoFallbackRequest {
+  string audio_track_id = 1;
+  // The last error, for the log.
+  string error = 2;
+}
+
+message SkipStereoFallbackResponse {}

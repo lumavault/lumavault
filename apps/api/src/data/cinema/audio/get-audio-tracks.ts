@@ -29,6 +29,19 @@ export async function listAudioTracksByMediaFileId(
     .catch(noRowsOnBadUuid)
 }
 
+/** One audio track, or null when missing. */
+export async function getAudioTrackById(
+  db: DbOrTx,
+  audioTrackId: string,
+): Promise<AudioTrackRow | null> {
+  const [row] = await db
+    .select()
+    .from(cinemaAudioTracks)
+    .where(eq(cinemaAudioTracks.id, uuid(audioTrackId)))
+    .catch(noRowsOnBadUuid)
+  return row ?? null
+}
+
 /** The audio tracks of the given media files, by media file ID. Files without any are left out. */
 export async function getAudioTracksByMediaFileIds(
   db: DbOrTx,

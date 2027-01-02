@@ -54,6 +54,7 @@ const DEC3_EXTENSION_RESERVED_BITS = 7
 // MPEG-4 object type indications in esds.
 const OTI_MPEG4_AUDIO = 0x40
 const OTI_MP3 = new Set([0x69, 0x6b])
+const AAC_LC_OBJECT_TYPE = 2
 // Apple's HLS spec names MP3 with this audio object type.
 const MP3_AUDIO_OBJECT_TYPE = 34
 
@@ -168,7 +169,10 @@ function readDescriptor(
   return { tag, size, start: cursor }
 }
 
-function mp4aCodec(esds: Uint8Array): string | null {
+// An esds body's object type indication and the AudioSpecificConfig after it, when it has one.
+function decoderConfig(
+  esds: Uint8Array,
+): { oti: number; specific: Uint8Array | null } | null {
   // FullBox version and flags come first.
   const es = readDescriptor(esds, 4)
   if (!es || es.tag !== 0x03) return null
@@ -179,18 +183,40 @@ function mp4aCodec(esds: Uint8Array): string | null {
   if (flags & 0x20) cursor += 2
   const config = readDescriptor(esds, cursor)
   if (!config || config.tag !== 0x04) return null
-  const oti = esds[config.start] ?? 0
+  const specific = readDescriptor(esds, config.start + 13)
+  return {
+    oti: esds[config.start] ?? 0,
+    specific: specific?.tag === 0x05 ? esds.subarray(specific.start) : null,
+  }
+}
+
+function mp4aCodec(esds: Uint8Array): string | null {
+  const config = decoderConfig(esds)
+  if (!config) return null
+  const { oti, specific } = config
   if (OTI_MP3.has(oti)) return `mp4a.40.${MP3_AUDIO_OBJECT_TYPE}`
   if (oti !== OTI_MPEG4_AUDIO) return `mp4a.${hex2(oti)}`
-  const specific = readDescriptor(esds, config.start + 13)
-  if (!specific || specific.tag !== 0x05) return 'mp4a.40.2'
-  const first = esds[specific.start] ?? 0
+  if (!specific) return 'mp4a.40.2'
+  const first = specific[0] ?? 0
   let objectType = first >> 3
   if (objectType === 31) {
-    const second = esds[specific.start + 1] ?? 0
+    const second = specific[1] ?? 0
     objectType = 32 + (((first & 0x07) << 3) | (second >> 5))
   }
   return `mp4a.40.${objectType}`
+}
+
+/**
+ * Whether a whole mp4a sample entry box holds two-channel AAC-LC. Read from the decoder config,
+ * since the entry's own channel count can say 2 for any layout.
+ */
+export function isStereoAacEntry(entry: Uint8Array): boolean {
+  const esds = audioEntryBoxes(entry).find((box) => box.type === 'esds')
+  const config = esds ? decoderConfig(esds.body) : null
+  if (config?.oti !== OTI_MPEG4_AUDIO || !config.specific) return false
+  const [first = 0, second = 0] = config.specific
+  // 5 bits of object type, 4 of sample rate index, 4 of channel configuration.
+  return first >> 3 === AAC_LC_OBJECT_TYPE && ((second >> 3) & 0x0f) === 2
 }
 
 function colourRange(boxes: ChildBox[]): VideoRangeValue | null {
@@ -270,11 +296,16 @@ function eac3Atmos(dec3: Uint8Array): boolean {
   return read(1) === 1
 }
 
-function describeAudio(type: string, entry: Uint8Array): SampleEntryInfo {
+// The config boxes after an audio sample entry's own fields, whose size depends on its version.
+function audioEntryBoxes(entry: Uint8Array): ChildBox[] {
   const version = entry.byteLength >= 18 ? view(entry).getUint16(16, false) : 0
   const fields =
     AUDIO_ENTRY_FIELDS_BYTES[version] ?? AUDIO_ENTRY_FIELDS_BYTES[0]!
-  const children = childBoxes(entry, SAMPLE_ENTRY_HEADER_BYTES + fields)
+  return childBoxes(entry, SAMPLE_ENTRY_HEADER_BYTES + fields)
+}
+
+function describeAudio(type: string, entry: Uint8Array): SampleEntryInfo {
+  const children = audioEntryBoxes(entry)
   let codec: string | null = type
   let atmos = false
   if (type === 'mp4a') {

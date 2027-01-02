@@ -10,6 +10,12 @@ export interface StoredAudioTrack {
   track: AudioTrackRow
 }
 
+/** A stored surround track that waits for a stereo fallback, with the object it is stored as. */
+export interface WaitingAudioTrack {
+  id: string
+  objectId: string
+}
+
 /** What it takes to record an audio track belonging to a media file. */
 export type NewAudioTrack = Pick<
   typeof cinemaAudioTracks.$inferInsert,

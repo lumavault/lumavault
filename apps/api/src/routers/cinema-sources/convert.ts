@@ -952,6 +952,14 @@ export function copyNotPendingError(): ConnectError {
   )
 }
 
+/** The stereo fallback calls' error for a track that is gone, has a fallback or can get none. */
+export function stereoFallbackNotWaitingError(): ConnectError {
+  return new ConnectError(
+    'the audio track is gone or does not wait for a stereo fallback',
+    Code.FailedPrecondition,
+  )
+}
+
 /** The shared Cinema library's cap and usage as a LibraryStorage message. */
 export function libraryStorageToWire(
   storage: LibraryStorage,

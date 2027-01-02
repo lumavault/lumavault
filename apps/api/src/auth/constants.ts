@@ -82,6 +82,19 @@ export const RPC_PERMISSIONS: readonly (readonly [DescMethod, Permissions])[] =
     [CinemaSourcesService.method.addCopy, { downloadJob: ['finish'] }],
     [CinemaSourcesService.method.skipCopy, { downloadJob: ['fail'] }],
     [
+      CinemaSourcesService.method.claimStereoFallback,
+      { downloadJob: ['claim'] },
+    ],
+    [
+      CinemaSourcesService.method.prepareStereoFallbackUpload,
+      { downloadJob: ['upload'] },
+    ],
+    [
+      CinemaSourcesService.method.addStereoFallback,
+      { downloadJob: ['finish'] },
+    ],
+    [CinemaSourcesService.method.skipStereoFallback, { downloadJob: ['fail'] }],
+    [
       CinemaSourcesService.method.releaseDownloadJob,
       { downloadJob: ['release'] },
     ],
