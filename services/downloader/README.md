@@ -12,6 +12,12 @@ After conversion the downloader probes the file and reports its height, video co
 
 An upgrade job carries the stored copy's preset and duration. The downloader fails the candidate before uploading when the new copy is not a higher preset, or when its duration differs by more than the smaller of 2% and 2 minutes, so the next candidate is tried. A stored duration of 0 skips the duration check.
 
+## Stereo fallbacks for stored tracks
+
+Some players cannot play surround sound, so each stored surround track gets a stereo AAC copy beside it. When the downloader has no job and no quality copy to make, it asks the API for tracks that have none, newest file first. It reads one track from the Gateway, mixes it down to stereo, and uploads the result. An hour of 5.1 audio takes about a minute on an Apple Silicon Mac.
+
+A claimed job stops this work at once, and the track in hand starts over later. A track that cannot be decoded is given up after 3 tries, and one that cannot be read after 10, which takes about an hour. An outage, a full library or a full scratch disk never counts as a try. Giving up is permanent.
+
 ## How the VPN is enforced
 
 - The downloader shares gluetun's network, so it has no route of its own.

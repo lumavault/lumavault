@@ -25,6 +25,8 @@ interface PlayableMovie {
   readonly audio: ReadonlyArray<{
     readonly language: string
     readonly hertz: number
+    /** A 5.1 track with its tone in the centre speaker, where a film's dialogue is. */
+    readonly surround?: boolean
   }>
   readonly originalLanguage?: string
   readonly mainAudioLanguage?: string
@@ -51,6 +53,16 @@ const MAIN_AUDIO: PlayableMovie = {
   ],
   originalLanguage: 'te',
   mainAudioLanguage: 'hi',
+}
+
+const SURROUND: PlayableMovie = {
+  tmdbId: 990_100_003,
+  title: 'Seed Surround',
+  videos: [{ size: '1280x720', hue: 180 }],
+  audio: [
+    { language: 'en', hertz: 440, surround: true },
+    { language: 'hi', hertz: 660 },
+  ],
 }
 
 const SECONDS = 180
@@ -80,11 +92,17 @@ async function makeVideo(
   ])
 }
 
-async function makeAudio(path: string, hertz: number): Promise<void> {
+async function makeAudio(
+  path: string,
+  { hertz, surround }: PlayableMovie['audio'][number],
+): Promise<void> {
+  const codec = surround
+    ? ['-af', 'pan=5.1|FC=c0', '-c:a', 'eac3', '-b:a', '640k']
+    : ['-c:a', 'aac', '-ac', '2']
   await ffmpeg([
     ...['-f', 'lavfi', '-i', `sine=frequency=${hertz}`, '-t', String(SECONDS)],
-    ...['-c:a', 'aac', '-ac', '2', '-frag_duration', '2000000'],
-    ...['-movflags', '+empty_moov+default_base_moof', path],
+    ...[...codec, '-frag_duration', '2000000'],
+    ...['-movflags', '+delay_moov+default_base_moof', path],
   ])
 }
 
@@ -121,7 +139,7 @@ async function addPlayableMovie(
     )
     await Promise.all([
       ...movie.videos.map((video, i) => makeVideo(videoPaths[i]!, video)),
-      ...movie.audio.map(({ hertz }, i) => makeAudio(audioPaths[i]!, hertz)),
+      ...movie.audio.map((track, i) => makeAudio(audioPaths[i]!, track)),
     ])
 
     const gateway = new LumaVaultClient({
@@ -177,12 +195,20 @@ async function addPlayableMovie(
         [fileId, id, rank],
       )
     }
-    for (const [index, { language }] of movie.audio.entries()) {
+    for (const [index, { language, surround }] of movie.audio.entries()) {
       await db.query(
         `insert into cinema.audio_tracks
            (media_file_id, stream_index, language, label, codec, channels, is_default, object_id)
-         values ($1, $2, $3, '', 'aac', 2, $4, $5)`,
-        [fileId, index + 1, language, index === 0, audio[index]!.id],
+         values ($1, $2, $3, '', $4, $5, $6, $7)`,
+        [
+          fileId,
+          index + 1,
+          language,
+          surround ? 'eac3' : 'aac',
+          surround ? 6 : 2,
+          index === 0,
+          audio[index]!.id,
+        ],
       )
     }
     await db.query('commit')
@@ -204,4 +230,12 @@ export function cinemaPlayable(ctx: SeedContext): Promise<void> {
  */
 export function cinemaMainAudio(ctx: SeedContext): Promise<void> {
   return addPlayableMovie(ctx, MAIN_AUDIO)
+}
+
+/**
+ * One movie with an English 5.1 track that has no stereo fallback yet, and a Hindi stereo track
+ * that needs none. A running downloader makes the fallback.
+ */
+export function cinemaSurround(ctx: SeedContext): Promise<void> {
+  return addPlayableMovie(ctx, SURROUND)
 }

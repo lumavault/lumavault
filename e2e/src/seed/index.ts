@@ -3,7 +3,11 @@ import { cinemaCopies } from './cinema-copies'
 import { cinemaCopyQueue } from './cinema-copy-queue'
 import { cinemaJobClasses } from './cinema-job-classes'
 import { cinemaMissingLanguage } from './cinema-missing-language'
-import { cinemaMainAudio, cinemaPlayable } from './cinema-playable'
+import {
+  cinemaMainAudio,
+  cinemaPlayable,
+  cinemaSurround,
+} from './cinema-playable'
 import type { SeedScenario } from './context'
 import { householdMember } from './household-member'
 
@@ -23,6 +27,7 @@ export const scenarios = {
   'cinema-main-audio': cinemaMainAudio,
   'cinema-missing-language': cinemaMissingLanguage,
   'cinema-playable': cinemaPlayable,
+  'cinema-surround': cinemaSurround,
   'household-member': householdMember,
 } as const satisfies Record<string, SeedScenario>
 

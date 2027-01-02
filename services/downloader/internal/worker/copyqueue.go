@@ -317,6 +317,13 @@ func (q *copyQueue) waitUntil(ctx context.Context, ok func() bool) error {
 	return context.Cause(ctx)
 }
 
+// busy reports whether any title has copies to make or add, or an open job that waits for its copies.
+func (q *copyQueue) busy() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.ContainsFunc(q.entries, func(e *copyEntry) bool { return e.ready || e.lease != nil })
+}
+
 // setState records what e does now, outside an encode.
 func (q *copyQueue) setState(e *copyEntry, s copyState) {
 	q.mu.Lock()
