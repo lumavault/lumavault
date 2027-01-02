@@ -754,13 +754,13 @@ Each run is saved in `.upgrade/logs`, the newest 10.
 - If the new version does not start and the database was not changed, the old version comes back by
   itself. The output shows the logs of the container that failed.
 - If the database was changed, the script stops there, because the old version may not work with
-  the changed database. It prints the commands that go back by restoring the copy. They lose
-  everything written since the upgrade started, so it never runs them for you. Otherwise, wait for
-  a release that fixes the problem and run `./upgrade.sh` then.
+  the changed database. It prints the commands that go back by restoring the copy from before the
+  upgrade. They lose everything written since the upgrade started, so it never runs them for you.
+  Otherwise, wait for a release that fixes the problem and run `./upgrade.sh` then.
 - If the upgrade was cut off, for example by a power cut, run `./upgrade.sh` again. It finishes
   what it started.
-- If only the VPN, the downloader or the home-network services fail to start, the new version
-  stays, because the site works without them.
+- If only the VPN, the downloader, the home-network services, the monitor or the nightly backup
+  fail to start, the new version stays, because the site works without them.
 
 Do not edit `LUMAVAULT_IMAGE_TAG` in `.env` to upgrade. Changing it by hand skips every check above.
 
@@ -771,7 +771,8 @@ dumps folder, named by the time it was taken, such as `lumavault-2026-12-10T06-4
 `docker compose logs migrate` shows which file it wrote, or that nothing needed changing.
 
 If a migration fails, the API stays down. `docker compose logs migrate` says what failed and which
-dump holds the database as it was before.
+dump holds the database as it was before. `migrate` keeps the newest 5 dumps. `upgrade.sh` keeps the
+one from before a failed upgrade as `before-upgrade.dump`, so trying again cannot push it out.
 
 ### Restore the pre-migration dump
 
@@ -798,7 +799,8 @@ To move to a release that fixes the migration instead:
    docker compose exec postgres createdb -U lumavault lumavault
    ```
 
-4. Load the dump, swapping in its file name from the dumps folder:
+4. Load the dump, swapping in its file name from the dumps folder. After a failed upgrade that is
+   `before-upgrade.dump`:
 
    ```bash
    docker compose run --rm --no-deps migrate sh -c 'pg_restore --no-owner --no-acl --exit-on-error --single-transaction --dbname="$DATABASE_URL" /dumps/lumavault-2026-12-10T06-43-43Z.dump'

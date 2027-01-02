@@ -20,7 +20,6 @@ IMAGES=(gateway api web downloader)
 # Logs, the lock, and what the next run needs to finish an upgrade.
 WORK=.upgrade
 LOGS_KEPT=10
-PULL_ATTEMPTS=3
 # Unpacked, the four images take about 2 GB.
 IMAGE_SPACE_KB=$((4 * 1024 * 1024))
 # A new start gets three minutes to become healthy, but a container that stays down for 45
@@ -28,6 +27,8 @@ IMAGE_SPACE_KB=$((4 * 1024 * 1024))
 POLL_SECONDS=5
 HEALTH_POLLS=36
 DOWN_POLLS=9
+# How often to ask a database that does not answer whether it was changed.
+DATABASE_POLLS=12
 
 usage() {
   cat <<'HELP'
@@ -115,10 +116,10 @@ state() {
   [ ! -f "$WORK/state" ] || sed -n "s/^$1=//p" "$WORK/state"
 }
 
-# Takes the target, the version before it, the migrations applied before it, and the database copy
-# from before the first attempt.
+# started is when the first attempt began, migrations is what was applied before it, and dump is
+# the database copy from before it.
 write_state() {
-  printf 'target=%s\nprevious=%s\nmigrations=%s\ndump=%s\n' "$@" >"$WORK/state.new"
+  printf '%s\n' "target=$tag" "previous=$previous" "started=$started" "migrations=$before" "dump=$dump" >"$WORK/state.new"
   mv -f "$WORK/state.new" "$WORK/state"
 }
 
@@ -266,7 +267,8 @@ compare() {
 
 # --- Services and their health ---
 
-# Reads the services compose starts: core ones, and optional ones that a profile turned on.
+# Reads the services compose starts. The site works without the optional ones: those a profile
+# turned on, the monitor and the nightly backup.
 read_services() {
   compose config --format json >"$WORK/config.json" || return 1
   core=() optional=() one_shot=()
@@ -277,7 +279,7 @@ read_services() {
       one-shot) core+=("$service") one_shot+=("$service") ;;
       *) core+=("$service") ;;
     esac
-  done < <(jq -r '.services | to_entries[] | "\(.key) \(if (.value.profiles // []) != [] then "optional" elif .value.restart == "no" then "one-shot" else "core" end)"' "$WORK/config.json")
+  done < <(jq -r '.services | to_entries[] | "\(.key) \(if (.value.profiles // []) != [] or (.key | IN("backup", "gatus")) then "optional" elif .value.restart == "no" then "one-shot" else "core" end)"' "$WORK/config.json")
   rm -f "$WORK/config.json"
 }
 
@@ -333,7 +335,7 @@ start_core() {
   wait_healthy "${core[@]}"
 }
 
-# The site works without the optional services, so trouble here never undoes an upgrade.
+# Trouble here never undoes an upgrade.
 start_optional() {
   [ "${#optional[@]}" -gt 0 ] || return 0
   say "starting ${optional[*]}"
@@ -363,12 +365,27 @@ run_background() {
   local kind=$1 tag=$2
   [ "$kind" = upgrade_stack ] || name=restart
   echo $$ >"$WORK/lock"
-  trap 'echo $? >"$WORK/exit"; rm -f "$WORK/lock"' EXIT
+  explained=no
+  trap 'end_background $?' EXIT
   find_docker
   case $kind in
     upgrade_stack) upgrade_stack "$tag" ;;
     restart_stack) restart_stack ;;
   esac
+}
+
+# Without this, an error nobody planned for, such as a full disk, would leave the site down with
+# only bash's own message.
+end_background() {
+  [ "$1" = 0 ] || [ "$explained" = yes ] || say "stopped unexpectedly, and the site may be down. Fix the error above and run ./$name.sh again."
+  echo "$1" >"$WORK/exit"
+  rm -f "$WORK/lock"
+}
+
+# Ends a second half that has already said what went wrong.
+give_up() {
+  explained=yes
+  exit 1
 }
 
 # Starts a second half and shows its log until it ends.
@@ -386,7 +403,8 @@ hand_over() {
     [ "$ended" = no ] || break
     sleep 1
   done
-  exit "$(cat "$WORK/exit" 2>/dev/null || echo 1)"
+  [ -f "$WORK/exit" ] || fail "was killed before it finished, and the site may be down. Run ./$name.sh again."
+  exit "$(cat "$WORK/exit")"
 }
 
 # Counts the migrations each schema has applied. Each schema's migrations commit together with
@@ -398,88 +416,129 @@ applied_migrations() {
     from information_schema.tables where table_name = '__drizzle_migrations'" 2>/dev/null || true
 }
 
+# Finds the database copy the first attempt made, the only one sure to hold the database as it was,
+# and gives it a second name. migrate keeps just the newest 5 copies, so retries would delete it.
+# Runs in the migrate image, since only its user can open the dumps folder.
+keep_first_dump() {
+  [ -z "$dump" ] || return 0
+  # shellcheck disable=SC2016
+  dump=$(compose run --rm -T --no-deps migrate sh -c '
+    for copy in /dumps/lumavault-*.dump; do
+      # The names hold the time, so the first at or after the start is the one.
+      [ "$(printf "%s\n" "$1" "${copy##*/}" | sort | head -n 1)" = "$1" ] && [ -e "$copy" ] || continue
+      ln -f "$copy" /dumps/before-upgrade.dump && echo /dumps/before-upgrade.dump || echo "$copy"
+      exit
+    done' sh "lumavault-$started.dump" 2>/dev/null) || dump=
+  write_state
+}
+
 upgrade_stack() {
-  local tag=$1 current previous before dump
+  local tag=$1 current previous started before dump now='' try
   current=$(env_tag)
   previous=$(state previous)
+  started=$(state started)
   before=$(state migrations)
   dump=$(state dump)
   if [ ! -f "$WORK/state" ]; then
     # Already switched without a state file means an older script left this, so the version
     # before it is not known.
     [ "$current" = "$tag" ] || previous=$current
+    started=$(date -u +%Y-%m-%dT%H-%M-%SZ)
     cp compose.yaml "$WORK/compose.yaml.previous"
+    write_state
+  else
+    keep_first_dump
   fi
-  write_state "$tag" "$previous" "$before" "$dump"
 
   read_services
   stop_downloader || say "could not stop the downloader, going on"
   say "stopping the API so nothing writes while the database is copied and upgraded"
-  compose stop api || say "could not stop the API, going on"
+  if ! compose stop api; then
+    say "could not stop the API, so nothing was switched. Run ./upgrade.sh again."
+    start_optional || true
+    give_up
+  fi
   if [ -n "$previous" ] && [ "$current" = "$previous" ]; then
     before=$(applied_migrations)
-    write_state "$tag" "$previous" "$before" "$dump"
+    [ -n "$before" ] || say "could not read the database, so this will not go back by itself if the new version fails"
   fi
+  write_state
   replace_file "$WORK/staged/compose.yaml" compose.yaml
   set_env_tag "$tag"
 
   if ! start_core; then
-    if [ -n "$previous" ] && [ -n "$before" ] && [ "$(applied_migrations)" = "$before" ]; then
-      go_back "$tag" "$previous"
+    # One service can fail while the migration still runs. Stopping it makes the answer final.
+    compose stop migrate || true
+    for ((try = 0; try < DATABASE_POLLS; try++)); do
+      now=$(applied_migrations)
+      [ -z "$now" ] || break
+      sleep "$POLL_SECONDS"
+    done
+    if [ -n "$previous" ] && [ -n "$before" ] && [ "$now" = "$before" ]; then
+      go_back
     else
-      # A second attempt makes a second copy, of a database the first may have changed already.
-      [ -n "$dump" ] || dump=$(compose --ansi never logs --no-log-prefix migrate 2>/dev/null | grep -o '/dumps/lumavault-[0-9TZ-]*\.dump' | tail -n 1) || true
-      write_state "$tag" "$previous" "$before" "$dump"
-      explain_restore "$tag" "$previous" "$dump"
+      keep_first_dump
+      explain_restore
     fi
-    exit 1
+    give_up
   fi
   compose --ansi never logs --no-log-prefix --tail 2 migrate || true
+  [ "$dump" != /dumps/before-upgrade.dump ] ||
+    compose run --rm -T --no-deps migrate rm -f "$dump" || true
   clear_state
   replace_scripts "$WORK/staged" "$tag"
-  remove_old_images "$tag" "$previous"
+  # Not known after finishing what an older script left, and then nothing is safe to remove.
+  [ -z "$previous" ] || remove_old_images "$tag" "$previous"
   if ! start_optional; then
-    say "now running $(short "$tag"), and the site is up, but ${optional[*]} did not all start. See above."
-    exit 1
+    say "now running $(short "$tag"), and the site is up, but not all of ${optional[*]} started. See above."
+    give_up
   fi
   say "now running $(short "$tag")"
 }
 
 go_back() {
-  say "$(short "$1") did not start. The database was not changed, so going back to $(short "$2")"
+  say "$(short "$tag") did not start. The database was not changed, so going back to $(short "$previous")"
   replace_file "$WORK/compose.yaml.previous" compose.yaml
-  set_env_tag "$2"
+  set_env_tag "$previous"
   if start_core; then
     clear_state
-    start_optional || say "${optional[*]} did not all start. See above."
-    say "back on $(short "$2"). The upgrade to $(short "$1") failed, and the reason is above."
+    start_optional || say "not all of ${optional[*]} started. See above."
+    say "back on $(short "$previous"). The upgrade to $(short "$tag") failed, and the reason is above."
   else
-    say "$(short "$2") did not start either, so the site is down. Fix what the logs above say, then run ./upgrade.sh again."
+    say "$(short "$previous") did not start either, so the site is down. Fix what the logs above say, then run ./upgrade.sh again."
   fi
 }
 
 # Restoring loses data, so it is always left to the person.
 explain_restore() {
-  say "$(short "$1") did not start, and the database may have been changed, so the old version cannot simply be started again."
-  say "If the logs above show something you can fix, fix it and run ./upgrade.sh again."
-  say "Otherwise wait for a release that fixes it, and run ./upgrade.sh then."
-  if [ -z "$2" ]; then
-    say "To restore the database instead, see docs/NAS.md, Restore the pre-migration dump."
-    return
-  fi
-  say "To go back to $(short "$2") now, restore the copy of the database. This loses everything written since the upgrade started. Run these one at a time:"
   local run=docker
   [ -z "${SUDO_USER:-}" ] || run='sudo docker'
+  if [ -z "$now" ]; then
+    say "$(short "$tag") did not start, and the database does not answer, so there is no telling whether it was changed."
+  else
+    say "$(short "$tag") did not start, and the database may have been changed, so the old version cannot simply be started again."
+  fi
+  say "If the logs above show something you can fix, fix it and run ./upgrade.sh again. Otherwise wait for a release that fixes it, and run ./upgrade.sh then."
+  if [ -z "$dump" ]; then
+    say "No copy of the database from this upgrade was found, so do not restore an older one."
+    return
+  fi
+  if [ -z "$previous" ]; then
+    say "The database from before this upgrade is saved as $dump. See docs/NAS.md, Restore the pre-migration dump."
+    return
+  fi
+  say "To go back to $(short "$previous") now, restore the copy of the database. This loses everything written since the upgrade started. Run these one at a time. The first only checks the copy: stop if it does not say ok."
   cat <<COMMANDS
 
   cd $PWD
+  $run compose run --rm --no-deps migrate sh -c 'pg_restore --list $dump >/dev/null && echo ok'
   $run compose stop api
   $run compose exec postgres dropdb -U lumavault --force lumavault
   $run compose exec postgres createdb -U lumavault lumavault
-  $run compose run --rm --no-deps migrate sh -c 'pg_restore --no-owner --no-acl --exit-on-error --single-transaction --dbname="\$DATABASE_URL" ${3:-/dumps/<the newest file in the dumps folder>}'
+  $run compose run --rm --no-deps migrate sh -c 'pg_restore --no-owner --no-acl --exit-on-error --single-transaction --dbname="\$DATABASE_URL" $dump'
   cp $WORK/compose.yaml.previous compose.yaml
-  sed -i 's/^LUMAVAULT_IMAGE_TAG=.*/LUMAVAULT_IMAGE_TAG=$2/' .env
-  rm $WORK/state
+  sed -i 's/^LUMAVAULT_IMAGE_TAG=.*/LUMAVAULT_IMAGE_TAG=$previous/' .env
+  rm -f $WORK/state
   $run compose up -d
 
 COMMANDS
@@ -503,9 +562,11 @@ restart_stack() {
   read_services
   stop_downloader || say "could not stop the downloader, going on"
   say "taking the stack down"
-  compose down
-  start_core || exit 1
-  start_optional || { say "the site is up, but ${optional[*]} did not all start. See above."; exit 1; }
+  compose down || say "could not take everything down, going on"
+  start_core || give_up
+  # Restarting after a fix in .env can be what finishes a failed upgrade.
+  [ "$(state target)" != "$(env_tag)" ] || clear_state
+  start_optional || { say "the site is up, but not all of ${optional[*]} started. See above."; give_up; }
   say "done"
 }
 
@@ -545,11 +606,11 @@ new_settings() {
   comm -23 <(sed -n "$names" "$tmp/.env.example" | sort -u) <(sed -n "$names" .env | sort -u)
 }
 
-# Succeeds when the containers really run the version in .env.
+# Succeeds when healthy containers really run the version in .env.
 stack_matches() {
   compose ps -a --format json | jq -es --arg tag ":$current" '
     flatten | map(select(.Service == "api" or .Service == "web" or .Service == "gateway"))
-    | length == 3 and all(.[]; .State == "running" and (.Image | endswith($tag)))' >/dev/null
+    | length == 3 and all(.[]; .State == "running" and ((.Health // "") | IN("", "healthy")) and (.Image | endswith($tag)))' >/dev/null
 }
 
 show_plan() {
@@ -569,7 +630,7 @@ show_plan() {
 }
 
 upgrade() {
-  local wanted='' dry_run=no yes=no skip_ci=no file answer attempt
+  local wanted='' dry_run=no yes=no skip_ci=no file answer
   while [ "$#" -gt 0 ]; do
     case $1 in
       --help | -h) usage && exit 0 ;;
@@ -595,6 +656,13 @@ upgrade() {
 
   say "the stack is on $(short "$current")"
   unfinished=$(state target)
+  # It came up after all, such as a container that needed longer than this waits. Every service
+  # counts, since a cut-off upgrade leaves the downloader stopped.
+  if [ "$unfinished" = "$current" ] && stack_matches && read_services &&
+    [ -z "$(not_ready "${core[@]}" "${optional[@]}")" ]; then
+    unfinished=
+    [ "$dry_run" = yes ] || clear_state
+  fi
   if [ -n "$unfinished" ] && [ -z "$wanted" ]; then
     say "the upgrade to $(short "$unfinished") did not finish"
     # A newer release may be the fix for it. Otherwise finish what was started.
@@ -639,7 +707,7 @@ upgrade() {
     fi
     [ -n "$unfinished" ] || say "the containers are not all running $(short "$current"), so this starts it again"
   fi
-  if [ -n "$(state previous)" ] && [ "$(state previous)" != "$current" ]; then
+  if [ -n "$unfinished" ] && [ -n "$(state previous)" ] && [ "$(state previous)" != "$current" ]; then
     from=$(state previous)
     compare "$from"
   fi
@@ -665,12 +733,7 @@ upgrade() {
   fi
 
   say "pulling the images, which can take a few minutes"
-  for ((attempt = 1; ; attempt++)); do
-    ! compose "${staged[@]}" pull || break
-    [ "$attempt" -lt "$PULL_ATTEMPTS" ] || fail "pulling the images failed. Nothing was changed."
-    say "pulling failed, trying again"
-    sleep 10
-  done
+  compose "${staged[@]}" pull || fail "pulling the images failed. Nothing was changed. Run this again."
 
   rm -rf "$WORK/staged"
   mkdir "$WORK/staged"
@@ -712,6 +775,8 @@ main() {
   esac
   [ -f compose.yaml ] && [ -f .env ] || fail "this belongs in the stack folder, beside compose.yaml and .env"
   command -v jq >/dev/null || fail "jq is missing, and this needs it to read answers from GitHub and docker"
+  [ ! -e "$WORK" ] || [ -O "$WORK" ] ||
+    fail "$PWD/$WORK belongs to another user. Run this the way you did before, with or without sudo in front."
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"; release_lock' EXIT
   if [ "${1-}" = __restart ]; then

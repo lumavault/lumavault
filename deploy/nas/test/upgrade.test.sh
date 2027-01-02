@@ -22,7 +22,9 @@ PATH=$REAL_PATH exec sleep 0.02
 FAKE
 cat >"$work/bin/df" <<'FAKE'
 #!/usr/bin/env bash
-printf 'Filesystem 1024-blocks Used Available Capacity Mounted\nx 1 1 %s 1%% /\n' "${FREE_KB:-99999999}"
+free=${FREE_KB:-99999999}
+[[ "$*" != *dumps-folder* ]] || free=${DUMPS_FREE_KB:-99999999}
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted\nx 1 1 %s 1%% /\n' "$free"
 FAKE
 cat >"$work/bin/sudo" <<'FAKE'
 #!/usr/bin/env bash
@@ -86,33 +88,54 @@ case "$*" in
     [ -z "${BAD_ENV:-}" ] || { echo 'set NEW_THING in .env' >&2; exit 1; }
     echo '{"services":{"api":{"restart":"unless-stopped"},"gateway":{},"web":{},"postgres":{},
       "migrate":{"restart":"no","volumes":[{"source":"/dumps-folder","target":"/dumps"}]},
-      "vpn":{"profiles":["downloader"]},"downloader":{"profiles":["downloader"]}}}' ;;
+      "vpn":{"profiles":["downloader"]},"downloader":{"profiles":["downloader"]},"gatus":{},"backup":{}}}' ;;
   *'config --quiet') [ -z "${BAD_ENV:-}" ] ;;
   *pull)
     [ -z "${INTERRUPT_PULL:-}" ] || { kill -INT "$PPID"; trap - INT; kill -INT $$; }
     [ -z "${PULL_FAILS:-}" ] ;;
-  *'up -d vpn'*) [ -z "${VPN_FAILS:-}" ] ;;
+  *'up -d vpn'*) rm -f "$FAKE/downloader-down"; [ -z "${VPN_FAILS:-}" ] ;;
+  *'stop downloader') : >"$FAKE/downloader-down" ;;
+  *'stop api') [ -z "${STOP_FAILS:-}" ] ;;
+  *down) [ -z "${DOWN_FAILS:-}" ] ;;
+  # The migration that was still running when another service failed is stopped before it commits.
+  *'stop migrate') rm -f "$FAKE/migrating" ;;
+  *'run --rm -T --no-deps migrate sh -c'*)
+    # Runs the real lookup on a folder of its own in place of /dumps.
+    args=("$@")
+    for i in "${!args[@]}"; do [ "${args[i]}" != -c ] || break; done
+    sh -c "${args[i + 1]//\/dumps/$FAKE/dumps}" "${args[@]:i + 2}" | sed "s|$FAKE||" ;;
+  *'run --rm -T --no-deps migrate rm -f'*) rm -f "$FAKE/dumps/before-upgrade.dump" ;;
   *'up -d'*)
+    [ ! -e "$FAKE/migrating" ] || echo changed >"$FAKE/migrations"
     tag >"$FAKE/running"
+    rm -f "$FAKE/api-down"
     if [ "$(tag)" = "${BROKEN:-}" ]; then
-      [ -z "${MIGRATES:-}" ] || echo changed >"$FAKE/migrations"
-      [ -z "${UP_FAILS:-}" ] || exit 1
-      [ -z "${KILLED:-}" ] || { kill -9 "$PPID"; exit 1; }
+      if [ -n "${MIGRATES:-}" ]; then
+        number=$(ls "$FAKE/dumps" | wc -l)
+        cp "$FAKE/migrations" "$FAKE/dumps/lumavault-2099-01-01T00-00-0$((number))Z.dump"
+        echo changed >"$FAKE/migrations"
+      fi
+      [ -z "${STILL_MIGRATING:-}" ] || : >"$FAKE/migrating"
+      [ -z "${DATABASE_DOWN:-}" ] || : >"$FAKE/migrations"
+      [ -z "${UP_FAILS:-}" ] || { : >"$FAKE/api-down"; exit 1; }
+      [ -z "${KILLED:-}" ] || { : >"$FAKE/api-down"; kill -9 "$PPID"; exit 1; }
       [ -z "${SLOW_START:-}" ] || PATH=$REAL_PATH sleep 2
     fi ;;
   *'ps -a --format json')
     state=running health=healthy
     [ "$(cat "$FAKE/running")" != "${BROKEN:-}" ] || { state=${BROKEN_STATE:-running} health=${BROKEN_HEALTH-healthy}; }
+    [ ! -e "$FAKE/api-down" ] || state=exited health=
     container api "$state" "$health" 0
     container gateway running healthy 0
     container web running healthy 0
     container postgres running healthy 0
     container migrate exited '' 0
     container vpn running healthy 0
-    container downloader running healthy 0 ;;
+    [ -e "$FAKE/downloader-down" ] || container downloader running healthy 0
+    container backup running '' 0
+    container gatus "${GATUS_STATE:-running}" '' 0 ;;
   *pg_database_size*) echo 1000 ;;
   *'exec -T postgres'*) cat "$FAKE/migrations" ;;
-  *'logs --no-log-prefix migrate') [ -z "${MIGRATES:-}" ] || echo '{"dump_path":"/dumps/lumavault-2027-01-01T00-00-0'"$(grep -c 'up -d api' "$FAKE/calls")"'Z.dump"}' ;;
   *logs*) echo "the logs of ${!#}" ;;
   'ps -a --format {{.Image}}') echo ghcr.io/lumavault/api:teststack ;;
   'image ls'*) printf '%s\n' "ghcr.io/lumavault/api:ancient" "ghcr.io/lumavault/api:$OLD" ghcr.io/lumavault/api:v0.2.0 ghcr.io/lumavault/api:teststack other/app:1 ;;
@@ -124,7 +147,9 @@ chmod +x "$work/bin/"*
 # A fresh stack on OLD, with this checkout's scripts.
 fresh() {
   rm -rf "$FAKE" "$work/stack"
-  mkdir "$FAKE" "$work/stack"
+  mkdir "$FAKE" "$FAKE/dumps" "$work/stack"
+  # A copy from an upgrade long ago, which must never be offered.
+  echo ancient >"$FAKE/dumps/lumavault-2026-01-01T00-00-00Z.dump"
   cd "$work/stack"
   cp "$nas/upgrade.sh" "$nas/restart.sh" "$nas/compose.yaml" .
   sed "s/^LUMAVAULT_IMAGE_TAG=.*/LUMAVAULT_IMAGE_TAG=$OLD/" "$nas/.env.example" >.env
@@ -225,7 +250,6 @@ echo '# failing before the stack is touched'
 fresh
 PULL_FAILS=1 run ./upgrade.sh --yes
 check 'a failed pull changes nothing' both failed untouched
-check 'a failed pull is retried' test "$(grep -cE ' pull$' "$FAKE/calls")" = 3
 fresh
 BAD_ENV=1 run ./upgrade.sh --yes
 check 'a rejected .env changes nothing' both failed untouched
@@ -233,6 +257,10 @@ check 'and shows what is missing' says 'set NEW_THING in .env'
 fresh
 FREE_KB=1000000 run ./upgrade.sh --yes
 check 'too little room for the images changes nothing' both failed untouched
+fresh
+DUMPS_FREE_KB=999 run ./upgrade.sh --yes
+check 'too little room for the database copy changes nothing' both failed untouched
+check 'and says which folder' says '/dumps-folder'
 fresh
 INTERRUPT_PULL=1 run ./upgrade.sh --yes
 check 'Ctrl-C during the pull changes nothing' both failed untouched
@@ -257,20 +285,53 @@ VPN_FAILS=1 run ./upgrade.sh --yes
 check 'a VPN that fails does not undo the upgrade' both failed finished
 check 'and the site runs the new version' is_on v0.2.0
 
+fresh
+GATUS_STATE=restarting run ./upgrade.sh --yes
+check 'a broken monitor does not undo the upgrade' is_on v0.2.0
+fresh
+BROKEN=v0.2.0 UP_FAILS=1 STILL_MIGRATING=1 run ./upgrade.sh --yes
+check 'a migration still running is stopped before going back' test "$(cat "$FAKE/migrations")" = iam:1
+fresh
+STOP_FAILS=1 run ./upgrade.sh --yes
+check 'an API that does not stop is not upgraded under' both failed "is_on $OLD"
+fresh
+mkdir ..env.new
+run ./upgrade.sh --yes
+check 'an unexpected error says what to do' says 'the site may be down'
+
 echo '# a failure after the database changed'
+fresh
+BROKEN=v0.2.0 DATABASE_DOWN=1 UP_FAILS=1 run ./upgrade.sh --yes
+check 'never goes back when the database does not answer' is_on v0.2.0
+check 'and offers no older copy' says 'do not restore an older one'
+fresh
+: >"$FAKE/migrations"
+BROKEN=v0.2.0 UP_FAILS=1 run ./upgrade.sh --yes
+check 'never goes back when it could not read the database before' is_on v0.2.0
+fresh
+BROKEN=v0.2.0 UP_FAILS=1 MIGRATES=1 run ./upgrade.sh --yes
+run ./restart.sh
+check 'a restart that works finishes the upgrade' both succeeded finished
 fresh
 BROKEN=v0.2.0 UP_FAILS=1 MIGRATES=1 run ./upgrade.sh --yes
 check 'never goes back' is_on v0.2.0
 check 'keeps the unfinished upgrade for the next run' test -e .upgrade/state
-check 'names the copy to restore' says '/dumps/lumavault-2027-01-01T00-00-01Z.dump'
-check 'gives the commands' says 'pg_restore'
+check 'protects and names the copy to restore' says 'pg_restore --list /dumps/before-upgrade.dump'
+check 'gives the commands' says 'dropdb'
 BROKEN=v0.2.0 UP_FAILS=1 MIGRATES=1 run ./upgrade.sh --yes
-check 'a second failure still names the first copy' says '/dumps/lumavault-2027-01-01T00-00-01Z.dump'
+check 'the copy still holds the first database after a second failure' grep -qx iam:1 "$FAKE/dumps/before-upgrade.dump"
+check 'and is still the one it names' says '/dumps/before-upgrade.dump'
 NEWEST=v0.2.1 run ./upgrade.sh --yes
 check 'a newer release replaces the broken one' is_on v0.2.1
 check 'and finishes the upgrade' both succeeded finished
+check 'and drops the protected copy' test ! -e "$FAKE/dumps/before-upgrade.dump"
 
 echo '# an interrupted second half'
+fresh
+BROKEN=v0.2.0 KILLED=1 MIGRATES=1 run ./upgrade.sh --yes
+check 'a killed upgrade says so' says 'was killed before it finished'
+BROKEN=v0.2.0 UP_FAILS=1 MIGRATES=1 run ./upgrade.sh --yes
+check 'a failure after a killed attempt keeps the first copy' grep -qx iam:1 "$FAKE/dumps/before-upgrade.dump"
 fresh
 BROKEN=v0.2.0 KILLED=1 run ./upgrade.sh --yes
 check 'a killed upgrade is remembered' both failed 'test -e .upgrade/state'
@@ -278,6 +339,15 @@ run ./upgrade.sh --yes
 check 'the next run says so' says 'did not finish'
 check 'and finishes it' both succeeded finished
 check 'on the new version' is_on v0.2.0
+printf 'target=v0.2.0\nprevious=%s\n' "$OLD" >.upgrade/state
+: >"$FAKE/calls"
+run ./upgrade.sh --yes
+check 'an upgrade that became healthy by itself counts as finished' both succeeded finished
+check 'without another restart' test "$(grep -cE 'compose (stop|up|down)' "$FAKE/calls")" = 0
+printf 'target=v0.2.0\nprevious=%s\n' "$OLD" >.upgrade/state
+: >"$FAKE/downloader-down"
+run ./upgrade.sh --yes
+check 'but not while the downloader is still stopped' called 'up -d vpn downloader'
 for signal in HUP INT; do
   fresh
   set -m
@@ -304,7 +374,12 @@ run ./upgrade.sh --yes
 check 'a stack the old script left half upgraded is finished' both succeeded finished
 check 'on the version in .env' is_on v0.2.0
 
+check 'and removes no image, since the one before is unknown' test "$(grep -c 'image rm' "$FAKE/calls")" = 0
+
 echo '# restart and sudo'
+fresh
+DOWN_FAILS=1 run ./restart.sh
+check 'restart starts the stack even if taking it down failed' called 'up -d api'
 fresh
 run ./restart.sh
 check 'restart takes the stack down and up' both succeeded finished
