@@ -67,13 +67,18 @@ import {
   type SourceTarget,
   type SourceTargetSchema,
   type SpeedHistorySchema,
+  type StereoFallbackTrackSchema,
   type StoredObjectSchema,
   type StoredQuality,
   type TitleDownloadStatsSchema,
   type TitleRequestStatusSchema,
   type WatchDownloadStatsResponseSchema,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import type { NewAudioTrack } from '#/data/cinema/audio/types.js'
+import { signReadTicket } from '#/auth/tickets.js'
+import type {
+  NewAudioTrack,
+  WaitingAudioTrack,
+} from '#/data/cinema/audio/types.js'
 import { DOWNLOAD_JOB_EVENT_SCHEMAS } from '#/data/cinema/download-job-event/constants.js'
 import type {
   DownloadJobEventItem,
@@ -135,6 +140,7 @@ import {
   type CatalogMatchTarget,
 } from '#/routers/cinema/convert.js'
 import { videoTier } from '#/routers/cinema/hls-ladder.js'
+import type { ModuleContext } from '#/server/modules.js'
 import {
   episodeDisplayTitle,
   type CopyStats,
@@ -950,6 +956,18 @@ export function copyNotPendingError(): ConnectError {
     'the file does not wait for this copy',
     Code.FailedPrecondition,
   )
+}
+
+/** A track that waits for a stereo fallback, with a ticket that reads it as stored. */
+export function stereoFallbackTrackToWire(
+  ctx: Pick<ModuleContext, 'config'>,
+  { id, objectId }: WaitingAudioTrack,
+): MessageInitShape<typeof StereoFallbackTrackSchema> {
+  return {
+    audioTrackId: id,
+    objectId,
+    readTicket: signReadTicket(ctx.config.ticketSecret, { objectId }).ticket,
+  }
 }
 
 /** The stereo fallback calls' error for a track that is gone, has a fallback or can get none. */

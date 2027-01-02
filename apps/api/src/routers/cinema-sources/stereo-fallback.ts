@@ -1,6 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { CinemaSourcesService } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
-import { signReadTicket, signUploadTicket } from '#/auth/tickets.js'
+import { signUploadTicket } from '#/auth/tickets.js'
 import { getAudioTrackById } from '#/data/cinema/audio/get-audio-tracks.js'
 import {
   getNextStereoFallbackTracks,
@@ -27,7 +27,10 @@ import { downloaderContact } from '#/services/status/index.js'
 import { evictionShouldStart } from '#/workers/cinema-sources-eviction/index.js'
 
 import { STEREO_FALLBACK_HEAD_BYTES } from './constants.js'
-import { stereoFallbackNotWaitingError } from './convert.js'
+import {
+  stereoFallbackNotWaitingError,
+  stereoFallbackTrackToWire,
+} from './convert.js'
 import {
   downloaderError,
   inspectHlsCopy,
@@ -118,12 +121,7 @@ export const module: ApiModule = {
         downloaderContact.record()
         const tracks = await getNextStereoFallbackTracks(ctx.db)
         return {
-          tracks: tracks.map(({ id, objectId }) => ({
-            audioTrackId: id,
-            objectId,
-            readTicket: signReadTicket(ctx.config.ticketSecret, { objectId })
-              .ticket,
-          })),
+          tracks: tracks.map((track) => stereoFallbackTrackToWire(ctx, track)),
         }
       },
     )
