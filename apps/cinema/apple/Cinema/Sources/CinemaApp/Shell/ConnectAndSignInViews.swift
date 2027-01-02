@@ -430,7 +430,7 @@ private struct DownloadSettingsSection: View {
 }
 #endif
 
-private struct AuthCardContainer<Content: View>: View {
+struct AuthCardContainer<Content: View>: View {
     let icon: String
     let title: String
     let subtitle: String

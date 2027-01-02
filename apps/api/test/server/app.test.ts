@@ -6,7 +6,7 @@ import { createConnectTransport } from '@connectrpc/connect-web'
 import { IamService } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
 import { createAuth } from '#/auth/auth.js'
 import { loadConfig, type Config } from '#/config.js'
-import { RPC_READ_MAX_BYTES } from '#/constants.js'
+import { OLDEST_APP_VERSION, RPC_READ_MAX_BYTES } from '#/constants.js'
 import { createDatabase, type Db } from '#/db/index.js'
 import { createEmailService } from '#/email/emails.js'
 import { createMailer } from '#/email/mailer.js'
@@ -116,7 +116,10 @@ describe('createApp', () => {
   it('serves the health check', async () => {
     const res = await app.request('/healthz')
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ status: 'ok' })
+    expect(await res.json()).toEqual({
+      status: 'ok',
+      oldestAppVersion: OLDEST_APP_VERSION,
+    })
   })
 
   it('reports not ready while Postgres is unreachable', async () => {

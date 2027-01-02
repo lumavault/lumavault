@@ -12,6 +12,7 @@ import {
   CORS_ALLOW_HEADERS,
   CORS_ALLOW_METHODS,
   CORS_EXPOSE_HEADERS,
+  OLDEST_APP_VERSION,
   READY_DB_TIMEOUT_MS,
   RPC_READ_MAX_BYTES,
 } from '#/constants.js'
@@ -74,7 +75,9 @@ export function createApp(ctx: ModuleContext, modules: ApiModule[]): Hono {
     }),
   )
 
-  app.get(HEALTH_PATH, (c) => c.json({ status: 'ok' }))
+  app.get(HEALTH_PATH, (c) =>
+    c.json({ status: 'ok', oldestAppVersion: OLDEST_APP_VERSION }),
+  )
   // The failure reason goes only to the log, since this path is public.
   app.get(READY_PATH, async (c) => {
     try {

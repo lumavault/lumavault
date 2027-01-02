@@ -7,6 +7,7 @@ public struct CinemaRootView: View {
     @State private var router = CinemaRouter()
     @State private var playerCoordinator = CinemaPlayerCoordinator()
     @State private var clientCache = CinemaClientCache()
+    @State private var updateGate = UpdateGate()
     #if os(iOS)
     @State private var offlineGate = OfflineGate()
     @State private var downloadOwner = DownloadOwner(engine: .shared)
@@ -24,10 +25,14 @@ public struct CinemaRootView: View {
         return "\(active)-\(host)"
     }
 
-    // The user ID whose downloads replace the connection error screen, if any.
+    private var showsUpdate: Bool {
+        updateGate.showsUpdate(needsUpdate: session.needsUpdate, isPlaying: playerCoordinator.target != nil)
+    }
+
+    // The user ID whose downloads replace the connection error or update screen, if any.
     private var offlineUserID: String? {
         #if os(iOS)
-        return offlineGate.offlineUserID(for: session.state)
+        return offlineGate.offlineUserID(for: session.state, isUpdateShown: showsUpdate)
         #else
         return nil
         #endif
@@ -47,9 +52,10 @@ public struct CinemaRootView: View {
     }
 
     // Changes each time the app reaches the server and confirms the viewer, including on
-    // coming back from the connection error screen.
+    // coming back from the connection error screen. Nil while the app is too old for the server,
+    // so progress watched meanwhile stays queued until the update.
     private var reachedServerKey: String? {
-        guard case .signedIn(_, let viewer) = session.state else { return nil }
+        guard !session.needsUpdate, case .signedIn(_, let viewer) = session.state else { return nil }
         return "\(viewer.user.id)-\(CinemaAccess.canWatch(viewer))"
     }
 
@@ -77,6 +83,8 @@ public struct CinemaRootView: View {
         #if os(iOS)
         let userID: String?
         switch session.state {
+        case .signedIn where showsUpdate:
+            userID = offlineUserID
         case .signedIn(_, let viewer) where isReady(for: viewer):
             userID = viewer.user.id
         case .connectionError:
@@ -103,6 +111,9 @@ public struct CinemaRootView: View {
         ZStack {
             Group {
                 switch session.state {
+                case _ where showsUpdate:
+                    updateView
+
                 case .loading:
                     loadingView
 
@@ -121,7 +132,12 @@ public struct CinemaRootView: View {
                 case .connectionError(_, let message):
                     #if os(iOS)
                     if let offlineUserID {
-                        OfflineDownloadsView(userID: offlineUserID, session: session, router: router)
+                        OfflineDownloadsView(
+                            userID: offlineUserID,
+                            session: session,
+                            isUpdateShown: false,
+                            router: router
+                        )
                     } else {
                         ConnectionErrorView(message: message, session: session)
                     }
@@ -151,8 +167,9 @@ public struct CinemaRootView: View {
         .modifier(CinemaPlayerHost(
             client: playerClient,
             localSource: playerDownloads,
-            isOnline: { [session] in
-                if case .signedIn = session.state { return true }
+            isOnline: { [session, updateGate] in
+                // An app the server no longer supports plays downloads as if offline.
+                if !updateGate.isShown, case .signedIn = session.state { return true }
                 return false
             },
             router: router,
@@ -187,7 +204,8 @@ public struct CinemaRootView: View {
         }
         .task(id: reachedServerKey) {
             #if os(iOS)
-            guard case .signedIn(let storedSession, let viewer) = session.state else { return }
+            guard !session.needsUpdate,
+                  case .signedIn(let storedSession, let viewer) = session.state else { return }
             await downloadOwner.reachedServer(
                 userID: viewer.user.id,
                 canWatch: CinemaAccess.canWatch(viewer),
@@ -211,7 +229,8 @@ public struct CinemaRootView: View {
     // and each time the app comes to the front every running or paused download's file is
     // compared with the server's.
     private func checkDownloadFiles() async {
-        guard case .signedIn(_, let viewer) = session.state, CinemaAccess.canWatch(viewer),
+        guard !session.needsUpdate,
+              case .signedIn(_, let viewer) = session.state, CinemaAccess.canWatch(viewer),
               downloadOwner.isReady(for: viewer.user.id), let client = playerClient,
               let store = DownloadIndexStore(userID: viewer.user.id) else {
             fileChangeCheck = nil
@@ -228,6 +247,24 @@ public struct CinemaRootView: View {
         }
     }
     #endif
+
+    @ViewBuilder
+    private var updateView: some View {
+        #if os(iOS)
+        if let offlineUserID {
+            OfflineDownloadsView(
+                userID: offlineUserID,
+                session: session,
+                isUpdateShown: true,
+                router: router
+            )
+        } else {
+            UpdateRequiredView(session: session)
+        }
+        #else
+        UpdateRequiredView(session: session)
+        #endif
+    }
 
     private var loadingView: some View {
         ZStack {

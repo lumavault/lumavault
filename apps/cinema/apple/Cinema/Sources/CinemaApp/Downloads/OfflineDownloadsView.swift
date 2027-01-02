@@ -3,15 +3,17 @@ import CinemaCore
 import LumaVaultApple
 import SwiftUI
 
-// Shown in place of the connection error screen when the device holds downloads. The full
-// app comes back on its own once the health check reaches the server.
+// Shown in place of the connection error and update screens when the device holds downloads.
+// Offline, the full app comes back on its own once the health check reaches the server.
 struct OfflineDownloadsView: View {
     let userID: String
     let session: LumaVaultSession
+    let isUpdateShown: Bool
     @Bindable var router: CinemaRouter
     @State private var isTryingAgain = false
     @State private var isAccountMenuPresented = false
     @State private var isSwitchServerConfirmPresented = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,13 +60,19 @@ struct OfflineDownloadsView: View {
 
     private var offlineBar: some View {
         HStack(spacing: 12) {
-            Image(systemName: "wifi.slash")
+            Image(systemName: isUpdateShown ? "arrow.down.circle" : "wifi.slash")
                 .foregroundStyle(CinemaTheme.mutedForeground)
-            Text("You're offline")
+            Text(isUpdateShown ? "Update needed" : "You're offline")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(CinemaTheme.foreground)
             Spacer()
-            if isTryingAgain {
+            if isUpdateShown {
+                Button("Open TestFlight") {
+                    openURL.openTestFlight()
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(CinemaTheme.accent)
+            } else if isTryingAgain {
                 ProgressView()
                     .controlSize(.small)
                     .tint(CinemaTheme.mutedForeground)

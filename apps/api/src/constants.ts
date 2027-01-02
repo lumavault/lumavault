@@ -16,6 +16,11 @@ export const MIN_SECRET_BYTES = 32
 // How long shutdown waits for open requests before closing the database anyway.
 export const SHUTDOWN_TIMEOUT_MS = 10_000
 
+// The oldest Cinema Apple app this server still works with, sent in the health reply. An older app
+// asks the person to update. The promise is one milestone release back, fix releases not counted,
+// so raise it in the same change that raises MARKETING_VERSION in the Cinema Xcode project.
+export const OLDEST_APP_VERSION = '0.1.0'
+
 // The readiness check gives Postgres this long to answer, below the 3 second container healthcheck.
 export const READY_DB_TIMEOUT_MS = 2_000
 
