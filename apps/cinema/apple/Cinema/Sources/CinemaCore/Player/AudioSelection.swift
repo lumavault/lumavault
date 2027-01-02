@@ -49,15 +49,16 @@ public struct AudioChoice: Equatable, Sendable {
 }
 
 public enum AudioSelection {
-    // The viewer's pick for this title, then the original language, then English, then the
-    // option the file marks as default, then the first option.
+    // The viewer's pick for this title, then its main audio, then the original language, then
+    // English, then the option the file marks as default, then the first option.
     public static func preferredIndex(
         in choices: [AudioChoice],
         titleChoice: String?,
+        mainAudioLanguage: String,
         originalLanguage: String
     ) -> Int? {
         guard !choices.isEmpty else { return nil }
-        for wanted in [titleChoice ?? "", originalLanguage, CinemaLanguage.fallback] {
+        for wanted in [titleChoice ?? "", mainAudioLanguage, originalLanguage, CinemaLanguage.fallback] {
             let language = CinemaLanguage.base(wanted)
             guard !language.isEmpty else { continue }
             if let match = choices.firstIndex(where: { CinemaLanguage.base($0.language) == language }) {
@@ -87,11 +88,16 @@ public enum AudioSelection {
     public static func expectedLanguage(
         recorded: [Lumavault_Cinema_V1_AudioTrack],
         titleChoice: String?,
+        mainAudioLanguage: String,
         originalLanguage: String
     ) -> String {
         let choices = recorded.map { AudioChoice(language: $0.language, isDefault: $0.isDefault) }
-        if let index = preferredIndex(in: choices, titleChoice: titleChoice, originalLanguage: originalLanguage),
-           !choices[index].language.isEmpty {
+        if let index = preferredIndex(
+            in: choices,
+            titleChoice: titleChoice,
+            mainAudioLanguage: mainAudioLanguage,
+            originalLanguage: originalLanguage
+        ), !choices[index].language.isEmpty {
             return choices[index].language
         }
         return originalLanguage

@@ -295,6 +295,7 @@ public final class DownloadStarter {
                     isDefault: $0.isDefault
                 )
             },
+            mainAudioLanguage: response.mainAudioLanguage,
             originalLanguage: response.originalLanguage
         )
     }

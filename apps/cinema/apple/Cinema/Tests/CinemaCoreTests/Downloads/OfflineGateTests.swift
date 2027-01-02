@@ -35,6 +35,7 @@ struct OfflineGateTests {
             details: OfflineDetails(
                 title: .movie(DownloadedMovie(id: id, title: "Film", releaseYear: 2020, runtimeMinutes: 100, overview: "")),
                 audioTracks: [],
+                mainAudioLanguage: "",
                 originalLanguage: "en"
             )
         )

@@ -21,6 +21,8 @@ public struct ActivePlaybackStream: Equatable, Sendable {
     public let artworkURL: String
     public let nextEpisode: Lumavault_Cinema_V1_Episode?
     public let audioTracks: [Lumavault_Cinema_V1_AudioTrack]
+    // ISO 639-1 code of the title's main audio, empty when nobody has chosen one.
+    public let mainAudioLanguage: String
     // ISO 639-1 code of the title's original language, empty when unknown.
     public let originalLanguage: String
     // The movie or series a viewer's audio pick is remembered for.
@@ -52,6 +54,7 @@ public struct LocalPlaybackItem: Equatable, Sendable {
     // A file URL for the saved poster, or empty.
     public let artworkURL: String
     public let audioTracks: [Lumavault_Cinema_V1_AudioTrack]
+    public let mainAudioLanguage: String
     public let originalLanguage: String
     public let titleKey: String
     public let devicePositionMs: UInt64
@@ -62,6 +65,7 @@ public struct LocalPlaybackItem: Equatable, Sendable {
         subtitle: String?,
         artworkURL: String,
         audioTracks: [Lumavault_Cinema_V1_AudioTrack],
+        mainAudioLanguage: String,
         originalLanguage: String,
         titleKey: String,
         devicePositionMs: UInt64
@@ -71,6 +75,7 @@ public struct LocalPlaybackItem: Equatable, Sendable {
         self.subtitle = subtitle
         self.artworkURL = artworkURL
         self.audioTracks = audioTracks
+        self.mainAudioLanguage = mainAudioLanguage
         self.originalLanguage = originalLanguage
         self.titleKey = titleKey
         self.devicePositionMs = devicePositionMs
@@ -585,6 +590,7 @@ public final class CinemaPlayerSessionModel {
                 artworkURL: metadata.artworkURL,
                 nextEpisode: response.hasNextEpisode ? response.nextEpisode : nil,
                 audioTracks: response.audioTracks,
+                mainAudioLanguage: response.mainAudioLanguage,
                 originalLanguage: response.originalLanguage,
                 titleKey: Self.titleKey(of: response),
                 mediaFileID: response.mediaFileID
@@ -668,6 +674,7 @@ public final class CinemaPlayerSessionModel {
             artworkURL: item.artworkURL,
             nextEpisode: nextEpisode,
             audioTracks: item.audioTracks,
+            mainAudioLanguage: item.mainAudioLanguage,
             originalLanguage: item.originalLanguage,
             titleKey: item.titleKey,
             mediaFileID: ""

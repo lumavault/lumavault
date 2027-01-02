@@ -3,8 +3,8 @@ import AVFoundation
 import CinemaCore
 import Foundation
 
-// Starts each file in the viewer's audio pick for the title, else its original language, and
-// remembers the language when the viewer switches in AVKit's own audio menu.
+// Starts each file in the viewer's audio pick for the title, else its main audio, else its
+// original language, and remembers the language when the viewer switches in AVKit's own audio menu.
 @MainActor
 final class AudioTrackSelector {
     // Called with the new language when the viewer switches audio.
@@ -32,6 +32,7 @@ final class AudioTrackSelector {
         AudioSelection.expectedLanguage(
             recorded: stream.audioTracks,
             titleChoice: preference.language(forTitle: stream.titleKey),
+            mainAudioLanguage: stream.mainAudioLanguage,
             originalLanguage: stream.originalLanguage
         )
     }
@@ -53,6 +54,7 @@ final class AudioTrackSelector {
         if let index = AudioSelection.preferredIndex(
             in: choices,
             titleChoice: preference.language(forTitle: stream.titleKey),
+            mainAudioLanguage: stream.mainAudioLanguage,
             originalLanguage: stream.originalLanguage
         ) {
             // Set first so the change notification for this pick is not taken as the viewer's.

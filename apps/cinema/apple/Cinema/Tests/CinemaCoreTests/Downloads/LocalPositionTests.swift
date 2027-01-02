@@ -36,6 +36,7 @@ struct LocalPositionTests {
                 audioTracks: [
                     DownloadedAudioTrack(id: "a1", language: "ja", label: "Japanese", codec: "eac3", channels: 6, isDefault: true),
                 ],
+                mainAudioLanguage: "hi",
                 originalLanguage: "ja"
             )
         )
@@ -90,6 +91,7 @@ struct LocalPositionTests {
         #expect(item.title == "Show s1")
         #expect(item.subtitle == "S1 E1 • Episode e1")
         #expect(item.titleKey == "series:s1")
+        #expect(item.mainAudioLanguage == "hi")
         #expect(item.originalLanguage == "ja")
         #expect(item.audioTracks.map(\.language) == ["ja"])
         #expect(item.devicePositionMs == 12_000)
