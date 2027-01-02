@@ -3,8 +3,8 @@ import AVFoundation
 import CinemaCore
 import Foundation
 
-// Starts each file in the viewer's audio pick for the title, else its original language, and
-// remembers the language when the viewer switches in AVKit's own audio menu.
+// Starts each file in the viewer's audio pick for the title, else its main audio, else its
+// original language, and remembers the language when the viewer switches in AVKit's own audio menu.
 @MainActor
 final class AudioTrackSelector {
     // Called with the new language when the viewer switches audio.
@@ -15,6 +15,8 @@ final class AudioTrackSelector {
     private var choices: [AudioChoice] = []
     private var titleKey = ""
     private var currentLanguage = ""
+    // The movie or episode currentLanguage belongs to.
+    private var target: PlaybackTarget?
     private nonisolated(unsafe) var changeObserver: NSObjectProtocol?
 
     deinit {
@@ -28,10 +30,12 @@ final class AudioTrackSelector {
     }
 
     // The language the stream should start in, before its audio options have loaded.
-    private func expectedLanguage(for stream: ActivePlaybackStream) -> String {
+    private func expectedLanguage(for stream: ActivePlaybackStream, playing: String) -> String {
         AudioSelection.expectedLanguage(
             recorded: stream.audioTracks,
+            playing: playing,
             titleChoice: preference.language(forTitle: stream.titleKey),
+            mainAudioLanguage: stream.mainAudioLanguage,
             originalLanguage: stream.originalLanguage
         )
     }
@@ -39,8 +43,10 @@ final class AudioTrackSelector {
     // Selects the starting audio option and returns the language now playing.
     func applyPreferred(to item: AVPlayerItem, stream: ActivePlaybackStream) async -> String {
         reset()
+        let playing = target == stream.target ? currentLanguage : ""
+        target = stream.target
         titleKey = stream.titleKey
-        currentLanguage = expectedLanguage(for: stream)
+        currentLanguage = expectedLanguage(for: stream, playing: playing)
         guard let loaded = try? await item.asset.loadMediaSelectionGroup(for: .audible),
               !loaded.options.isEmpty else {
             return currentLanguage
@@ -52,7 +58,9 @@ final class AudioTrackSelector {
         )
         if let index = AudioSelection.preferredIndex(
             in: choices,
+            playing: playing,
             titleChoice: preference.language(forTitle: stream.titleKey),
+            mainAudioLanguage: stream.mainAudioLanguage,
             originalLanguage: stream.originalLanguage
         ) {
             // Set first so the change notification for this pick is not taken as the viewer's.

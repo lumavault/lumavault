@@ -83,6 +83,7 @@ struct SavedSeasonTests {
                     )
                 ),
                 audioTracks: [],
+                mainAudioLanguage: "",
                 originalLanguage: "en"
             )
         )

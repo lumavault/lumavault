@@ -110,11 +110,20 @@ public enum DownloadedTitle: Codable, Equatable, Sendable {
 public struct OfflineDetails: Codable, Equatable, Sendable {
     public var title: DownloadedTitle
     public var audioTracks: [DownloadedAudioTrack]
+    // The title's main audio when the download started, empty when nobody had chosen one. Nil in
+    // an index saved before downloads kept it.
+    public var mainAudioLanguage: String?
     public var originalLanguage: String
 
-    public init(title: DownloadedTitle, audioTracks: [DownloadedAudioTrack], originalLanguage: String) {
+    public init(
+        title: DownloadedTitle,
+        audioTracks: [DownloadedAudioTrack],
+        mainAudioLanguage: String?,
+        originalLanguage: String
+    ) {
         self.title = title
         self.audioTracks = audioTracks
+        self.mainAudioLanguage = mainAudioLanguage
         self.originalLanguage = originalLanguage
     }
 }

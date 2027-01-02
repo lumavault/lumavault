@@ -131,6 +131,7 @@ public final class DownloadPlaybackSource: LocalPlaybackSource {
                 converted.isDefault = track.isDefault
                 return converted
             },
+            mainAudioLanguage: details.mainAudioLanguage ?? "",
             originalLanguage: details.originalLanguage,
             titleKey: titleKey,
             devicePositionMs: positions.resumePosition(for: target)

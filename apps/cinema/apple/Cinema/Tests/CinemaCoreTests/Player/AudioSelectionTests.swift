@@ -25,16 +25,62 @@ struct AudioSelectionTests {
             AudioChoice(language: "ja", isDefault: false),
             AudioChoice(language: "fr", isDefault: false),
         ]
-        #expect(AudioSelection.preferredIndex(in: choices, titleChoice: "fr", originalLanguage: "ja") == 2)
-        #expect(AudioSelection.preferredIndex(in: choices, titleChoice: nil, originalLanguage: "ja") == 1)
-        #expect(AudioSelection.preferredIndex(in: choices, titleChoice: "de", originalLanguage: "ko") == 0)
+        #expect(AudioSelection.preferredIndex(in: choices, titleChoice: "fr", mainAudioLanguage: "", originalLanguage: "ja") == 2)
+        #expect(AudioSelection.preferredIndex(in: choices, titleChoice: nil, mainAudioLanguage: "", originalLanguage: "ja") == 1)
+        #expect(AudioSelection.preferredIndex(in: choices, titleChoice: "de", mainAudioLanguage: "", originalLanguage: "ko") == 0)
 
         let untagged = [
             AudioChoice(language: "", isDefault: false),
             AudioChoice(language: "", isDefault: true),
         ]
-        #expect(AudioSelection.preferredIndex(in: untagged, titleChoice: nil, originalLanguage: "ja") == 1)
-        #expect(AudioSelection.preferredIndex(in: [], titleChoice: nil, originalLanguage: "ja") == nil)
+        #expect(AudioSelection.preferredIndex(in: untagged, titleChoice: nil, mainAudioLanguage: "", originalLanguage: "ja") == 1)
+        #expect(AudioSelection.preferredIndex(in: [], titleChoice: nil, mainAudioLanguage: "", originalLanguage: "ja") == nil)
+    }
+
+    // RRR: a Telugu movie whose main audio someone set to Hindi.
+    @Test func picksTheMainAudioAfterTheTitleChoice() {
+        func start(_ languages: [String], choice: String? = nil, main: String) -> String? {
+            let choices = languages.enumerated().map { AudioChoice(language: $1, isDefault: $0 == 0) }
+            return AudioSelection.preferredIndex(
+                in: choices,
+                titleChoice: choice,
+                mainAudioLanguage: main,
+                originalLanguage: "te"
+            ).map { languages[$0] }
+        }
+
+        #expect(start(["te", "hi"], main: "hi") == "hi")
+        #expect(start(["tel", "hin"], main: "hi") == "hin")
+        #expect(start(["te", "hi"], choice: "te", main: "hi") == "te")
+        // The viewer's pick is missing from this file, so the main audio is next.
+        #expect(start(["te", "hi"], choice: "fr", main: "hi") == "hi")
+        // A main audio the file lacks, or none saved, leaves the order as it was.
+        #expect(start(["en", "te"], main: "hi") == "te")
+        #expect(start(["fr", "en"], main: "hi") == "en")
+        #expect(start(["hi", "te"], main: "") == "te")
+    }
+
+    @Test func aReloadKeepsThePlayingLanguage() {
+        func reload(_ languages: [String], playing: String, choice: String? = nil) -> String? {
+            AudioSelection.preferredIndex(
+                in: languages.map { AudioChoice(language: $0, isDefault: false) },
+                playing: playing,
+                titleChoice: choice,
+                mainAudioLanguage: "hi",
+                originalLanguage: "te"
+            ).map { languages[$0] }
+        }
+
+        #expect(reload(["hi", "te"], playing: "te") == "te")
+        #expect(reload(["fr", "hi", "te"], playing: "te", choice: "fr") == "te")
+        // The new copy lacks the playing language, so the viewer's pick is next.
+        #expect(reload(["hi", "fr"], playing: "te", choice: "fr") == "fr")
+        // Nothing known to be playing leaves the order as it was.
+        #expect(reload(["te", "hi"], playing: "") == "hi")
+        #expect(reload(["te", "hi"], playing: "und") == "hi")
+
+        let recorded = [track(language: "hi", isDefault: true), track(language: "te", isDefault: false)]
+        #expect(AudioSelection.expectedLanguage(recorded: recorded, playing: "te", titleChoice: nil, mainAudioLanguage: "hi", originalLanguage: "te") == "te")
     }
 
     @Test func borrowsRecordedMetadataForUntaggedOptions() {
@@ -72,9 +118,13 @@ struct AudioSelectionTests {
 
     @Test func expectsTheLanguageThePickWillLandOn() {
         let recorded = [track(language: "en", isDefault: true), track(language: "ja", isDefault: false)]
-        #expect(AudioSelection.expectedLanguage(recorded: recorded, titleChoice: nil, originalLanguage: "ja") == "ja")
-        #expect(AudioSelection.expectedLanguage(recorded: recorded, titleChoice: "en", originalLanguage: "ja") == "en")
-        #expect(AudioSelection.expectedLanguage(recorded: [], titleChoice: nil, originalLanguage: "ko") == "ko")
+        #expect(AudioSelection.expectedLanguage(recorded: recorded, titleChoice: nil, mainAudioLanguage: "", originalLanguage: "ja") == "ja")
+        #expect(AudioSelection.expectedLanguage(recorded: recorded, titleChoice: "en", mainAudioLanguage: "", originalLanguage: "ja") == "en")
+        #expect(AudioSelection.expectedLanguage(recorded: [], titleChoice: nil, mainAudioLanguage: "", originalLanguage: "ko") == "ko")
+
+        // English main audio on a Japanese title: subtitles for foreign audio stay off.
+        #expect(AudioSelection.expectedLanguage(recorded: recorded, titleChoice: nil, mainAudioLanguage: "en", originalLanguage: "ja") == "en")
+        #expect(AudioSelection.expectedLanguage(recorded: recorded, titleChoice: nil, mainAudioLanguage: "hi", originalLanguage: "ja") == "ja")
     }
 
     @Test func remembersAudioChoicePerTitleAndDropsOldest() throws {

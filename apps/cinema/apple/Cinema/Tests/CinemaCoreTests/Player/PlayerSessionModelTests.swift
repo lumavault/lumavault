@@ -270,6 +270,28 @@ struct PlayerSessionModelTests {
         #expect(decodeModel.state == .failed(.unsupportedFormat))
     }
 
+    @Test @MainActor func aStreamedEpisodeCarriesItsShowsMainAudio() async {
+        let client = FakePlayerCinemaClient()
+        var response = makePlaybackResponse(
+            url: "https://storage.example.com/v1/stream/e1?token=t1",
+            expiresAt: Date(timeIntervalSince1970: 20_000),
+            resumePositionMs: 0,
+            durationMs: 600_000,
+            movieTitle: nil
+        )
+        response.series.id = "s-1"
+        response.episode.id = "ep-1"
+        response.mainAudioLanguage = "hi"
+        response.originalLanguage = "te"
+        client.enqueuePlayback(response)
+        let model = CinemaPlayerSessionModel(target: .episode(id: "ep-1"), client: client)
+        await model.load()
+
+        #expect(model.currentStream?.titleKey == "series:s-1")
+        #expect(model.currentStream?.mainAudioLanguage == "hi")
+        #expect(model.currentStream?.originalLanguage == "te")
+    }
+
     @Test @MainActor func switchesToABetterCopyAtTheCurrentPosition() async throws {
         let clock = MutableClock(Date(timeIntervalSince1970: 20_000))
         let client = FakePlayerCinemaClient()
@@ -890,6 +912,7 @@ struct LocalPlaybackTests {
             subtitle: "S1E1",
             artworkURL: "",
             audioTracks: [],
+            mainAudioLanguage: "hi",
             originalLanguage: "en",
             titleKey: "series:s-1",
             devicePositionMs: positionMs
@@ -908,6 +931,7 @@ struct LocalPlaybackTests {
         var response = Lumavault_Cinema_V1_GetPlaybackResponse()
         response.resumePositionMs = 30_000
         response.nextEpisode = Self.episode("ep-2")
+        response.mainAudioLanguage = "te"
         client.enqueuePlayback(response)
         let local = FakeLocalSource()
         local.items[.episode(id: "ep-1")] = Self.item(positionMs: 90_000)
@@ -924,6 +948,8 @@ struct LocalPlaybackTests {
         #expect(stream?.isLocal == true)
         #expect(stream?.url == Self.assetURL)
         #expect(stream?.nextEpisode?.id == "ep-2")
+        // A download keeps the main audio it was saved with, even when the title's has changed.
+        #expect(stream?.mainAudioLanguage == "hi")
         #expect(model.prepareInitialSeekOnReady(durationMs: 600_000) == 30_000)
         #expect(local.nextLookups == 0)
 

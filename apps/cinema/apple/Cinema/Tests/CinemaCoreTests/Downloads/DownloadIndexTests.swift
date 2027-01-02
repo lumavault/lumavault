@@ -36,6 +36,7 @@ struct DownloadIndexTests {
                 audioTracks: [
                     DownloadedAudioTrack(id: "a1", language: "ja", label: "Japanese", codec: "eac3", channels: 6, isDefault: true),
                 ],
+                mainAudioLanguage: "en",
                 originalLanguage: "ja"
             )
         )
@@ -58,6 +59,7 @@ struct DownloadIndexTests {
             details: OfflineDetails(
                 title: .movie(DownloadedMovie(id: "movie-1", title: "Film", releaseYear: 2020, runtimeMinutes: 100, overview: "")),
                 audioTracks: [],
+                mainAudioLanguage: "",
                 originalLanguage: "en"
             )
         )
@@ -77,6 +79,58 @@ struct DownloadIndexTests {
         #expect(reloaded == entries)
         #expect(try DownloadIndexStore(userID: "user-2", homeDirectory: home)?.load().isEmpty == true)
     }
+
+    // An index as the app wrote it before downloads kept the main audio.
+    @MainActor
+    @Test func loadsAndPlaysDownloadsSavedWithoutAMainAudio() throws {
+        let home = Self.makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = try #require(DownloadIndexStore(userID: "user-1", homeDirectory: home))
+        let asset = home.appending(path: "Library/Assets/rrr.movpkg")
+        try FileManager.default.createDirectory(at: asset, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true)
+        try Data(Self.indexWithoutMainAudio.utf8).write(to: store.indexURL)
+
+        let entry = try #require(try store.load().first)
+        #expect(entry.details.mainAudioLanguage == nil)
+        #expect(entry.details.originalLanguage == "te")
+
+        let item = try #require(DownloadPlaybackSource(store: store, engine: nil).item(for: .movie(id: "rrr")))
+        #expect(item.mainAudioLanguage == "")
+        #expect(item.originalLanguage == "te")
+        #expect(item.audioTracks.map(\.language) == ["hi", "te"])
+
+        // Saving the list again, as any other download does, keeps it readable.
+        try store.save([entry])
+        #expect(try store.load() == [entry])
+    }
+
+    private static let indexWithoutMainAudio = """
+        [
+          {
+            "assetPath" : "Library/Assets/rrr.movpkg",
+            "bytesDownloaded" : 2000,
+            "details" : {
+              "audioTracks" : [
+                { "channels" : 6, "codec" : "eac3", "id" : "a1", "isDefault" : true, "label" : "Hindi", "language" : "hi" },
+                { "channels" : 2, "codec" : "aac", "id" : "a2", "isDefault" : false, "label" : "Telugu", "language" : "te" }
+              ],
+              "originalLanguage" : "te",
+              "title" : {
+                "movie" : {
+                  "_0" : { "id" : "rrr", "overview" : "", "releaseYear" : 2022, "runtimeMinutes" : 182, "title" : "RRR" }
+                }
+              }
+            },
+            "mediaFileID" : "file-1",
+            "posterPath" : "",
+            "progress" : 1,
+            "quality" : "1080p",
+            "state" : "downloaded",
+            "target" : { "movie" : { "id" : "rrr" } }
+          }
+        ]
+        """
 
     @Test func keepsThePersonsFolderOutOfBackups() throws {
         let home = Self.makeHome()

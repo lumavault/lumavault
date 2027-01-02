@@ -200,6 +200,7 @@ final class DownloadEngineHarness {
             details: OfflineDetails(
                 title: .movie(DownloadedMovie(id: id, title: "Film \(id)", releaseYear: 2020, runtimeMinutes: 100, overview: "")),
                 audioTracks: [],
+                mainAudioLanguage: "",
                 originalLanguage: "en"
             )
         )

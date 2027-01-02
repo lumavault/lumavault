@@ -32,6 +32,7 @@ struct DownloadStarterTests {
         audio.channels = 6
         audio.isDefault = true
         response.audioTracks = [audio]
+        response.mainAudioLanguage = "hi"
         response.originalLanguage = "en"
         return response
     }
@@ -69,6 +70,7 @@ struct DownloadStarterTests {
         #expect(saved.details == OfflineDetails(
             title: .movie(DownloadedMovie(id: "m1", title: "Dune", releaseYear: 2021, runtimeMinutes: 155, overview: "Spice.")),
             audioTracks: [DownloadedAudioTrack(id: "a1", language: "en", label: "English", codec: "eac3", channels: 6, isDefault: true)],
+            mainAudioLanguage: "hi",
             originalLanguage: "en"
         ))
         let posterURL = try #require(h.store.posterURL(for: saved))
@@ -299,6 +301,7 @@ struct DownloadStarterTests {
             series: DownloadedSeries(id: "s1", title: "Severance"),
             episode: DownloadedEpisode(id: "e1", seasonNumber: 2, episodeNumber: 3, title: "Who Is Alive?", runtimeMinutes: 50, overview: "")
         ))
+        #expect(saved.details.mainAudioLanguage == "hi")
         #expect(!saved.posterPath.isEmpty)
     }
 
