@@ -20,7 +20,10 @@ var ErrUnreadable = errors.New("stored object cannot be read")
 // Read writes a stored object to path with a ticket that reads it. It calls reserve with the
 // object's size first, and sends nothing while reserve waits for room.
 func (u *Uploader) Read(ctx context.Context, objectID, ticket, path string, reserve func(ctx context.Context, bytes uint64) error) error {
-	head, err := u.openObject(ctx, http.MethodHead, objectID, ticket)
+	stalled := fmt.Errorf("read object %s: nothing received for %s", objectID, u.readStall)
+	headCtx, stop := context.WithTimeoutCause(ctx, u.readStall, stalled)
+	defer stop()
+	head, err := u.openObject(headCtx, http.MethodHead, objectID, ticket)
 	if err != nil {
 		return err
 	}
@@ -31,9 +34,7 @@ func (u *Uploader) Read(ctx context.Context, objectID, ticket, path string, rese
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	watchdog := time.AfterFunc(u.readStall, func() {
-		cancel(fmt.Errorf("read object %s: nothing received for %s", objectID, u.readStall))
-	})
+	watchdog := time.AfterFunc(u.readStall, func() { cancel(stalled) })
 	defer watchdog.Stop()
 	res, err := u.openObject(ctx, http.MethodGet, objectID, ticket)
 	if err != nil {

@@ -86,3 +86,16 @@ func TestReadWaitsForRoomFirst(t *testing.T) {
 		t.Errorf("read = %v, want %v", err, full)
 	}
 }
+
+func TestReadGivesUpOnAGatewayThatNeverAnswers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer srv.Close()
+	u := New(nil, srv.Client(), srv.URL)
+	u.readStall = 50 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := u.Read(ctx, "obj-1", "t", filepath.Join(t.TempDir(), "track.mp4"), func(context.Context, uint64) error { return nil })
+	if err == nil || errors.Is(err, ErrUnreadable) || ctx.Err() != nil {
+		t.Errorf("read = %v, want a stall that is not the object's fault", err)
+	}
+}
