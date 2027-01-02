@@ -13,6 +13,7 @@ import {
 import {
   childBoxes,
   describeSampleEntry,
+  isStereoAacEntry,
   readType,
   type ChildBox,
   type SampleEntryInfo,
@@ -65,6 +66,31 @@ function fullBoxTimescale(body: Uint8Array): number {
   return body.byteLength >= offset + 4 ? view(body).getUint32(offset, false) : 0
 }
 
+// The first sample entry of a track, from its mdia's child boxes.
+function firstSampleEntry(mdiaBoxes: ChildBox[]): ChildBox | undefined {
+  const minf = child(mdiaBoxes, 'minf')
+  const stbl = minf ? child(childBoxes(minf.body), 'stbl') : undefined
+  const stsd = stbl ? child(childBoxes(stbl.body), 'stsd') : undefined
+  // stsd is a FullBox with an entry count before its entries.
+  return stsd ? childBoxes(stsd.body, 8)[0] : undefined
+}
+
+/**
+ * Whether an fMP4 holds one track and it is two-channel AAC-LC, from its leading bytes, which
+ * must reach past the whole moov.
+ */
+export function isStereoAacFmp4(head: Uint8Array): boolean {
+  const moov = child(childBoxes(head), 'moov')
+  const traks = moov
+    ? childBoxes(moov.body).filter((box) => box.type === 'trak')
+    : []
+  const mdia = traks[0] ? child(childBoxes(traks[0].body), 'mdia') : undefined
+  const entry = mdia ? firstSampleEntry(childBoxes(mdia.body)) : undefined
+  return (
+    traks.length === 1 && entry?.type === 'mp4a' && isStereoAacEntry(entry.box)
+  )
+}
+
 // Reads the first video track of a moov, else its first audio track.
 function parseMoov(
   moovBody: Uint8Array,
@@ -79,11 +105,7 @@ function parseMoov(
       const mdiaBoxes = mdia ? childBoxes(mdia.body) : []
       const hdlr = child(mdiaBoxes, 'hdlr')
       const mdhd = child(mdiaBoxes, 'mdhd')
-      const minf = child(mdiaBoxes, 'minf')
-      const stbl = minf ? child(childBoxes(minf.body), 'stbl') : undefined
-      const stsd = stbl ? child(childBoxes(stbl.body), 'stsd') : undefined
-      // stsd is a FullBox with an entry count before its entries.
-      const entry = stsd ? childBoxes(stsd.body, 8)[0] : undefined
+      const entry = firstSampleEntry(mdiaBoxes)
       return {
         handler:
           hdlr && hdlr.body.byteLength >= 12 ? readType(hdlr.body, 8) : '',

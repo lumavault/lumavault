@@ -82,22 +82,16 @@ import { audioTitleOf } from '#/data/cinema/title-audio/audio-title.js'
 import { getTitleAudio } from '#/data/cinema/title-audio/get-title-audio.js'
 import { createVideoVariant } from '#/data/cinema/video-variant/create-video-variant.js'
 import { getVideoVariantByObjectId } from '#/data/cinema/video-variant/get-video-variant.js'
-import { isPostgresNotReady } from '#/db/errors.js'
 import type { DbOrTx } from '#/db/index.js'
 import type { StoredCandidate } from '#/db/schemas/cinema/requests.js'
 import { requireSuperAdmin } from '#/guards.js'
 import { INFO_HASH_RE } from '#/lib/addons/constants.js'
 import { isHigherPreset, type AddonPackScope } from '#/lib/addons/index.js'
-import { MEDIA_CONTAINER_HEAD_BYTES } from '#/lib/constants.js'
 import { log } from '#/lib/logger.js'
-import { isMp4 } from '#/lib/media-container.js'
-import type { StoredObject } from '#/lib/storage-gateway.js'
 import {
   nonNegativeBigintSchema,
   nonNegativeIntSchema,
   parseInput,
-  requiredObjectIdSchema,
-  requiredSha256Schema,
   requiredUuidSchema,
 } from '#/lib/validation.js'
 import type { ApiModule, ModuleContext } from '#/server/modules.js'
@@ -123,9 +117,7 @@ import {
   APP_NAMESPACE,
   checkDownloadUploadFits,
   claimServerObject,
-  deleteUnclaimedObject,
   getDownloadRefusal,
-  getLateCommitError,
   readCachedDisk,
 } from '#/services/quotas/index.js'
 import { downloaderContact } from '#/services/status/index.js'
@@ -133,9 +125,7 @@ import { z } from 'zod'
 
 import {
   DOWNLOAD_LEASE_MS,
-  FINISH_RETRY_CODES,
   MAX_DOWNLOAD_ATTEMPTS,
-  MAX_DOWNLOAD_ERROR_LENGTH,
   PENDING_COPIES_MS,
   RACE_CANDIDATE_COUNT,
   REDOWNLOAD_RUNTIME_TOLERANCE_MS,
@@ -166,7 +156,6 @@ import {
   probedVideoFromWire,
   raceCandidates,
   savingProgressFromWire,
-  serviceUnavailableError,
   staleLeaseError,
   storedQualityFromWire,
   type CopyQueueEntryValue,
@@ -182,17 +171,21 @@ import {
   wantedAudio,
   type WantedAudio,
 } from './replacement-audio.js'
+import {
+  deleteUnclaimedObjects,
+  downloaderError,
+  inspectHlsCopy,
+  manifestHashSchema,
+  objectIdSchema,
+  positiveSizeSchema,
+  refuseUploads,
+} from './uploads.js'
 
 const leaseSchema = z.object({
   jobId: requiredUuidSchema('job_id'),
   leaseToken: requiredUuidSchema('lease_token'),
 })
-const objectIdSchema = requiredObjectIdSchema('object_id')
 const candidateIndexSchema = nonNegativeIntSchema('candidate_index')
-const positiveSizeSchema = nonNegativeBigintSchema.min(1n, {
-  error: 'size_bytes must be positive',
-})
-const manifestHashSchema = requiredSha256Schema('manifest_hash')
 
 // Bad stats, conversion, copy or saving progress, or copy queue entries, are dropped, never
 // refused, so a bug in them cannot cost a job its lease.
@@ -340,20 +333,6 @@ async function pendingCopyEstimateBytes(
   return holdsRoom ? copyEstimateBytes(kind, file.durationMs) : 0n
 }
 
-/** A downloader's error message, trimmed to what a job keeps, or the fallback when empty. */
-function downloaderError(raw: string, fallback: string): string {
-  return raw.trim().slice(0, MAX_DOWNLOAD_ERROR_LENGTH) || fallback
-}
-
-async function deleteUnclaimedObjects(
-  ctx: ModuleContext,
-  objectIds: string[],
-): Promise<void> {
-  for (const id of new Set(objectIds)) {
-    await deleteUnclaimedObject(ctx, id)
-  }
-}
-
 function leaseExpiry(): Date {
   return new Date(Date.now() + DOWNLOAD_LEASE_MS)
 }
@@ -413,40 +392,6 @@ function progressEvents(
     })
   }
   return events
-}
-
-/**
- * A stored HLS copy, or an error that tells the downloader to fail it. Playback reads MP4
- * fragments, so any other container is refused.
- */
-async function inspectHlsCopy(
-  ctx: ModuleContext,
-  objectId: string,
-): Promise<StoredObject> {
-  const [stored, head] = await Promise.all([
-    ctx.gateway.stat(objectId),
-    ctx.gateway.readHead(objectId, MEDIA_CONTAINER_HEAD_BYTES),
-  ])
-  if (!stored || !head) {
-    throw new ConnectError(
-      'object not found on the Storage Gateway',
-      Code.NotFound,
-    )
-  }
-  if (stored.namespace !== APP_NAMESPACE.cinema) {
-    throw new ConnectError(
-      "object is in another app's namespace",
-      Code.InvalidArgument,
-    )
-  }
-  const late = getLateCommitError(stored)
-  if (late) {
-    throw late
-  }
-  if (!isMp4(head)) {
-    throw new ConnectError('HLS copies must be MP4 files', Code.InvalidArgument)
-  }
-  return stored
 }
 
 /** The object IDs of a download's HLS video, audio tracks and AAC fallbacks. */
@@ -1238,13 +1183,7 @@ export const module: ApiModule = {
             duplicate: outcome.duplicate,
           }
         } catch (raw) {
-          const err = isPostgresNotReady(raw) ? serviceUnavailableError() : raw
-          // The downloader retries passing errors with the same uploads and drops the job on any
-          // other, so only then remove them. The orphan sweeper catches a retry that gives up.
-          if (!FINISH_RETRY_CODES.has(ConnectError.from(err).code)) {
-            await deleteUnclaimedObjects(ctx, uploaded).catch(() => {})
-          }
-          throw err
+          throw await refuseUploads(ctx, uploaded, raw)
         }
       },
     )
@@ -1439,12 +1378,7 @@ export const module: ApiModule = {
         })
         return {}
       } catch (raw) {
-        const err = isPostgresNotReady(raw) ? serviceUnavailableError() : raw
-        // As with finish, only an error the downloader retries keeps the upload.
-        if (!FINISH_RETRY_CODES.has(ConnectError.from(err).code)) {
-          await deleteUnclaimedObject(ctx, objectId).catch(() => {})
-        }
-        throw err
+        throw await refuseUploads(ctx, [objectId], raw)
       }
     })
 

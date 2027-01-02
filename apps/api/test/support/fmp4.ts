@@ -83,9 +83,14 @@ export function avcC(
   return box('avcC', bytes(1, profile, compat, level, 0xff, 0xe0, 0x00))
 }
 
-/** An esds box for AAC with the given audio object type. */
-export function esds(objectType = 2): Uint8Array {
-  const specific = bytes(0x05, 2, (objectType << 3) | 0x01, 0x90)
+/** An esds box for AAC at 48 kHz with the given audio object type and channels, up to 6. */
+export function esds(objectType = 2, channels = 2): Uint8Array {
+  const specific = bytes(
+    0x05,
+    2,
+    (objectType << 3) | 0x01,
+    0x80 | (channels << 3),
+  )
   const config = concat(
     bytes(0x04, 13 + specific.byteLength, 0x40, 0x15, 0, 0, 0),
     new Uint8Array(8),
@@ -186,15 +191,16 @@ export function h264Fmp4(
   return buildFmp4(moov('vide', 24_000, entry), 24_000, fragments)
 }
 
-/** A stereo AAC-LC audio fMP4 at timescale 48000. */
+/** An AAC-LC audio fMP4 at timescale 48000, stereo unless told otherwise. */
 export function aacFmp4(
   fragments: Array<{ durations: number[]; sizes: number[] }> = [
     { durations: [96_000], sizes: [500] },
     { durations: [96_000], sizes: [700] },
   ],
+  channels = 2,
 ): SyntheticFmp4 {
   return buildFmp4(
-    moov('soun', 48_000, audioEntry('mp4a', esds(2))),
+    moov('soun', 48_000, audioEntry('mp4a', esds(2, channels))),
     48_000,
     fragments,
   )
