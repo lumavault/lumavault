@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 
 	"connectrpc.com/connect/v2"
@@ -22,7 +23,7 @@ import (
 	"github.com/lumavault/lumavault/services/downloader/internal/constants"
 )
 
-// Gateway accepts uploads made with one ticket.
+// Gateway accepts uploads made with one ticket, and reads of an object with its ReadTicket.
 type Gateway struct {
 	lumavaultv1connect.UnimplementedStorageServiceHandler
 
@@ -32,18 +33,22 @@ type Gateway struct {
 	mu      sync.Mutex
 	chunks  map[string][]byte
 	objects map[string]*lumavaultv1.CommitObjectRequest
+	// damaged holds the objects whose bytes end halfway.
+	damaged map[string]bool
 	puts    int
 	full    bool
+	down    bool
 }
 
 // New starts a fake Gateway that accepts the given upload ticket. Close it with g.Server.Close.
 func New(ticket string) *Gateway {
-	g := &Gateway{ticket: ticket, chunks: map[string][]byte{}, objects: map[string]*lumavaultv1.CommitObjectRequest{}}
+	g := &Gateway{ticket: ticket, chunks: map[string][]byte{}, objects: map[string]*lumavaultv1.CommitObjectRequest{}, damaged: map[string]bool{}}
 	server := connect.NewServer()
 	lumavaultv1connect.RegisterStorageServiceHandler(server, g)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server)
 	mux.HandleFunc("PUT /"+constants.ChunksPath+"{sha256}", g.putChunk)
+	mux.HandleFunc("GET /"+constants.StreamPath+"{object_id}", g.stream)
 	g.Server = httptest.NewServer(mux)
 	return g
 }
@@ -54,6 +59,34 @@ func (g *Gateway) Seed(data []byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.chunks[hex.EncodeToString(sum[:])] = data
+}
+
+// AddObject stores data as an object, as if an earlier upload had sent it.
+func (g *Gateway) AddObject(id string, data []byte) {
+	g.Seed(data)
+	sum := sha256.Sum256(data)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.objects[id] = &lumavaultv1.CommitObjectRequest{SizeBytes: uint64(len(data)), ChunkHashes: []string{hex.EncodeToString(sum[:])}}
+}
+
+// ReadTicket is the ticket that reads an object.
+func ReadTicket(id string) string {
+	return "read-" + id
+}
+
+// Damage makes every read of an object end halfway, as the real Gateway does at a lost chunk.
+func (g *Gateway) Damage(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.damaged[id] = true
+}
+
+// SetDown makes every read answer HTTP 503.
+func (g *Gateway) SetDown(down bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.down = down
 }
 
 // SetFull makes the Gateway refuse chunks with HTTP 507 and commits with resource_exhausted, as
@@ -129,6 +162,31 @@ func (g *Gateway) CommitObject(ctx context.Context, req *lumavaultv1.CommitObjec
 	id := fmt.Sprintf("obj-%d", len(g.objects)+1)
 	g.objects[id] = req
 	return &lumavaultv1.CommitObjectResponse{Object: &lumavaultv1.ObjectMetadata{Id: id}}, nil
+}
+
+func (g *Gateway) stream(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("object_id")
+	if r.Header.Get(constants.AuthorizationHeader) != constants.BearerPrefix+ReadTicket(id) {
+		http.Error(w, "bad ticket", http.StatusUnauthorized)
+		return
+	}
+	_, data, ok := g.Object(id)
+	g.mu.Lock()
+	down, damaged := g.down, g.damaged[id]
+	g.mu.Unlock()
+	switch {
+	case down:
+		http.Error(w, "restarting", http.StatusServiceUnavailable)
+		return
+	case !ok:
+		http.Error(w, "object not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	if damaged {
+		data = data[:len(data)/2]
+	}
+	_, _ = w.Write(data)
 }
 
 func (g *Gateway) putChunk(w http.ResponseWriter, r *http.Request) {

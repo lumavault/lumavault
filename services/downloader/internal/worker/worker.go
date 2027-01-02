@@ -1,7 +1,8 @@
 // Package worker claims download jobs from the API and runs several at once: fetch, store on
 // the Gateway, then finish or fail each job, renewing its lease while it works. A finished
 // job's subtitles are attached last, and a subtitle that fails never fails the job. Quality copies
-// are made in a queue of their own, outside the job slots.
+// are made in a queue of their own, outside the job slots. While there is no job and no copy to make,
+// stored surround tracks get their stereo fallbacks.
 package worker
 
 import (
@@ -33,6 +34,8 @@ var (
 	errCancelled = errors.New("job cancelled or lease lost")
 	errLeaseLate = errors.New("lease expired before it could be renewed")
 	errPreempted = errors.New("preempted for a Play now job")
+	// errJobFirst stops stereo work once a job is claimed.
+	errJobFirst = errors.New("stopped for a claimed job")
 	// errNoProgress fails a Play now candidate that stopped fetching new bytes.
 	errNoProgress = errors.New("no new bytes")
 	// errStorageWaitOver ends a job that waited too long for space. The API has already made it
@@ -41,9 +44,11 @@ var (
 )
 
 // Uploader stores a planned local file on the Gateway with an upload ticket bound to the plan's
-// manifest, and returns its object ID.
+// manifest, and returns its object ID. Read writes a stored object to path, once reserve has made
+// room for its size.
 type Uploader interface {
 	Upload(ctx context.Context, path string, plan upload.Plan, ticket string) (string, error)
+	Read(ctx context.Context, objectID, ticket, path string, reserve func(ctx context.Context, bytes uint64) error) error
 }
 
 // Converter writes a source file's HLS pieces to dir, with the audio track in language first,
@@ -51,12 +56,14 @@ type Uploader interface {
 // and once the video piece is written. Subtitles writes the source's text subtitles, with loose
 // subtitle files under its folder, to WebVTT in dir, and returns the tracks it wrote even when
 // some failed. Quality probes the converted pieces. StartCopies prepares the quality copies of a
-// converted video in dir. Queue reads how many conversions run and wait.
+// converted video in dir. StereoFallback writes the stereo fallback of the stored track src to dst.
+// Queue reads how many conversions run and wait.
 type Converter interface {
 	Convert(ctx context.Context, src, dir, language string) (convert.HLS, error)
 	Quality(ctx context.Context, file convert.HLS) (convert.Quality, error)
 	Subtitles(ctx context.Context, src, dir string) ([]convert.Subtitle, error)
 	StartCopies(ctx context.Context, video, dir string, copies []convert.Copy) (*convert.Copies, error)
+	StereoFallback(ctx context.Context, src, dst string) error
 	Queue() convert.Queue
 }
 
@@ -118,6 +125,9 @@ type Config struct {
 	RetryBackoffMax time.Duration
 	// FinishRetryDelays are the waits between finish tries, defaulting to the constants when nil.
 	FinishRetryDelays []time.Duration
+	// StereoPollInterval is the wait before asking for stereo work again when there was none,
+	// defaulting to the constant when unset.
+	StereoPollInterval time.Duration
 	// Relay serves Play now jobs, nil when the worker serves none.
 	Relay Relay
 }
@@ -147,9 +157,11 @@ type Worker struct {
 
 	runningMu sync.Mutex
 	running   map[string]*activeJob
-	slotFreed chan struct{}
-	backoff   *backoff
-	claimLog  *claimProblem
+	// stopStereo ends the latest stereo work, nil before the first. runningMu guards it.
+	stopStereo context.CancelCauseFunc
+	slotFreed  chan struct{}
+	backoff    *backoff
+	claimLog   *claimProblem
 
 	copies *copyQueue
 	// startCopies is the converter's StartCopies, which tests replace.
@@ -175,6 +187,9 @@ func New(api cinemav1connect.CinemaSourcesServiceClient, uploader Uploader, fetc
 	}
 	if cfg.RetryBackoffMax <= 0 {
 		cfg.RetryBackoffMax = constants.RetryBackoffMax
+	}
+	if cfg.StereoPollInterval <= 0 {
+		cfg.StereoPollInterval = constants.StereoPollInterval
 	}
 	return &Worker{
 		api: api, uploader: uploader, fetcher: fetcher, converter: converter, subtitles: subtitles, tunnel: tunnel,
@@ -210,6 +225,7 @@ func (w *Worker) Run(ctx context.Context) {
 	w.copies.load(w.disk)
 	wg.Go(func() { w.runCopies(ctx) })
 	wg.Go(func() { w.runUpgradeCopies(ctx) })
+	wg.Go(func() { w.runStereo(ctx) })
 	for {
 		var task *cinemav1.DownloadTask
 		select {
@@ -293,9 +309,13 @@ func waitPoll(ctx context.Context, d time.Duration, wake <-chan struct{}) bool {
 	}
 }
 
+// registerJob counts j as running and stops any stereo work, which j does not wait for.
 func (w *Worker) registerJob(j *activeJob) {
 	w.runningMu.Lock()
 	w.running[j.id] = j
+	if w.stopStereo != nil {
+		w.stopStereo(errJobFirst)
+	}
 	w.runningMu.Unlock()
 }
 

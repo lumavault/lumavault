@@ -14,6 +14,7 @@ const (
 // Gateway data plane and credentials. Storage Tickets go in the Authorization header.
 const (
 	ChunksPath          = "v1/chunks/"
+	StreamPath          = "v1/stream/"
 	AuthorizationHeader = "Authorization"
 	BearerPrefix        = "Bearer "
 	// MIME type for stored files whose extension says nothing more specific.

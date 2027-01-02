@@ -20,6 +20,8 @@ const (
 	PriorityNewCopy
 	// PriorityOtherCopy is every other title's quality copies.
 	PriorityOtherCopy
+	// PriorityStereo is the stereo fallbacks of stored tracks.
+	PriorityStereo
 )
 
 // priorityKey carries the Priority of a context made by WithPriority.

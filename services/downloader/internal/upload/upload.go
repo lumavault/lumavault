@@ -1,5 +1,5 @@
 // Package upload stores a local file on the Gateway with an upload ticket, following the
-// same chunking rule as the web and Swift SDKs.
+// same chunking rule as the web and Swift SDKs, and reads stored objects back.
 package upload
 
 import (
@@ -31,7 +31,7 @@ var ErrNoSpace = errors.New("gateway is out of space")
 // every retry. It points at the network or the Gateway, not at the file.
 var ErrStalled = errors.New("chunk upload stalled")
 
-// Uploader sends files to one Gateway.
+// Uploader sends files to one Gateway, and reads objects from it.
 type Uploader struct {
 	storage    lumavaultv1connect.StorageServiceClient
 	httpClient *http.Client
@@ -40,6 +40,8 @@ type Uploader struct {
 	// each of retryDelays.
 	stall       time.Duration
 	retryDelays []time.Duration
+	// A read that gets no bytes for readStall is cancelled.
+	readStall time.Duration
 }
 
 // New returns an Uploader for the Gateway at baseURL. storage must point at the same Gateway.
@@ -47,6 +49,7 @@ func New(storage lumavaultv1connect.StorageServiceClient, httpClient *http.Clien
 	return &Uploader{
 		storage: storage, httpClient: httpClient, baseURL: strings.TrimSuffix(baseURL, "/"),
 		stall: constants.ChunkStallTimeout, retryDelays: constants.ChunkRetryDelays,
+		readStall: constants.StallTimeout,
 	}
 }
 

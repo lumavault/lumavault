@@ -55,4 +55,24 @@ describe('cinema-playable seed scenario', () => {
       { language: 'hi', is_default: false, main: 'hi' },
     ])
   }, 240_000)
+
+  it('stores a movie with one surround track that waits for a stereo fallback', async () => {
+    await scenarios['cinema-surround'](stack.ctx)
+
+    const db = new pg.Client({ connectionString: stack.ctx.databaseUrl })
+    await db.connect()
+    const { rows } = await db.query(
+      `select a.language, a.codec, a.channels, a.stereo_fallback_object_id as fallback
+       from cinema.audio_tracks a
+       join cinema.media_files f on f.id = a.media_file_id
+       join cinema.movies m on m.id = f.movie_id
+       where m.title = 'Seed Surround'
+       order by a.stream_index`,
+    )
+    await db.end()
+    expect(rows).toEqual([
+      { language: 'en', codec: 'eac3', channels: 6, fallback: null },
+      { language: 'hi', codec: 'aac', channels: 2, fallback: null },
+    ])
+  }, 240_000)
 })

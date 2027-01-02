@@ -122,6 +122,7 @@ type fakeAPI struct {
 	copyReports map[string][]string
 	dropReports bool
 	finishErrs  []error
+	stereo      stereoState
 }
 
 func newFakeAPI(tasks ...*cinemav1.DownloadTask) *fakeAPI {
@@ -425,6 +426,15 @@ func (copyConverter) StartCopies(context.Context, string, string, []convert.Copy
 	return nil, errors.New("copyConverter makes no quality copies")
 }
 
+// StereoFallback copies the stored track after a word that tells the two apart.
+func (copyConverter) StereoFallback(_ context.Context, src, dst string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, append([]byte("stereo "), data...), 0o600)
+}
+
 // subtitleConverter copies the source and writes the given subtitle tracks into dir, then
 // reports err as some tracks having failed.
 type subtitleConverter struct {
@@ -601,8 +611,9 @@ func start(t *testing.T, fake *fakeAPI, fetcher fetch.Fetcher, jobs int, opts ..
 		Jobs: jobs, Dir: dir, PollInterval: 10 * time.Millisecond, ProgressInterval: opt.progressInterval, CheckInterval: 10 * time.Millisecond,
 		RaceWindow: opt.raceWindow, PlayNowStallTimeout: opt.playNowStall,
 		RetryBackoff: opt.retryBackoff, RetryBackoffMax: opt.retryBackoff,
-		FinishRetryDelays: opt.finishRetryDelays,
-		Relay:             opt.relay,
+		FinishRetryDelays:  opt.finishRetryDelays,
+		StereoPollInterval: 10 * time.Millisecond,
+		Relay:              opt.relay,
 	}, opt.log)
 	w.disk = fakeDisk(1 << 30)
 	if opt.startCopies != nil {
