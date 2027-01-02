@@ -1160,8 +1160,8 @@ message GetMediaFileStorageRequest {
 message GetMediaFileStorageResponse {
   // Sum of every object's size, the bytes evicting the file would free.
   uint64 total_bytes = 1;
-  // Video first, original before copies, then audio, each track before its fallback, then
-  // subtitles.
+  // Video first, original before copies, then audio, each track before its AAC and then its
+  // stereo fallback, then subtitles.
   repeated StoredObject objects = 2;
 }
 
@@ -1185,15 +1185,27 @@ message StoredVideo {
   QualityTier tier = 3;
 }
 
-// An audio track, or its AAC fallback for players that cannot decode the track.
+// What a stored audio object is to its track.
+enum StoredAudioKind {
+  STORED_AUDIO_KIND_UNSPECIFIED = 0;
+  STORED_AUDIO_KIND_TRACK = 1;
+  // For players that cannot decode the track.
+  STORED_AUDIO_KIND_AAC_FALLBACK = 2;
+  // Two-channel AAC of a surround track, for players limited to stereo.
+  STORED_AUDIO_KIND_STEREO_FALLBACK = 3;
+}
+
+// An audio track, or a fallback kept beside it.
 message StoredAudio {
+  reserved 5;
+  reserved "is_aac_fallback";
   // BCP-47 language code, empty when unknown.
   string language = 1;
   string label = 2;
-  // Codec and channels of the track itself, also on its fallback.
+  // Codec and channels of the track itself, also on its fallbacks.
   string codec = 3;
   uint32 channels = 4;
-  bool is_aac_fallback = 5;
+  StoredAudioKind kind = 6;
 }
 
 message StoredSubtitle {

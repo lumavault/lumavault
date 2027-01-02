@@ -1,4 +1,7 @@
-import { CopyKind } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
+import {
+  CopyKind,
+  StoredAudioKind,
+} from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { scenarios } from '#/seed/index'
 import { signInSuperAdmin } from '#/seed/session'
 import { startSeedStack, type SeedStack } from '#test/support/seed-stack'
@@ -19,7 +22,7 @@ describe('cinema-copies seed scenario', () => {
     await scenarios['cinema-copies'](stack.ctx)
     await scenarios['cinema-copies'](stack.ctx)
 
-    const { cinemaSources } = await signInSuperAdmin(stack.ctx)
+    const { cinema, cinemaSources } = await signInSuperAdmin(stack.ctx)
     const stats = await cinemaSources.getCopyStats({})
     expect(stats.waitingTitles).toBe(1)
     expect(stats.uncheckedTitles).toBe(0)
@@ -32,5 +35,28 @@ describe('cinema-copies seed scenario', () => {
       { displayTitle: 'Seed Series S01E02', kinds: [CopyKind.H264_480P] },
     ])
     expect(stats.dolbyVision5Titles).toEqual(['Seed Dolby Vision 5 (2022)'])
+
+    const { files } = await cinema.listMediaFiles({})
+    const audioKinds = async (filename: string) => {
+      const file = files.find((f) => f.filename === filename)
+      const { objects } = await cinemaSources.getMediaFileStorage({
+        mediaFileId: file?.id,
+      })
+      return objects.flatMap(({ object }) =>
+        object.case === 'audio' ? [object.value.kind] : [],
+      )
+    }
+    const { TRACK, AAC_FALLBACK, STEREO_FALLBACK } = StoredAudioKind
+    expect(await audioKinds('Seed.Copies.Made.2021.mkv')).toEqual([
+      TRACK,
+      AAC_FALLBACK,
+      STEREO_FALLBACK,
+      TRACK,
+    ])
+    expect(await audioKinds('Seed.Failed.Copies.2019.mkv')).toEqual([
+      TRACK,
+      AAC_FALLBACK,
+      TRACK,
+    ])
   }, 240_000)
 })

@@ -25,6 +25,8 @@ interface SeedFile {
   /** The original first, then its copies. */
   readonly videos: readonly SeedVideo[]
   readonly failed?: readonly CopyKind[]
+  /** Whether its surround track has a stereo fallback beside the AAC one. */
+  readonly stereoFallback?: boolean
 }
 
 const H264_1080P = { codec: 'avc1.640028', width: 1920, height: 1080 }
@@ -41,6 +43,7 @@ const FILES: readonly SeedFile[] = [
       { ...H264_720P, height: 534, mib: 280 },
       { ...H264_480P, height: 356, mib: 140 },
     ],
+    stereoFallback: true,
   },
   {
     title: 'Seed Failed Copies',
@@ -152,14 +155,15 @@ async function addFile(
   await db.query(
     `insert into cinema.audio_tracks
        (media_file_id, stream_index, language, label, codec, channels, is_default,
-        object_id, aac_fallback_object_id)
-     values ($1, 1, 'en', '', 'eac3', 6, true, $2, $3),
-            ($1, 2, 'en', 'Commentary', 'aac', 2, false, $4, null)`,
+        object_id, aac_fallback_object_id, stereo_fallback_object_id)
+     values ($1, 1, 'en', '', 'eac3', 6, true, $2, $3, $5),
+            ($1, 2, 'en', 'Commentary', 'aac', 2, false, $4, null, null)`,
     [
       fileId,
       await claim(db, `${index}-audio`, 220),
       await claim(db, `${index}-fallback`, 90),
       await claim(db, `${index}-commentary`, 60),
+      file.stereoFallback ? await claim(db, `${index}-stereo`, 50) : null,
     ],
   )
   await db.query(
@@ -175,9 +179,10 @@ async function addFile(
 }
 
 /**
- * Library titles with copies made, failed, waiting and held back for Dolby Vision 5. Rows go
- * straight into Postgres, since real copies need the downloader and a real video, and name objects
- * the Gateway does not hold, so these titles show in the Portal but do not play.
+ * Library titles with copies made, failed, waiting and held back for Dolby Vision 5. The title
+ * with its copies made also has a stereo fallback. Rows go straight into Postgres, since real
+ * copies need the downloader and a real video, and name objects the Gateway does not hold, so
+ * these titles show in the Portal but do not play.
  */
 export async function cinemaCopies(ctx: SeedContext): Promise<void> {
   if (!LOOPBACK_HOSTS.has(new URL(ctx.databaseUrl).hostname)) {

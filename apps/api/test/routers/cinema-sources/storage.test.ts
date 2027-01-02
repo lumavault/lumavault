@@ -11,6 +11,7 @@ import {
   CinemaSourcesService,
   CopyKind,
   EvictionFactorKind,
+  StoredAudioKind,
   VideoCodec,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { App } from '@lumavault/sdk/gen/lumavault/iam/v1/iam_pb'
@@ -690,6 +691,7 @@ describe('quality copies', () => {
         language: 'en',
         codec: 'eac3',
         channels: 6,
+        stereoFallbackObjectId: await claimObject(database, 50n),
         aacFallbackObjectId: await claimObject(database, 100n),
         objectId: await claimObject(database, 300n),
       },
@@ -759,15 +761,38 @@ describe('quality copies', () => {
             language: 'en',
             codec: 'eac3',
             channels: 6,
-            isAacFallback: false,
+            kind: StoredAudioKind.TRACK,
           },
         },
       ],
-      [100n, { case: 'audio', value: { language: 'en', isAacFallback: true } }],
-      [200n, { case: 'audio', value: { language: '', label: 'Commentary' } }],
+      [
+        100n,
+        {
+          case: 'audio',
+          value: { language: 'en', kind: StoredAudioKind.AAC_FALLBACK },
+        },
+      ],
+      [
+        50n,
+        {
+          case: 'audio',
+          value: { language: 'en', kind: StoredAudioKind.STEREO_FALLBACK },
+        },
+      ],
+      [
+        200n,
+        {
+          case: 'audio',
+          value: {
+            language: '',
+            label: 'Commentary',
+            kind: StoredAudioKind.TRACK,
+          },
+        },
+      ],
       [5n, { case: 'subtitle', value: { language: 'es', isForced: true } }],
     ])
-    expect(totalBytes).toBe(13605n)
+    expect(totalBytes).toBe(13655n)
     const [evictionFile] = await getEvictionFiles(ctx.db, new Date(0))
     expect(evictionFile?.sizeBytes).toBe(totalBytes)
     expect((await getMediaFileById(ctx.db, fileId))?.sizeBytes).toBe(totalBytes)

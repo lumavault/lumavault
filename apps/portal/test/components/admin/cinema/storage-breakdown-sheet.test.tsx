@@ -6,6 +6,7 @@ import {
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/cinema_pb'
 import {
   GetMediaFileStorageResponseSchema,
+  StoredAudioKind,
   VideoCodec,
 } from '@lumavault/sdk/gen/lumavault/cinema/v1/sources_pb'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -92,7 +93,12 @@ describe('StorageBreakdownSheet', () => {
           sizeBytes: 80n * MIB,
           object: {
             case: 'audio',
-            value: { language: 'en', codec: 'eac3', channels: 6 },
+            value: {
+              language: 'en',
+              codec: 'eac3',
+              channels: 6,
+              kind: StoredAudioKind.TRACK,
+            },
           },
         },
         {
@@ -103,7 +109,7 @@ describe('StorageBreakdownSheet', () => {
               language: 'en',
               codec: 'eac3',
               channels: 6,
-              isAacFallback: true,
+              kind: StoredAudioKind.AAC_FALLBACK,
             },
           },
         },
@@ -111,7 +117,12 @@ describe('StorageBreakdownSheet', () => {
           sizeBytes: 10n * MIB,
           object: {
             case: 'audio',
-            value: { label: 'Commentary', codec: 'aac', channels: 2 },
+            value: {
+              label: 'Commentary',
+              codec: 'aac',
+              channels: 2,
+              kind: StoredAudioKind.TRACK,
+            },
           },
         },
         {
@@ -174,6 +185,31 @@ describe('StorageBreakdownSheet', () => {
         ['Unknown language', '1 MB'],
       ],
     })
+  })
+
+  it('lists a stereo fallback under its track, after the AAC fallback', async () => {
+    const surround = { language: 'en', codec: 'eac3', channels: 6 }
+    const { sheet } = await openBreakdown({
+      totalBytes: 130n * MIB,
+      objects: [
+        [80n, StoredAudioKind.TRACK] as const,
+        [30n, StoredAudioKind.AAC_FALLBACK] as const,
+        [20n, StoredAudioKind.STEREO_FALLBACK] as const,
+      ].map(([mib, kind]) => ({
+        sizeBytes: mib * MIB,
+        object: { case: 'audio', value: { ...surround, kind } },
+      })),
+    })
+
+    const audio = within(await sheet.findByRole('region', { name: 'Audio' }))
+    const rows = audio.getAllByRole('listitem')
+    expect(
+      rows.map((row) => [...row.children].map((cell) => cell.textContent)),
+    ).toEqual([
+      ['English, 5.1 E-AC-3', '80 MB'],
+      ['AAC fallback', '30 MB'],
+      ['Stereo fallback', '20 MB'],
+    ])
   })
 
   it('reads the sizes again each time it opens', async () => {
