@@ -23,12 +23,24 @@ import (
 // errNotWaiting marks a track that is gone or no longer wants a stereo fallback.
 var errNotWaiting = errors.New("the track does not wait for a stereo fallback")
 
+// stereoFailures counts a track's failed tries by the limit each counts toward, so an unreadable
+// object does not use up the fewer tries ffmpeg gets.
+type stereoFailures map[int]int
+
+func (f stereoFailures) total() int {
+	n := 0
+	for _, count := range f {
+		n += count
+	}
+	return n
+}
+
 // runStereo makes the stereo fallbacks the API asks for, one track at a time, until ctx ends. It
 // works only while no job runs and no copy is to be made, and drops the track in hand once a job is
 // claimed.
 func (w *Worker) runStereo(ctx context.Context) {
 	// failures counts each track's failed tries that may be the track's own fault.
-	failures := map[string]int{}
+	failures := map[string]stereoFailures{}
 	wait := &backoff{min: w.cfg.RetryBackoff, max: w.cfg.RetryBackoffMax}
 	pause := w.cfg.PollInterval
 	for sleepUntil(ctx, time.Now().Add(pause)) == nil {
@@ -71,7 +83,7 @@ func (w *Worker) startStereoTurn(ctx context.Context) (context.Context, context.
 // makeStereoFallbacks makes the fallbacks of the one file the API names, and returns how many tracks
 // it waits for and how many were made. A track that fails does not stop the others. It returns an
 // error for a failure that is not the track's, since the others would meet it too.
-func (w *Worker) makeStereoFallbacks(ctx context.Context, failures map[string]int, wait *backoff) (waiting, made int, err error) {
+func (w *Worker) makeStereoFallbacks(ctx context.Context, failures map[string]stereoFailures, wait *backoff) (waiting, made int, err error) {
 	rpcCtx, cancel := context.WithTimeout(ctx, constants.RPCTimeout)
 	res, err := w.api.ClaimStereoFallback(rpcCtx, &cinemav1.ClaimStereoFallbackRequest{})
 	cancel()
@@ -81,7 +93,7 @@ func (w *Worker) makeStereoFallbacks(ctx context.Context, failures map[string]in
 	tracks := res.GetTracks()
 	// A track that failed before goes last, so it cannot hold the others up.
 	slices.SortStableFunc(tracks, func(a, b *cinemav1.StereoFallbackTrack) int {
-		return cmp.Compare(failures[a.GetAudioTrackId()], failures[b.GetAudioTrackId()])
+		return cmp.Compare(failures[a.GetAudioTrackId()].total(), failures[b.GetAudioTrackId()].total())
 	})
 	for _, track := range tracks {
 		id := track.GetAudioTrackId()
@@ -104,9 +116,12 @@ func (w *Worker) makeStereoFallbacks(ctx context.Context, failures map[string]in
 		case limit == 0:
 			return len(tracks), made, err
 		default:
-			failures[id]++
-			log.Warn("stereo fallback failed", "failures", failures[id], "limit", limit, "err", err)
-			if failures[id] < limit {
+			if failures[id] == nil {
+				failures[id] = stereoFailures{}
+			}
+			failures[id][limit]++
+			log.Warn("stereo fallback failed", "failures", failures[id][limit], "limit", limit, "err", err)
+			if failures[id][limit] < limit {
 				continue
 			}
 			if err := w.skipStereoFallback(ctx, id, err, log); err != nil {

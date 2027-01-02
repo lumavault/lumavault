@@ -157,7 +157,7 @@ type Worker struct {
 
 	runningMu sync.Mutex
 	running   map[string]*activeJob
-	// stopStereo ends the stereo work going on, nil when there is none. runningMu guards it.
+	// stopStereo ends the latest stereo work, nil before the first. runningMu guards it.
 	stopStereo context.CancelCauseFunc
 	slotFreed  chan struct{}
 	backoff    *backoff

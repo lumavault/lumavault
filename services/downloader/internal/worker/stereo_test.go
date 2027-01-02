@@ -361,6 +361,24 @@ func TestBadTrackIsGivenUpAndTheOthersAreMade(t *testing.T) {
 	}
 }
 
+func TestDoubtfulFailuresLeaveFFmpegItsOwnTries(t *testing.T) {
+	const stalls = constants.StereoMaxDoubtfulErrors - 1
+	broken := exitError(t, "exit 69")
+	api, gw := stereoAPI([]string{"bad"})
+	var mixes atomic.Int32
+	converter := &stereoConverter{make: func(context.Context, string) error {
+		if mixes.Add(1) <= stalls {
+			return convert.ErrStalled
+		}
+		return broken
+	}}
+	h := start(t, api, nil, 1, options{gateway: gw, converter: converter, retryBackoff: time.Millisecond})
+	h.waitStereo(t, nil, []string{"bad"})
+	if want := int32(stalls + constants.StereoMaxErrors); mixes.Load() != want {
+		t.Errorf("mixed the track %d times, want %d", mixes.Load(), want)
+	}
+}
+
 func TestPassingFailuresNeverGiveATrackUp(t *testing.T) {
 	// More failures in a row than any limit.
 	const failures = 2 * constants.StereoMaxDoubtfulErrors
