@@ -37,8 +37,15 @@ apps/cinema/apple/scripts/testflight.sh
 ```
 
 The script generates the API code, archives the app, signs it, and uploads it. The build number is
-the current UTC time, so it never repeats. The version number is `MARKETING_VERSION` in the Xcode
-project and changes only with a release.
+the current UTC time, so it never repeats.
+
+The version number is `MARKETING_VERSION` in the Xcode project. Its first two numbers match the
+server's release and the last one is the app's own, so app 0.2.3 and server 0.2.1 can both be
+current.
+
+- App fix: raise the last number, then upload.
+- Milestone release, such as server 0.3.0: set the app to the same 0.x, here 0.3.0, and upload, even
+  if the app itself did not change. Apps that fall two milestones behind are asked to update.
 
 Apple processes the build before it appears in the TestFlight tab, and emails you if it finds a
 problem. Internal testers with automatic distribution then get it without another step. Each build
